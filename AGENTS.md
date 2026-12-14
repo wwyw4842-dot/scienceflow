@@ -5,7 +5,7 @@
 ## 1. 双分支与工作区隔离
 
 - 长期分支只有两条：`dev`（日常开发集成）→ `main`（正式基线）；不设 `test` 分支。
-- 流程：功能分支 → PR 合入 `dev` → `dev` 经 PR 合入 `main`。
+- 流程：功能分支 → PR 合入 `dev` → `dev` 经 PR 合入 `main`。仓库已关闭“合并后自动删除源分支”以保护 `dev`；功能分支合入 `dev` 后由合并者手动删除远端功能分支（`git push origin --delete <branch>`），`dev` 与 `main` 永不删除。
 - 主检出目录保留作正式基线，日常开发在 `dev` 或临时 `git worktree` 中完成（分支前缀如 `ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`），合入后及时清理临时 worktree。
 - PR 统一使用 Merge commit（不使用 Squash / Rebase），`main` 更新后及时合并回 `dev`；长期分支不强推、不删除，退回使用 `git revert`。
 - 本仓库按项目要求**不设置** GitHub Ruleset 分支权限拦截、`.github/CODEOWNERS` 或强制审批人数限制。

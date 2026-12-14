@@ -9,7 +9,7 @@
 - `main`：正式基线分支（由已验证的 `dev` 经 PR 以 Merge commit 合入；日常开发不直接在主检出目录改代码）
 - `dev`：日常开发唯一集成出口（多工具/多人并行通过 `git worktree` 与独立分支前缀 `ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*` 隔离，经 PR 合入 `dev`）
 
-流程：功能分支 → PR 合入 `dev` → `dev` 经 PR 合入 `main`。
+流程：功能分支 → PR 合入 `dev` → `dev` 经 PR 合入 `main`。仓库已关闭“合并后自动删除源分支”以保护 `dev`；功能分支合入 `dev` 后由合并者手动删除远端功能分支（`git push origin --delete <branch>`），`dev` 与 `main` 永不删除。
 
 ## 核心入口文件
 
