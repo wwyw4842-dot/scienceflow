@@ -1,0 +1,50 @@
+name: PR Gate
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: pr-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  repo-hygiene-and-tests:
+    name: Repo Hygiene, Secret Guard & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify core entrypoint files & secret hygiene
+        run: |
+          set -euo pipefail
+          test -f AGENTS.md
+          test -f CLAUDE.md
+          test -f REVIEW.md
+          test -f TEST_PLAN.md
+          if git ls-files | grep -vxF '.env.example' | grep -Eq '(^|/)(\.env($|\.)|.*\.(pem|key|p12|sqlite3|db)$)'; then
+            echo "Forbidden secret or runtime state file tracked in git index!" >&2
+            git ls-files | grep -vxF '.env.example' | grep -E '(^|/)(\.env($|\.)|.*\.(pem|key|p12|sqlite3|db)$)' >&2
+            exit 2
+          fi
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v

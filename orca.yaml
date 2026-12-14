@@ -1,0 +1,21 @@
+scripts:
+  setup: |
+    set -euo pipefail
+    if [ -n "${ORCA_ROOT_PATH:-}" ] && [ -d "$ORCA_ROOT_PATH/.venv" ] && [ ! -e ".venv" ]; then
+      ln -s "$ORCA_ROOT_PATH/.venv" .venv
+    elif [ -f "requirements.txt" ] && [ ! -e ".venv" ]; then
+      python3 -m venv .venv
+      .venv/bin/pip install -r requirements.txt
+    fi
+
+    if [ -n "${ORCA_ROOT_PATH:-}" ] && [ -f "$ORCA_ROOT_PATH/.env" ] && [ ! -e ".env" ]; then
+      ln -s "$ORCA_ROOT_PATH/.env" .env
+    fi
+
+    if [ -d "frontend" ] && [ -f "frontend/package.json" ] && [ ! -e "frontend/node_modules" ]; then
+      if [ -n "${ORCA_ROOT_PATH:-}" ] && [ -d "$ORCA_ROOT_PATH/frontend/node_modules" ]; then
+        ln -s "$ORCA_ROOT_PATH/frontend/node_modules" frontend/node_modules
+      else
+        (cd frontend && npm ci --no-audit)
+      fi
+    fi
