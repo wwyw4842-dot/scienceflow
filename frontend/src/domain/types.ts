@@ -139,6 +139,20 @@ export type Phase =
   | 'signoff'
   | 'final'
 
+export type BotId = 'main' | 'write' | 'stat' | 'check' | 'gate'
+/** 能发消息的一方：人或 Bot */
+export type Party = Role | BotId
+
+export interface Message {
+  id: string
+  from: Party
+  to: Party
+  text: string
+  at: string
+  /** task：张老师派的任务 */
+  task?: 'open' | 'done'
+}
+
 export interface AppState {
   schema: number
   /** 每次跳转或重来都会换一个值，用来作废还没落地的回放 */
@@ -162,5 +176,8 @@ export interface AppState {
   anchorStale: Record<string, 'check' | 'rerun'>
   cards: Card[]
   trace: TraceEvent[]
+  messages: Message[]
+  /** 每个人在每个会话里看到第几条 */
+  seen: Record<Role, Record<string, number>>
   seq: number
 }

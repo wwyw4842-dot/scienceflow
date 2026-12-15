@@ -237,7 +237,7 @@ describe('岔路不留死结', () => {
   it('交接草稿没发，乙自己补跑：草稿撤下，定稿后没有残留待办', () => {
     let s = run(stateAt(2), { type: 'addUTest', as: 'yi' }, { type: 'runUTest', as: 'yi' })
     expect(s.cards.some((c) => c.kind === 'handoff')).toBe(false)
-    expect(nextStep(s)).toMatchObject({ role: 'jia', to: 'map/interpret' })
+    expect(nextStep(s)).toMatchObject({ role: 'jia', text: '用检验结果更新正文' })
     s = run(s, { type: 'rewrite', as: 'jia' }, { type: 'approveDraft', as: 'yi' }, { type: 'signoff', as: 'pi' })
     expect(s.phase).toBe('final')
     expect(reduce(s, { type: 'sendHandoff', as: 'jia' })).toBe(s)

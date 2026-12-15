@@ -1,5 +1,5 @@
 /**
- * 六个界面共用的名字与固定文案。
+ * 所有界面共用的名字与固定文案。
  * 任何界面都不要自己再写一份成员名、规范名、红线名或状态名。
  */
 import type { CardType, Role, SnippetId, Strength, Zone } from './types'
@@ -49,38 +49,3 @@ export const REDLINES = {
 } as const
 
 export const CELLS = { code: '代码红线', words: '原话遵从', human: '人工复核' }
-
-export const FLOWS: { name: string; uses: string[]; steps: { text: string; by: 'code' | 'ai' | 'human' }[] }[] = [
-  {
-    name: '结果解读写作',
-    uses: ['interpret'],
-    steps: [
-      { text: '挑选规范', by: 'ai' },
-      { text: '写初稿', by: 'ai' },
-      { text: '三条红线', by: 'code' },
-      { text: '原话遵从检查', by: 'code' },
-      { text: '起草交接卡', by: 'ai' },
-      { text: '发起人确认发送', by: 'human' },
-    ],
-  },
-  {
-    name: '面板基准回归',
-    uses: ['baseline', 'robust'],
-    steps: [
-      { text: '识别字段', by: 'code' },
-      { text: '双向固定效应回归', by: 'code' },
-      { text: '另一套算法复算', by: 'code' },
-      { text: '出三线表', by: 'code' },
-    ],
-  },
-  {
-    name: 'U 型检验与拐点置信区间',
-    uses: ['utest'],
-    steps: [
-      { text: '生成二次项', by: 'code' },
-      { text: 'Sasabuchi 检验', by: 'code' },
-      { text: '拐点置信区间', by: 'code' },
-      { text: '出表与图', by: 'code' },
-    ],
-  },
-]

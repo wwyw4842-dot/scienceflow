@@ -5,12 +5,15 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { ZONE } from '../domain/copy'
 import { nodeStatus } from '../domain/state'
-import type { Anchor, AppState, StepNode } from '../domain/types'
+import type { Anchor, AppState, BotId, StepNode } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar } from '../ui/bits'
-import { AddStepDialog, AnchorDialog, RelayDialog } from './MapDialogs'
-import { Inspector } from './Inspector'
+import { AddStepDialog, AnchorDialog } from './MapDialogs'
+import { StepPanel } from './StepPanel'
+
+/** 这一步由哪个 Bot 干活 */
+export const botOf = (id: string): BotId => (['baseline', 'robust', 'utest'].includes(id) ? 'stat' : 'write')
 
 const W = 200
 // 只按主要节点取景，背景色块不参与；底部给图例留位
@@ -34,7 +37,7 @@ function StepCard({ data }: NodeProps<Node<StepData>>) {
       <div className="node-t">{step.title}</div>
       <div className="node-d">{st.desc}</div>
       <div className="node-f">
-        <Avatar who={step.owner} size="sm" />{step.reviewer && <Avatar who={step.reviewer} size="sm" review />}
+        <Avatar who={step.owner} size="sm" /><Avatar who={botOf(step.id)} size="sm" />
         <span className="when">{st.when}</span>
       </div>
       <Handle type="source" id="b" position={Position.Bottom} />
@@ -128,9 +131,8 @@ function ZoomBar() {
 }
 
 function Canvas() {
-  const { s, role, route, act, go, notify } = useStore()
+  const { s, route, act, go, notify } = useStore()
   const [adding, setAdding] = useState(false)
-  const [relaying, setRelaying] = useState(false)
   const [anchor, setAnchor] = useState<Anchor['id'] | null>(null)
   const ghost = s.phase === 'blocked' && s.utest === 'none'
   const selected = route.id ?? 'interpret'
@@ -172,11 +174,9 @@ function Canvas() {
         onNodeDragStop={(_, n) => act({ type: 'moveNode', id: n.id, x: n.position.x, y: n.position.y })}
         onNodeClick={(_, n) => {
           if (n.id === 'ghost') {
-            if (role === 'yi') { if (act({ type: 'addUTest', as: 'yi' })) go('node/utest') }
-            else notify('这一步由乙来补。甲可以在右侧发交接卡')
+            go('bot/main')
           } else if (s.nodes.some((x) => x.id === n.id)) go(`map/${n.id}`)
         }}
-        onNodeDoubleClick={(_, n) => n.id === 'utest' && go('node/utest')}
         onConnect={onConnect}
         onEdgesDelete={(list) => list.forEach((e) => act({ type: 'removeEdge', id: e.id }))}
         deleteKeyCode={['Delete', 'Backspace']}
@@ -187,18 +187,17 @@ function Canvas() {
         maxZoom={1.6}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="rgba(0,0,0,.1)" />
-        <Panel position="top-right" className="tools"><button className="btn sec" onClick={() => setRelaying(true)}><Icon name="quote" small />代录一句话</button><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
+        <Panel position="top-right"><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
         <Panel position="bottom-left" className="float legend">
           <span className="k"><i className="dot g" />已采用</span>
           <span className="k"><i className="dot b" />运行中</span>
           <span className="k"><i className="dot a" />需要处理</span>
           <span className="k"><i className="dot x" />未开始</span>
-          <span className="k"><Avatar who="jia" size="sm" />主责</span>
-          <span className="k"><Avatar who="yi" size="sm" review />复核</span>
+          <span className="k"><Avatar who="jia" size="sm" />负责人</span>
+          <span className="k"><Avatar who="write" size="sm" />干活的 Bot</span>
         </Panel>
         <ZoomBar />
       </ReactFlow>
-      {relaying && <RelayDialog nodeId={selected} onClose={() => setRelaying(false)} />}
       {adding && <AddStepDialog onClose={() => setAdding(false)} />}
       {anchor && <AnchorDialog id={anchor} onClose={() => setAnchor(null)} />}
     </div>
@@ -209,7 +208,7 @@ export function MapScreen() {
   return (
     <>
       <ReactFlowProvider><Canvas /></ReactFlowProvider>
-      <Inspector />
+      <StepPanel />
     </>
   )
 }

@@ -19,6 +19,11 @@ const PATHS = {
   scale: 'M10 3v14M6 17h8M4 6h12M4 6l-2 5h4zM16 6l-2 5h4z',
   quote: 'M4 5h12v8H9l-4 3v-3H4zM7 8h6M7 10.5h4',
   menu: 'M3.5 6h13M3.5 10h13M3.5 14h13',
+  chat: 'M3.5 5h13v9H9l-4 3v-3H3.5z',
+  search: 'M13.5 8.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM12.2 12.2 17 17',
+  down: 'm5 8 5 5 5-5',
+  back: 'm12 5-5 5 5 5',
+  book: 'M4 4h5a2 2 0 0 1 1 1.7A2 2 0 0 1 11 4h5v11h-5a1.5 1.5 0 0 0-1 .6 1.5 1.5 0 0 0-1-.6H4zM10 5.7v9.9',
   close: 'M5 5l10 10M15 5 5 15',
   trash: 'M4 6h12M8 6V4h4v2M5.5 6l.7 10.5h7.6L14.5 6',
 } as const

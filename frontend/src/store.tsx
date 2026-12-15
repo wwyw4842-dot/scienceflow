@@ -1,12 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
 import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
-import type { AppState, NumRef, Role } from './domain/types'
+import type { AppState, ArtifactId, NumRef, Role } from './domain/types'
 
 const KEY = 'scienceflow-prototype'
 
 export interface Job { title: string; by: Role }
-export interface Route { page: 'map' | 'node' | 'trace' | 'inbox' | 'library'; id?: string; sub?: string }
+const PAGES = ['bot', 'msg', 'trace', 'library', 'map'] as const
+export interface Route { page: (typeof PAGES)[number]; id?: string; sub?: string }
+/** 右侧抽屉：完整的表，或者选数据 */
+export type Panel = { t: 'table'; id: ArtifactId } | { t: 'data' } | null
 
 interface Store {
   s: AppState
@@ -15,7 +18,10 @@ interface Store {
   job: Job | null
   toast: string | null
   source: { ref: NumRef; x: number; y: number } | null
-  act: (a: Action) => boolean
+  panel: Panel
+  setPanel: (p: Panel) => void
+  /** quiet：做不了也不提示，用于“已读”这类自动动作 */
+  act: (a: Action, quiet?: boolean) => boolean
   /** 回放一段录制：先显示进度，再落状态 */
   play: (job: Job, ms: number, a: Action | Action[], then?: () => void) => void
   go: (to: string) => void
@@ -51,7 +57,7 @@ const readRole = (): Role => {
 }
 const readRoute = (): Route => {
   const [page, id, sub] = location.hash.replace(/^#\/?/, '').split('/')
-  return ['map', 'node', 'trace', 'inbox', 'library'].includes(page) ? { page: page as Route['page'], id: id || undefined, sub } : { page: 'map', id: 'interpret' }
+  return (PAGES as readonly string[]).includes(page) ? { page: page as Route['page'], id: id || undefined, sub } : { page: 'bot', id: 'main' }
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -61,6 +67,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [job, setJob] = useState<Job | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [source, showSource] = useState<Store['source']>(null)
+  const [panel, setPanel] = useState<Panel>(null)
   const live = useRef(s)
   const timer = useRef(0)
   const toastTimer = useRef(0)
@@ -75,6 +82,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const onHash = () => {
       setRoute(readRoute())
       showSource(null)
+      setPanel(null)
     }
     // 同一浏览器开三个窗口时，状态互相同步
     const onStorage = (e: StorageEvent) => {
@@ -99,13 +107,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600)
   }, [])
 
-  const act = useCallback((a: Action) => {
+  const act = useCallback((a: Action, quiet = false) => {
     // 以存档为准：别的窗口可能刚写过，而同步事件还没到
     const now = read() ?? live.current
     const next = reduce(now, a)
     if (next === now) {
       commit(now)
-      notify(changedAnchor(now) ? '锚点已改，没有对应录制，这一步先暂停' : '这一步现在做不了，可能已经在别的窗口处理过')
+      if (!quiet) notify(changedAnchor(now) ? '锚点已改，没有对应录制，这一步先暂停' : '这一步现在做不了，可能已经在别的窗口处理过')
       return false
     }
     commit(next)
@@ -131,26 +139,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setRole = useCallback((r: Role, to?: string) => {
     const url = new URL(location.href)
     url.searchParams.set('as', r)
-    // 待办卡片是按角色分的，换角色时不沿用上一个人的卡片
+    // 会话是按人分的，换角色时不沿用上一个人的会话
     const now = readRoute()
-    const hash = to ?? (now.page === 'inbox' ? 'inbox' : [now.page, now.id, now.sub].filter(Boolean).join('/'))
+    const hash = to ?? (now.page === 'msg' ? 'msg' : [now.page, now.id, now.sub].filter(Boolean).join('/'))
     url.hash = '/' + hash
     history.replaceState(null, '', url)
     setRoleState(r)
     setRoute(readRoute())
     showSource(null)
+    setPanel(null)
   }, [])
 
   const jump = useCallback((stage: number) => {
     clearTimeout(timer.current)
     setJob(null)
     showSource(null)
+    setPanel(null)
     commit({ ...stateAt(stage), epoch: Date.now() })
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, route, job, toast, source, act, play, go, setRole, jump, notify, showSource }),
-    [s, role, route, job, toast, source, act, play, go, setRole, jump, notify],
+    () => ({ s, role, route, job, toast, source, panel, setPanel, act, play, go, setRole, jump, notify, showSource }),
+    [s, role, route, job, toast, source, panel, act, play, go, setRole, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

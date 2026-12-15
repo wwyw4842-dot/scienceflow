@@ -1,20 +1,23 @@
 import { test } from '@playwright/test'
 
-const DIR = '../docs/ui-prototype-v3/screens'
+const DIR = '../docs/ui-prototype-v4/screens'
 // [文件名, 演示进度, 角色, 地址]
 const SHOTS: [string, number, string, string][] = [
-  ['01-research-map', 1, 'jia', 'map/interpret'],
-  ['02-node-u-test', 4, 'yi', 'node/utest'],
-  ['03-trace-compare', 6, 'yi', 'trace/interpret'],
-  ['04-inbox-member', 2, 'jia', 'inbox'],
-  ['05-mentor-decision', 6, 'pi', 'inbox'],
-  ['06-skill-library', 6, 'yi', 'library'],
+  ['01-chat', 1, 'jia', 'bot/main'],
+  ['02-mentor-choose', 6, 'pi', 'bot/main'],
+  ['03-messages', 5, 'yi', 'msg/jia'],
+  ['04-trace', 6, 'yi', 'trace/write'],
+  ['05-recipes-by-category', 6, 'jia', 'library'],
+  ['06-recipes-by-bot', 6, 'jia', 'library/bot/stat'],
+  ['07-map', 6, 'jia', 'map/interpret'],
 ]
 for (const [name, stage, role, to] of SHOTS)
   test(name, async ({ page }) => {
     await page.goto('/')
-    await page.getByLabel(/演示进度/).selectOption(String(stage))
+    await page.locator('.demo summary').click()
+    await page.getByLabel('跳到哪一步').selectOption(String(stage))
     await page.goto(`/?as=${role}#/${to}`)
+    await page.reload()
     await page.waitForTimeout(500)
     await page.screenshot({ path: `${DIR}/${name}.png` })
   })

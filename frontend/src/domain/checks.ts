@@ -10,7 +10,7 @@ const STRONG_CLAIMS: { says: RegExp; needs: ArtifactId | null }[] = [
 const HEDGES = /可能|或许|似乎|may\b|might\b|possibly|suggest/i
 const PERCENT_READING = /(提升|提高|增加|增长|上升|扩大|下降|降低|减少|缩小)[^。；]{0,6}\d+(\.\d+)?\s*%/
 
-const refsOf = (segs: Seg[]): string[] =>
+export const refsOf = (segs: Seg[]): string[] =>
   segs.flatMap((s) => (typeof s === 'string' ? [] : 'ref' in s ? [s.ref] : refsOf(s.text)))
 const rawText = (segs: Seg[]): string =>
   segs.map((s) => (typeof s === 'string' ? s : 'ref' in s ? '' : rawText(s.text))).join('')
@@ -18,6 +18,9 @@ export const plainText = (segs: Seg[]): string =>
   segs
     .map((s) => (typeof s === 'string' ? s : 'ref' in s ? (lookup(s.ref)?.field.value ?? '缺失') : plainText(s.text)))
     .join('')
+
+/** 正文里出现的弱化词 */
+export const hedgesIn = (segs: Seg[]) => [...new Set(rawText(segs).match(new RegExp(HEDGES.source, 'gi')) ?? [])]
 
 export function runRedlines(segs: Seg[], available: ArtifactId[], opts: { logOutcome?: boolean } = {}): Check[] {
   const refs = refsOf(segs)

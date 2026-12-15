@@ -1,5 +1,5 @@
 /**
- * 演示课题的唯一状态机。六个界面都从这里读数据，动作都在这里校验角色。
+ * 演示课题的唯一状态机。所有界面都从这里读数据，动作都在这里校验角色。
  * reduce 是纯函数：不合法的动作（角色不对、时机不对）原样返回旧状态。
  */
 import {
@@ -10,10 +10,10 @@ import { checkAdherence, passedCount, runRedlines } from './checks'
 import { MEMBERS, SNIPPETS } from './copy'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, Card, Draft, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
+  Anchor, AppState, ArtifactId, BotId, Card, Draft, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 3
+export const SCHEMA = 4
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -37,6 +37,11 @@ export type Action =
   | { type: 'restoreAnchors'; as: Role }
   | { type: 'settleStale'; as: Role; id: string }
   | { type: 'resolveCard'; as: Role; card: string; result: string }
+  | { type: 'message'; as: Role; to: Role; text: string }
+  | { type: 'assign'; as: Role; to: Role; text: string }
+  | { type: 'finishTask'; as: Role; id: string }
+  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string }
+  | { type: 'see'; as: Role; thread: string; upto: number }
   | { type: 'addNode'; as: Role; title: string; zone: Zone }
   | { type: 'renameNode'; as: Role; id: string; title: string }
   | { type: 'removeNode'; as: Role; id: string }
@@ -107,6 +112,13 @@ export function initialState(): AppState {
       { id: 't-b3', node: 'baseline', kind: 'decide', branch: 'A', by: 'jia', title: '甲复核通过', detail: '采用 v1，附 1 条批注', at: '周三 09:40' },
       { id: 't-l1', node: 'lit', kind: 'write', branch: 'A', by: 'jia', title: '整理文献与研究空白', detail: '42 篇，标注 6 个研究空白，采用 v2', at: '周一 16:30' },
     ],
+    messages: [
+      { id: 'm1', from: 'pi', to: 'jia', text: '周五前把「结果解读与成文」写出来，我周末看。', at: '周一 09:10', task: 'open' },
+      { id: 'm2', from: 'pi', to: 'yi', text: '稳健性检验这周跑完三组。', at: '周一 09:12', task: 'open' },
+      { id: 'm4', from: 'yi', to: 'jia', text: '基准回归跑完了，表 2 你可以直接引用。', at: '周二 10:20' },
+      { id: 'm5', from: 'jia', to: 'yi', text: '收到，我这两天写结果解读。', at: '周二 10:31' },
+    ],
+    seen: { pi: {}, jia: {}, yi: {} },
     seq: 10,
   }
 }
@@ -219,24 +231,40 @@ export function humanCell(s: AppState, d: Draft): { state: 'ok' | 'idle' | 'warn
   return s.reviewedByPeer ? { state: 'ok', text: '乙已通过' } : { state: 'idle', text: '待乙复核' }
 }
 
-/** 演示引导：下一步该谁、去哪个界面 */
-export function nextStep(s: AppState): { role: Role; text: string; to: string } | null {
+/** 主线现在轮到谁、做什么 */
+export function nextStep(s: AppState): { role: Role; text: string } | null {
   if (changedAnchor(s)) return null
-  const open = (k: Card['kind']) => s.cards.find((c) => c.kind === k && c.status !== 'done')
-  if (s.phase === 'empty' || s.phase === 'unrecorded') return { role: 'jia', text: '在「结果解读与成文」输入原话', to: 'map/interpret' }
-  if (s.phase === 'blocked') {
-    const h = open('handoff')
-    if (!h && s.utest !== 'done') return { role: 'jia', text: '红线缺检验，请乙补跑', to: 'map/interpret' }
-    if (h?.status === 'draft') return { role: 'jia', text: '确认交接卡并发送', to: `inbox/${h.id}` }
-    if (s.utest !== 'done') return { role: 'yi', text: '接交接卡，跑 U 型检验', to: h ? `inbox/${h.id}` : 'node/utest' }
-    if (h) return { role: 'yi', text: '把结果回传给甲', to: 'node/utest' }
-    return { role: 'jia', text: '用表 3 重跑结果解读', to: 'map/interpret' }
+  const h = s.cards.find((c) => c.kind === 'handoff' && c.status !== 'done')
+  switch (s.phase) {
+    case 'empty':
+    case 'unrecorded':
+      return { role: 'jia', text: '说说这一段想怎么写' }
+    case 'blocked':
+      if (s.utest !== 'done') return h?.status === 'open' ? { role: 'yi', text: '补一份倒 U 型检验' } : { role: 'jia', text: '决定要不要请乙补检验' }
+      return h ? { role: 'yi', text: '把检验结果回传给甲' } : { role: 'jia', text: '用检验结果更新正文' }
+    case 'passed':
+      return { role: 'yi', text: '复核第二稿' }
+    case 'forked':
+      return { role: 'pi', text: '在 A、B 两版里选一版' }
+    case 'decided':
+      return { role: 'jia', text: '按批注改正文' }
+    case 'signoff':
+      return { role: 'pi', text: '定稿' }
+    case 'final':
+      return null
   }
-  if (s.phase === 'passed' && !s.reviewedByPeer) return { role: 'yi', text: '复核 v2，通过或改判规范', to: 'trace/interpret' }
-  if (s.phase === 'forked') return { role: 'pi', text: '在 A、B 两版里选一版', to: 'inbox/' + (open('abConflict')?.id ?? '') }
-  if (s.phase === 'decided') return { role: 'jia', text: '按张老师批注重写', to: 'inbox/' + (open('applyNote')?.id ?? '') }
-  if (s.phase === 'signoff') return { role: 'pi', text: '定稿', to: 'inbox/' + (open('signoff')?.id ?? '') }
-  return null
+}
+
+/** 进度编号 1–5 */
+export const PROGRESS = ['说想法', '写初稿', '补检验', '乙复核', '老师定稿']
+export function progress(s: AppState): number {
+  switch (s.phase) {
+    case 'empty': case 'unrecorded': return 0
+    case 'blocked': return 2
+    case 'passed': return 3
+    case 'forked': case 'decided': case 'signoff': return 4
+    case 'final': return 5
+  }
 }
 
 /* ---------- 状态迁移 ---------- */
@@ -526,6 +554,25 @@ export function reduce(prev: AppState, a: Action): AppState {
       close(c, a.result)
       return s
     }
+    case 'message':
+    case 'assign':
+      if (!a.text.trim() || a.to === a.as || (a.type === 'assign' && a.as !== 'pi')) return prev
+      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.to, text: a.text, at: s.now, ...(a.type === 'assign' ? { task: 'open' as const } : {}) })
+      return s
+    case 'finishTask': {
+      const m = s.messages.find((x) => x.id === a.id)
+      if (m?.task !== 'open' || m.to !== a.as) return prev
+      m.task = 'done'
+      return s
+    }
+    case 'chat':
+      if (!a.text.trim()) return prev
+      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now }, { id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now })
+      return s
+    case 'see':
+      if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
+      s.seen[a.as][a.thread] = a.upto
+      return s
     case 'addNode': {
       const title = a.title.trim()
       if (!title) return prev

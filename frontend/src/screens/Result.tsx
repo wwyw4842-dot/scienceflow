@@ -1,0 +1,98 @@
+import { useState } from 'react'
+import { asks } from '../domain/asks'
+import { ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
+import type { ArtifactId } from '../domain/types'
+import { useStore } from '../store'
+import { useOption } from '../ui/AskCard'
+import { Icon } from '../ui/Icon'
+import { UChart } from './UChart'
+
+/** 乙换一份数据。文件只在浏览器里读表头；离线版算不了别的数据，要说清楚 */
+export function DataPicker() {
+  const { s, role, setPanel } = useStore()
+  const run = useOption()
+  const [data, setData] = useState<Loaded | null>(null)
+  const ask = asks(s, role).find((a) => a.id === 'run-test')
+  const sample = () => { setPanel(null); if (ask) run(ask.options[0]) }
+  return (
+    <div className="data">
+      <h2>换一份数据</h2>
+      <DropZone data={data} onLoad={setData} />
+      {data?.ok && (
+        <div className="out">
+          <div className="out-h">{data.name}</div>
+          <p>认出 {data.cols!.length} 个字段，{data.rows!.toLocaleString('en-US')} 行，需要的变量都在。</p>
+          <p className="warn-t">离线版只录了示例数据的结果，算不了这份文件。接上后端以后就能算。</p>
+        </div>
+      )}
+      <p className="mut">示例数据：{DATASET.file}，{DATASET.firms.toLocaleString('en-US')} 家企业，{DATASET.years}，{DATASET.obs.toLocaleString('en-US')} 条观测。</p>
+      {ask && <button className="btn pri" onClick={sample}>用示例数据运行</button>}
+    </div>
+  )
+}
+
+interface Loaded { ok: boolean; name: string; rows?: number; cols?: string[]; problem?: string }
+const NEEDED = ['firm_id', 'year', 'green_pat', 'dig_index', 'size', 'lev', 'roa', 'age']
+
+/** 只在浏览器里读表头和行数，文件不会上传 */
+async function readCsv(f: File): Promise<Loaded> {
+  if (!/\.csv$/i.test(f.name)) return { ok: false, name: f.name, problem: '只认 CSV 文件' }
+  const lines = (await f.text()).replace(/^\uFEFF/, '').split(/\r?\n/).filter((x) => x.trim())
+  const cols = (lines[0] ?? '').split(',').map((x) => x.trim().replace(/^"|"$/g, ''))
+  const missing = NEEDED.filter((x) => !cols.includes(x))
+  if (missing.length) return { ok: false, name: f.name, problem: `缺少字段：${missing.join('、')}` }
+  return { ok: true, name: f.name, rows: lines.length - 1, cols }
+}
+
+function DropZone({ data, onLoad }: { data: Loaded | null; onLoad: (d: Loaded) => void }) {
+  const [over, setOver] = useState(false)
+  const take = async (f?: File) => { if (f) onLoad(await readCsv(f)) }
+  return (
+    <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]) }}>
+      <b>把 CSV 拖到这里</b>
+      <p>统计 Bot 会先认字段。文件只在本机读取，不会上传。</p>
+      {data?.problem && <p className="warn-t" role="alert">{data.name}：{data.problem}</p>}
+      <label className="btn sec">选择文件<input type="file" accept=".csv" className="sr" onChange={(e) => { void take(e.target.files?.[0]); e.target.value = '' }} /></label>
+    </div>
+  )
+}
+
+export function Result({ id }: { id: ArtifactId }) {
+  const a = ARTIFACTS[id]
+  const rows = id === 't3' ? TABLE3 : TABLE2
+  return (
+    <>
+      <div className="r-h">
+        <h2>{a.name}　{a.title}</h2>
+        <div className="chips"><span className="chip ok"><Icon name="check" small />两套算法结果一致</span><span className="chip line">录制回放</span></div>
+      </div>
+      <div className="r-body">
+        <div className="tbl">
+          <table className="tline">
+            <thead><tr><th /><th>(1) 基准实现</th><th>(2) 独立复算</th></tr></thead>
+            <tbody>
+              {rows.map((r) => [
+                <tr key={r.name}><td>{r.name}</td><td>{r.b}</td><td>{r.b}</td></tr>,
+                <tr key={r.name + 'se'}><td /><td className="se">{r.se}</td><td className="se">{r.se}</td></tr>,
+              ])}
+              <tr className="gap"><td>企业固定效应</td><td>是</td><td>是</td></tr>
+              <tr><td>年份固定效应</td><td>是</td><td>是</td></tr>
+              <tr><td>观测值</td><td>{a.fields.n.value}</td><td>{a.fields.n.value}</td></tr>
+            </tbody>
+          </table>
+          <div className="tnote">括号内为企业层面聚类稳健标准误。*** p&lt;0.01，** p&lt;0.05。roa、age 已控制，未列出。(1) statsmodels，(2) linearmodels。表中数字是演示用的示例数据。</div>
+        </div>
+        {id === 't3' && <div className="chart"><div className="chart-h">倒 U 型拟合曲线</div><UChart /><div className="small muted">横轴为数字经济指数，纵轴为对绿色专利申请数的拟合影响，点为分箱均值。虚线超出样本范围，只作参考。</div></div>}
+      </div>
+      {id === 't3' && (
+        <div className="stats">
+          <div className="stat hl"><div className="k">拐点</div><div className="v">{num('t3.turning')}</div><div className="s">在样本范围内</div></div>
+          <div className="stat"><div className="k">拐点 95% 置信区间</div><div className="v">{num('t3.ciLow')} – {num('t3.ciHigh')}</div><div className="s">Fieller 法</div></div>
+          <div className="stat"><div className="k">Sasabuchi 检验</div><div className="v">t = {num('t3.t')}</div><div className="s">p = {num('t3.p')}，拒绝单调</div></div>
+          <div className="stat"><div className="k">样本中的取值</div><div className="v">{num('t3.xMin')} – {num('t3.xMax')}</div><div className="s">数字经济指数</div></div>
+        </div>
+      )}
+      <div className="foot"><Icon name="file" small />结果存为{a.name}（{a.hash}）。正文直接引用这里的数字，结果更新后会提醒引用的人。</div>
+    </>
+  )
+}

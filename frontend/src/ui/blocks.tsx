@@ -1,0 +1,124 @@
+import { useState } from 'react'
+import { REDLINES, SNIPPETS } from '../domain/copy'
+import { DRAFT_NAME, type Call, type Output, type Run } from '../domain/runs'
+import { comparePair, draftOf, jiaWords } from '../domain/state'
+import { ARTIFACTS, num } from '../domain/stats'
+import type { Draft } from '../domain/types'
+import { UChart } from '../screens/UChart'
+import { useStore } from '../store'
+import { Icon } from './Icon'
+import { Avatar, Num, Paragraph, Quote } from './bits'
+
+/** Bot 交出来的东西：正文、检查结果、表、两版对比、交接单 */
+export function OutputView({ out, bare }: { out: Output; bare?: boolean }) {
+  const { s, setPanel } = useStore()
+  switch (out.t) {
+    case 'draft': {
+      const d = draftOf(s, out.id)
+      return d ? <div className="out"><div className="out-h">{DRAFT_NAME[d.id]}</div><Paragraph segs={d.segs} /></div> : null
+    }
+    case 'checks':
+      return <Checks d={draftOf(s, out.id)!} />
+    case 'table':
+      return (
+        <div className="out">
+          <div className="out-h">{ARTIFACTS[out.id].name}，{ARTIFACTS[out.id].title}<button className="link" onClick={() => setPanel({ t: 'table', id: out.id })}>看完整的表</button></div>
+          {out.id === 't3' ? (
+            <>
+              {!bare && <div className="mini-chart"><UChart /></div>}
+              <dl className="kv"><div><dt>拐点</dt><dd>{num('t3.turning')}</dd></div><div><dt>95% 区间</dt><dd>{num('t3.ciLow')} – {num('t3.ciHigh')}</dd></div><div><dt>p 值</dt><dd>{num('t3.p')}</dd></div></dl>
+            </>
+          ) : <dl className="kv"><div><dt>数字经济指数的系数</dt><dd>{num('t2.b')}</dd></div><div><dt>标准误</dt><dd>{num('t2.se')}</dd></div><div><dt>观测值</dt><dd>{num('t2.n')}</dd></div></dl>}
+        </div>
+      )
+    case 'pair': {
+      const p = comparePair(s)
+      if (!p) return null
+      return (
+        <div className="pair">
+          {([['A 版，甲的意思', p.a], ['B 版，乙的意思', p.b]] as const).map(([name, d]) => <div className="out" key={d.id}><div className="out-h">{name}</div><Paragraph segs={d.segs} /></div>)}
+        </div>
+      )
+    }
+    case 'handoff': {
+      const w = jiaWords(s)
+      const h = s.cards.find((c) => c.kind === 'handoff')
+      const ran = s.utest === 'done'
+      const closed = h?.result?.startsWith('已闭环')
+      return (
+        <details className="out fold">
+          <summary>交接单：补一份倒 U 型检验<Icon name="down" small /></summary>
+          {w && <Quote by="jia" text={w.text} />}
+          {h?.note && <p className="words">{h.note}</p>}
+          <div className="out-h">怎样算完成</div>
+          <ul className="cks"><Tick ok={ran}>乙交出检验结果，有拐点和置信区间</Tick><Tick ok={!!closed}>甲更新正文后，「{REDLINES.claim.name}」通过</Tick></ul>
+        </details>
+      )
+    }
+  }
+}
+
+function Tick({ ok, bad, children }: { ok: boolean; bad?: boolean; children: React.ReactNode }) {
+  return <li className={ok ? 'ok' : bad ? 'bad' : ''}><span aria-hidden="true">{ok ? '✓' : bad ? '!' : '○'}</span><span>{children}<span className="sr">{ok ? '，已通过' : bad ? '，没通过' : '，还没做'}</span></span></li>
+}
+
+function Checks({ d }: { d: Draft }) {
+  const words = { ok: '没有偏离甲的原话', rejudged: '语气按乙的意见放稳了', drift: '可能偏离了甲的原话' }[d.adherence]
+  return (
+    <div className="out">
+      <div className="out-h">{DRAFT_NAME[d.id]}的检查结果</div>
+      <ul className="cks">
+        {d.checks.map((c) => <Tick key={c.id} ok={c.ok} bad={!c.ok}>{REDLINES[c.id].name}{!c.ok && c.id === 'claim' && '：还没有倒 U 型检验'}{c.deferred && '，已标成待检验'}</Tick>)}
+        <Tick ok={d.adherence !== 'drift'} bad={d.adherence === 'drift'}>{words}</Tick>
+      </ul>
+    </div>
+  )
+}
+
+/** 一次工具调用。点开看查到了什么、来自哪里 */
+function CallRow({ c }: { c: Call }) {
+  return (
+    <details className={c.bad ? 'call bad' : 'call'}>
+      <summary>
+        <span className="call-ic"><Icon name={c.bad ? 'warn' : /^(search|read)/.test(c.code) ? 'search' : 'check'} small /></span>
+        <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span></span>
+        <Icon name="down" small />
+      </summary>
+      <div className="call-x">
+        <div><span className="k">得到</span><span className="words">{c.got}</span></div>
+        {c.items && <ul>{c.items.map((x) => <li key={x.k}><span>{x.k}</span>{x.ref ? <Num r={x.ref} /> : x.v && <b>{x.v}</b>}{x.note && <em>{x.note}</em>}</li>)}</ul>}
+        {c.from && <div><span className="k">来自</span><span>{c.from.join('、')}</span></div>}
+        <div><span className="k">工具</span><code>{c.code}</code></div>
+      </div>
+    </details>
+  )
+}
+
+export const isLookup = (c: Call) => /^(search|read|probe|trace|check)/.test(c.code)
+
+/** 一趟活：先一句话结果，展开是每一步 */
+export function RunView({ r, open = false, only, chat }: { r: Run; open?: boolean; only?: (c: Call) => boolean; chat?: boolean }) {
+  const { go } = useStore()
+  const [on, setOn] = useState(open)
+  const calls = only ? r.calls.filter(only) : r.calls
+  if (!calls.length) return null
+  return (
+    <div className={`run ${r.status}`}>
+      <button className="run-h" aria-expanded={on} onClick={() => setOn(!on)}>
+        <Avatar who={r.bot} size="sm" />
+        <span className="run-t">{r.line}</span>
+        <span className="run-m">{r.status === 'run' ? '进行中' : `${calls.length} 步${r.cost ? `，${r.cost}` : ''}`}</span>
+        <Icon name="down" small />
+      </button>
+      {on && (
+        <div className="run-x">
+          <div className="run-by">{r.at}，{r.task}</div>
+          {calls.map((c, i) => <CallRow key={c.code + i} c={c} />)}
+          {chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export const snippetName = (id: keyof typeof SNIPPETS) => SNIPPETS[id].name
