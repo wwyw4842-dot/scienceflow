@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ScienceFlow v3 · 数据节点：非线性 U 型检验（乙的视角）</title>
+<link rel="stylesheet" href="sf.css">
+<style>
+  .wrap { flex: 1; padding: 22px 28px 24px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .handoff {
+    display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 14px;
+    background: #fff; box-shadow: 0 0 0 .5px rgba(0,0,0,.09), 0 6px 20px -8px rgba(0,0,0,.1);
+  }
+  .handoff .from { font-size: 12px; color: var(--ink2); }
+  .handoff .what { font-size: 14px; font-weight: 600; margin-top: 1px; }
+  .handoff .done { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+
+  .cols { flex: 1; min-height: 0; display: flex; gap: 18px; }
+  .card { background: #fff; border-radius: 16px; box-shadow: 0 0 0 .5px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.03); }
+  .left { width: 372px; flex: none; padding: 18px 18px; display: flex; flex-direction: column; gap: 16px; }
+  .file { display: flex; align-items: center; gap: 12px; }
+  .file-ic { width: 38px; height: 44px; border-radius: 7px; background: linear-gradient(160deg, #E8F7EC, #CDEFD7); display: grid; place-items: center; color: #1D7F37; font-size: 10px; font-weight: 700; }
+  .file b { font-size: 14px; font-weight: 600; }
+  .file .muted { font-size: 12px; }
+  .roles { display: flex; flex-direction: column; }
+  .role-r { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hair2); font-size: 12.5px; }
+  .role-r:first-child { border-top: 0; }
+  .role-r .k { width: 88px; flex: none; color: var(--ink2); }
+  .role-r .v { font-weight: 500; }
+  .role-r .v small { font-weight: 400; color: var(--ink2); margin-left: 6px; font-size: 12px; }
+  .role-r .src { margin-left: auto; font-size: 11px; color: var(--blue); display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .act { border-radius: 12px; padding: 12px 14px; background: var(--paper); display: flex; flex-direction: column; gap: 6px; }
+  .act.done { background: #fff; box-shadow: 0 0 0 1.5px var(--blue); }
+  .act-t { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+  .act-t .ic { color: var(--blue); }
+  .act p { font-size: 12px; color: var(--ink2); }
+  .act .row { display: flex; align-items: center; gap: 8px; }
+  .act .row .btn { margin-left: auto; height: 26px; font-size: 12px; padding: 0 10px; }
+  .ask { font-size: 12px; color: var(--ink2); display: flex; gap: 8px; align-items: flex-start; padding: 0 2px; }
+  .ask .ic { color: var(--bot); margin-top: 1px; }
+
+  .right { flex: 1; min-width: 0; padding: 20px 24px 18px; display: flex; flex-direction: column; }
+  .r-h { display: flex; align-items: center; gap: 10px; }
+  .r-h h2 { font-size: 18px; font-weight: 600; letter-spacing: -.015em; }
+  .r-h .chips { margin-left: auto; display: flex; gap: 6px; }
+  .r-body { display: flex; gap: 26px; margin-top: 18px; }
+  .r-body .tline { width: 330px; flex: none; }
+  .tnote { margin-top: 8px; font-size: 11px; color: var(--ink2); line-height: 1.5; width: 330px; }
+  .chart { flex: 1; min-width: 0; }
+  .chart-h { font-size: 12px; font-weight: 600; color: var(--ink2); margin-bottom: 6px; }
+  .chart svg text { font-family: var(--sans); font-size: 10.5px; fill: #8E8E93; }
+  .stats { margin-top: auto; display: flex; gap: 10px; padding-top: 18px; }
+  .stat { flex: 1; border-radius: 12px; background: var(--paper); padding: 11px 14px; }
+  .stat .k { font-size: 11.5px; color: var(--ink2); }
+  .stat .v { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin-top: 2px; }
+  .stat .s { font-size: 11.5px; color: var(--ink2); }
+  .stat.hl { background: var(--blue-soft); }
+  .stat.hl .v { color: #0058B0; }
+  .foot { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="proj">
+      <div class="proj-app"><span class="proj-mark"><svg viewBox="0 0 12 12"><path d="M2 9.5c1.5-5 4.5-7 8-7M2 9.5h8"/></svg></span>ScienceFlow</div>
+      <div class="proj-name">数字经济与绿色创新</div>
+      <div class="proj-sub">制造业企业面板实证，第 2 周</div>
+    </div>
+    <nav class="nav">
+      <a class="on"><svg class="ic" viewBox="0 0 20 20"><path d="M2.5 5.5 7 3.5l6 2 4.5-2v11l-4.5 2-6-2-4.5 2z"/><path d="M7 3.5v11M13 5.5v11"/></svg>研究地图</a>
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="M3 11.5 5 4.5h10l2 7v4H3z"/><path d="M3 11.5h4l1 2h4l1-2h4"/></svg>待我处理<span class="n">2</span></a>
+      <a><svg class="ic" viewBox="0 0 20 20"><circle cx="6" cy="4.5" r="1.8"/><circle cx="6" cy="15.5" r="1.8"/><circle cx="14" cy="8" r="1.8"/><path d="M6 6.3v7.4M14 9.8c0 3-8 1.5-8 4"/></svg>过程追溯</a>
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="m10 3 7 3.5-7 3.5-7-3.5z"/><path d="m3 10 7 3.5 7-3.5"/><path d="m3 13.5 7 3.5 7-3.5"/></svg>技能与流程库</a>
+    </nav>
+    <div class="anchors">
+      <div class="anchors-t"><svg class="ic" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>课题锚点<span>4/4 已确认</span></div>
+      <ul>
+        <li><b>研究问题</b>数字经济→绿色创新</li>
+        <li><b>核心假说</b>H1 倒 U 型关系</li>
+        <li><b>核心测度</b>数字经济指数</li>
+        <li><b>主样本</b>2011–2022 制造业</li>
+      </ul>
+    </div>
+    <div class="people">
+      <div class="person"><span class="av zhang">张</span><div><div class="who">张老师</div><div class="role">导师，定锚与终审</div></div></div>
+      <div class="person"><span class="av jia">甲</span><div><div class="who">甲</div><div class="role">理论写作，主责故事线</div></div></div>
+      <div class="person"><span class="av yi">乙</span><div><div class="who">乙（你）</div><div class="role">数据实证，主责证据线</div></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <span class="crumb">研究地图 /</span><h1 style="margin-left:-8px">非线性 U 型检验</h1>
+      <div class="island">
+        <span class="av sm yi">乙</span>
+        <span class="txt">U 型检验已完成<em>0.6 秒</em></span>
+        <svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="#34C759"/><path d="m6.3 10.3 2.4 2.4 5-5.2" stroke="#fff" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="seg">
+        <span><span class="av sm zhang">张</span>张老师</span>
+        <span><span class="av sm jia">甲</span>甲</span>
+        <span class="on"><span class="av sm yi">乙</span>乙</span>
+      </div>
+      <div class="truth"><i class="dot g"></i>实时运行，统计在本机计算</div>
+    </header>
+
+    <section class="stage">
+      <div class="wrap">
+        <div class="handoff">
+          <span class="av jia">甲</span>
+          <div>
+            <div class="from">甲交给你，周三 14:09，经 Bot 转达</div>
+            <div class="what">补跑非线性 U 型检验，让「结果解读与成文」的红线通过</div>
+          </div>
+          <div class="done">
+            <span class="chip ok"><svg class="ic ic-s" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>完成标准已满足</span>
+            <button class="btn pri">回传给甲</button>
+          </div>
+        </div>
+
+        <div class="cols">
+          <div class="card left">
+            <div class="file">
+              <div class="file-ic">CSV</div>
+              <div><b>panel.csv</b><div class="muted">3,412 家企业，2011–2022，28,764 条观测</div></div>
+            </div>
+            <div>
+              <div class="lab" style="margin-bottom:4px">字段已识别，可直接改</div>
+              <div class="roles">
+                <div class="role-r"><span class="k">被解释变量</span><span class="v">green_pat<small>绿色专利申请数</small></span><span class="src"><svg class="ic ic-s" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>来自锚点</span></div>
+                <div class="role-r"><span class="k">核心解释变量</span><span class="v">dig_index<small>数字经济指数</small></span><span class="src"><svg class="ic ic-s" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>来自锚点</span></div>
+                <div class="role-r"><span class="k">二次项</span><span class="v">dig_index²<small>自动生成</small></span></div>
+                <div class="role-r"><span class="k">控制变量</span><span class="v">size、lev、roa、age</span></div>
+                <div class="role-r"><span class="k">固定效应</span><span class="v">企业、年份</span></div>
+                <div class="role-r"><span class="k">标准误</span><span class="v">按企业聚类</span></div>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div class="lab">可以直接运行</div>
+              <div class="act">
+                <div class="act-t"><svg class="ic" viewBox="0 0 20 20"><path d="M6.5 4.5v11l9-5.5z"/></svg>双向固定效应回归，并用另一套算法复算</div>
+                <div class="row"><p>你周二用相同设定跑过，结果可以直接用</p><button class="btn sec">复用结果</button></div>
+              </div>
+              <div class="act done">
+                <div class="act-t"><svg class="ic" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>U 型检验与拐点置信区间</div>
+                <p>Sasabuchi 检验，拐点区间用 Fieller 法。刚刚完成</p>
+              </div>
+            </div>
+            <div class="ask"><svg class="ic" viewBox="0 0 20 20"><path d="M10 2.5c.6 3.8 1.7 4.9 5.5 5.5-3.8.6-4.9 1.7-5.5 5.5-.6-3.8-1.7-4.9-5.5-5.5 3.8-.6 4.9-1.7 5.5-5.5z"/></svg>需要别的检验？告诉 Bot 你想验证什么，它会先列出步骤给你确认再运行。</div>
+          </div>
+
+          <div class="card right">
+            <div class="r-h">
+              <h2>表 3　非线性关系检验</h2>
+              <div class="chips">
+                <span class="chip ok"><svg class="ic ic-s" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>两套算法结果一致</span>
+                <span class="chip line">本机代码计算</span>
+              </div>
+            </div>
+            <div class="r-body">
+              <div>
+                <table class="tline">
+                  <thead><tr><th></th><th>(1) 基准实现</th><th>(2) 独立复算</th></tr></thead>
+                  <tbody>
+                    <tr class="gap"><td>dig_index</td><td>0.412***</td><td>0.412***</td></tr>
+                    <tr><td></td><td class="se">(0.087)</td><td class="se">(0.087)</td></tr>
+                    <tr><td>dig_index²</td><td>−0.186***</td><td>−0.186***</td></tr>
+                    <tr><td></td><td class="se">(0.041)</td><td class="se">(0.041)</td></tr>
+                    <tr><td>size</td><td>0.214***</td><td>0.214***</td></tr>
+                    <tr><td></td><td class="se">(0.032)</td><td class="se">(0.032)</td></tr>
+                    <tr><td>lev</td><td>−0.097**</td><td>−0.097**</td></tr>
+                    <tr><td></td><td class="se">(0.044)</td><td class="se">(0.044)</td></tr>
+                    <tr class="gap"><td>企业固定效应</td><td>是</td><td>是</td></tr>
+                    <tr><td>年份固定效应</td><td>是</td><td>是</td></tr>
+                    <tr><td>观测值</td><td>28,764</td><td>28,764</td></tr>
+                    <tr><td>组内 R²</td><td>0.312</td><td>0.312</td></tr>
+                  </tbody>
+                </table>
+                <div class="tnote">括号内为企业层面聚类稳健标准误。*** p&lt;0.01，** p&lt;0.05。roa、age 已控制，未列出。(1) statsmodels，(2) linearmodels，系数最大差异 3×10⁻⁹。</div>
+              </div>
+              <div class="chart">
+                <div class="chart-h">倒 U 型拟合曲线</div>
+                <svg viewBox="0 0 380 250" width="100%">
+                  <rect x="232" y="20" width="70" height="194" fill="rgba(0,113,227,.07)"/>
+                  <g stroke="rgba(0,0,0,.06)"><path d="M44 214H372M44 166.5H372M44 119H372M44 71.5H372M44 24H372"/></g>
+                  <path d="M44 214H372" stroke="rgba(0,0,0,.25)"/>
+                  <rect x="60" y="226" width="252" height="4" rx="2" fill="rgba(0,0,0,.12)"/>
+                  <polyline fill="none" stroke="#0071E3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="44,214 60,189.9 84,157 104,133 124,111.4 144,93 164,77 184,64 204,53.9 224,46.5 244,42.2 266,40.6 284,41.8 300,44.4 312,48.2"/>
+                  <polyline fill="none" stroke="#0071E3" stroke-width="1.6" stroke-dasharray="3 4" opacity=".45" points="312,48.2 330,54.5 348,63.5 364,74.9"/>
+                  <path d="M266 30V214" stroke="#0071E3" stroke-width="1" stroke-dasharray="3 3"/>
+                  <circle cx="266" cy="40.6" r="4.5" fill="#fff" stroke="#0071E3" stroke-width="2"/>
+                  <g fill="#1D1D1F" opacity=".32">
+                    <circle cx="70" cy="183" r="3"/><circle cx="96" cy="148" r="3"/><circle cx="120" cy="120" r="3"/><circle cx="146" cy="88" r="3"/><circle cx="172" cy="76" r="3"/><circle cx="198" cy="58" r="3"/><circle cx="224" cy="51" r="3"/><circle cx="250" cy="40" r="3"/><circle cx="276" cy="45" r="3"/><circle cx="300" cy="50" r="3"/>
+                  </g>
+                  <text x="272" y="34" style="fill:#0058B0;font-weight:600">拐点 1.11</text>
+                  <text x="236" y="207" style="fill:#0058B0">95% 区间</text>
+                  <text x="44" y="246">0</text><text x="120" y="246">0.4</text><text x="196" y="246">0.8</text><text x="276" y="246">1.2</text><text x="352" y="246">1.6</text>
+                  <text x="62" y="222" style="font-size:9.5px">样本中的取值范围</text>
+                </svg>
+                <div class="small muted" style="margin-top:2px">横轴为数字经济指数，点为分箱均值。虚线部分超出样本范围，只作参考。</div>
+              </div>
+            </div>
+            <div class="stats">
+              <div class="stat hl"><div class="k">拐点</div><div class="v">1.11</div><div class="s">数字经济指数</div></div>
+              <div class="stat"><div class="k">拐点 95% 置信区间</div><div class="v">0.94 – 1.29</div><div class="s">Fieller 法</div></div>
+              <div class="stat"><div class="k">Sasabuchi 检验</div><div class="v">t = 3.27</div><div class="s">p = 0.001，拒绝单调</div></div>
+              <div class="stat"><div class="k">样本中的取值</div><div class="v">0.08 – 1.34</div><div class="s">拐点在样本范围内</div></div>
+            </div>
+            <div class="foot"><svg class="ic ic-s" viewBox="0 0 20 20"><path d="M5 2.5h7l3 3v12H5z"/><path d="M12 2.5v3h3"/></svg>结果已存为表 3（#7c02）。甲的正文会直接引用这里的数字，改动后会提醒引用方。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>
