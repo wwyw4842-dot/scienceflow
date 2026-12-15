@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { CARD_LABEL, MEMBERS } from '../domain/copy'
-import { handled, inbox, jiaWords, piNote } from '../domain/state'
+import { RERUN, draftOf, handled, inbox, jiaWords, piNote } from '../domain/state'
 import type { Card, CardType } from '../domain/types'
+import { canReplayNote } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { Icon, type IconName } from '../ui/Icon'
 import { Avatar, Quote, you } from '../ui/bits'
@@ -100,7 +101,11 @@ function Body({ c }: { c: Card }) {
       )
     case 'stale':
       return (
-        <div className="acts"><button className="btn pri lg" onClick={() => done('核对过，不用重跑')}>核对过，不用重跑</button><button className="btn sec lg" onClick={() => done('标为待重跑')}>标为待重跑</button></div>
+        <div className="acts">
+          {s.anchorStale[c.nodeId!]
+            ? <><button className="btn pri lg" onClick={() => done(RERUN)}>{RERUN}</button><button className="btn sec lg" onClick={() => go(`map/${c.nodeId}`)}>看这一步</button></>
+            : <><button className="btn pri lg" onClick={() => done('核对过，不用重跑')}>核对过，不用重跑</button><button className="btn sec lg" onClick={() => done(RERUN)}>{RERUN}</button></>}
+        </div>
       )
     case 'handoffReturn':
       return (
@@ -118,10 +123,12 @@ function Body({ c }: { c: Card }) {
       )
     case 'applyNote': {
       const note = piNote(s)!
+      const hit = canReplayNote(note.text, draftOf(s, s.adopted)!.branch)
       return (
         <>
           <div><div className="blk-h">张老师的批注</div><Quote by="pi" text={note.text} meta={note.at} /></div>
-          <div className="acts"><button className="btn pri lg" disabled={!!job} onClick={() => play({ title: '按批注重写', by: 'jia' }, 1400, { type: 'applyNote', as: 'jia' }, () => { notify('已送张老师定稿'); go('map/interpret') })}>按批注重写，送张老师定稿</button></div>
+          {!hit && <p className="clash">这条批注没有录制对应的重写。批注会保留，正文不会变，定稿卡上也会写明。</p>}
+          <div className="acts"><button className="btn pri lg" disabled={!!job} onClick={() => play({ title: hit ? '按批注重写' : '送张老师定稿', by: 'jia' }, 1400, { type: 'applyNote', as: 'jia' }, () => { notify('已送张老师定稿'); go('map/interpret') })}>{hit ? '按批注重写，送张老师定稿' : '正文不变，送张老师定稿'}</button></div>
         </>
       )
     }

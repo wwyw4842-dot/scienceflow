@@ -18,7 +18,7 @@ export function RejudgeDialog({ onClose }: { onClose: () => void }) {
         <p className="f-n">甲的 A 版原样保留，从这一步另外分出 B 版。两版意见不同，会请张老师裁决。</p>
         <label className="f-l" htmlFor="rj">理由，会作为你的原话附在卡片上</label>
         <textarea id="rj" autoFocus rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
-        {!reason && <button type="button" className="btn ghost sm example" onClick={() => setReason(YI_REASON + '。')}>填入演示理由</button>}
+        {!reason && <button type="button" className="btn ghost sm example" onClick={() => setReason(YI_REASON)}>填入演示理由</button>}
         <div className="dialog-a"><button type="button" className="btn sec" onClick={onClose}>取消</button><button className="btn pri" disabled={!reason.trim()}>改判，并发给张老师</button></div>
       </form>
     </Dialog>

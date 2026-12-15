@@ -37,7 +37,7 @@ export function LibraryScreen() {
           })}
           <div className="sk-log">
             <b>「{SNIPPETS[sel].name}」在结果解读里的记录</b>
-            {used.length === 0 ? <span>这一步还没有运行过。</span> : used.map(({ d, x }) => <span key={d.id}>段落 {d.id}：{STRENGTH_LABEL[x.strength]}，{x.by === 'human' ? `乙改判，“${x.reason}。”` : x.reason}</span>)}
+            {used.length === 0 ? <span>这一步还没有运行过。</span> : used.map(({ d, x }) => <span key={d.id}>段落 {d.id}：{STRENGTH_LABEL[x.strength]}，{x.by === 'human' ? `乙改判，“${x.reason}”` : x.reason}</span>)}
             {used.length > 0 && <button className="btn ghost sm" onClick={() => go('trace/interpret')}>打开过程追溯</button>}
           </div>
         </div>

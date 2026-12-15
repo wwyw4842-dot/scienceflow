@@ -15,13 +15,13 @@ export function Avatar({ who, size, review }: { who: Role | 'bot'; size?: 'sm'; 
 
 export const you = (r: Role, me: Role) => (r === me ? '你' : MEMBERS[r].name)
 
-/** 原话一律整句显示，不截断、不改写 */
+/** 原话逐字显示：不截断、不改写，也不补标点 */
 export function Quote({ by, text, meta }: { by: Role; text: string; meta?: string }) {
   return (
     <div className="quote">
       <Avatar who={by} size="sm" />
       <div>
-        <p>“{text}。”</p>
+        <p className="words">“{text}”</p>
         {meta && <div className="tm">{meta}</div>}
       </div>
     </div>

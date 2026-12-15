@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { MEMBERS, PROJECT, ROLES } from '../domain/copy'
-import { STAGES, inbox, nextStep, nodeStatus, stageOf } from '../domain/state'
+import { STAGES, changedAnchor, inbox, nextStep, nodeStatus, stageOf } from '../domain/state'
 import { lookup } from '../domain/stats'
 import type { Role } from '../domain/types'
 import { useStore } from '../store'
@@ -56,7 +56,7 @@ function Side() {
           <button className="demo-next" onClick={() => (next.role === role ? go(next.to) : setRole(next.role, next.to))}>
             <Avatar who={next.role} size="sm" /><span>下一步：{next.text}</span><Icon name="right" small />
           </button>
-        ) : <div className="demo-end"><Icon name="check" small />故事线已走完</div>}
+        ) : changedAnchor(s) ? <div className="demo-end paused"><Icon name="clock" small />锚点已改，故事线暂停</div> : <div className="demo-end"><Icon name="check" small />故事线已走完</div>}
       </div>
       <div className="people">
         {ROLES.map((r) => (
@@ -127,6 +127,20 @@ function SourcePop() {
   )
 }
 
+/** 锚点改过之后，录制结果不能再当证据，所以停下来说清楚 */
+function Paused() {
+  const { s, role, act } = useStore()
+  const a = changedAnchor(s)
+  if (!a) return null
+  return (
+    <div className="paused-bar" role="status">
+      <Icon name="warn" />
+      <span><b>{a.label}已改为{a.value}。</b>现有结果是按旧锚点录制的，不能当作新锚点的证据，后续步骤先暂停。</span>
+      {role === 'pi' ? <button className="btn sec sm" onClick={() => act({ type: 'restoreAnchors', as: 'pi' })}>改回原锚点</button> : <span className="who-can">张老师可以改回原锚点</span>}
+    </div>
+  )
+}
+
 export function Shell({ title, crumb, children }: { title: string; crumb?: { text: string; to: string }; children: ReactNode }) {
   const { role, setRole, toast } = useStore()
   return (
@@ -145,6 +159,7 @@ export function Shell({ title, crumb, children }: { title: string; crumb?: { tex
           </div>
           <Truth />
         </header>
+        <Paused />
         <section className="stage">{children}</section>
       </main>
       <SourcePop />

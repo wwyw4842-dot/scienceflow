@@ -137,6 +137,8 @@ export type Phase =
 
 export interface AppState {
   schema: number
+  /** 每次跳转或重来都会换一个值，用来作废还没落地的回放 */
+  epoch: number
   now: string
   phase: Phase
   anchors: Anchor[]
@@ -150,7 +152,10 @@ export interface AppState {
   hypothesis: boolean
   utest: 'none' | 'added' | 'done'
   reviewedByPeer: boolean
-  stale: string[]
+  /** 上游更新后受影响的步骤：check 等主责人核对，rerun 主责人已决定重跑 */
+  stale: Record<string, 'check' | 'rerun'>
+  /** 因锚点变更受影响的步骤，锚点改回时一起清掉 */
+  anchorStale: Record<string, 'check' | 'rerun'>
   cards: Card[]
   trace: TraceEvent[]
   seq: number

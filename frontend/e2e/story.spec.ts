@@ -85,6 +85,9 @@ test('锚点只能提议；导师批准后下游标为可能过期', async ({ pa
   await expect(page.locator('.anchors')).toContainText('2015–2022 制造业')
   await nav(page, '研究地图')
   await expect(page.locator('.react-flow__node', { hasText: '基准面板回归' })).toContainText('可能过期')
+  await expect(page.getByText('后续步骤先暂停')).toBeVisible()
+  await page.getByRole('button', { name: '改回原锚点' }).click()
+  await expect(page.getByText('后续步骤先暂停')).toHaveCount(0)
 })
 
 test('没录制的原话如实说明，不编正文', async ({ page }) => {
@@ -137,4 +140,20 @@ test('点开正文数字能看到来源；刷新和另开窗口状态一致', as
   await other.goto('/?as=pi#/inbox')
   await other.getByRole('button', { name: '采用 A 版', exact: true }).click()
   await expect(page.locator('.ver.A')).toContainText('已采用')
+})
+
+test('另一窗口还没收到同步时，也不会覆盖已做的裁决', async ({ page, context }) => {
+  await page.goto('/?as=pi#/inbox')
+  await page.getByLabel(/演示进度/).selectOption('6')
+  const late = await context.newPage()
+  // 让这个窗口收不到同步事件，停在旧画面
+  await late.addInitScript(() => addEventListener('storage', (e) => e.stopImmediatePropagation(), true))
+  await late.goto('/?as=pi#/inbox')
+  await page.getByText('B 版，结论稳妥').click()
+  await page.getByRole('button', { name: '采用 B 版', exact: true }).click()
+  await expect(late.getByRole('button', { name: '采用 A 版', exact: true })).toBeVisible()
+  await late.getByRole('button', { name: '维持原锚点' }).click()
+  await expect(late.locator('.decided')).toContainText('采用 B 版')
+  await expect(page.locator('.decided')).toContainText('维持原锚点')
+  await expect(page.locator('.decided')).toContainText('采用 B 版')
 })

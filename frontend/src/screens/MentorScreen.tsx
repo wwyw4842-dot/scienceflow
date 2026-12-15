@@ -3,7 +3,7 @@ import { CARD_LABEL, MEMBERS, SNIPPETS } from '../domain/copy'
 import { comparePair, currentDraft, handled, inbox, jiaWords, type AnchorChoice } from '../domain/state'
 import { num } from '../domain/stats'
 import type { Card, Draft } from '../domain/types'
-import { PI_NOTE } from '../replay/fakeAi'
+import { PI_NOTE, canReplayNote } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar, Paragraph, Quote } from '../ui/bits'
@@ -33,7 +33,7 @@ function Week() {
     { who: 'yi', text: '「基准面板回归」完成，两套算法结果一致', at: '周二，表 2' },
     ...(s.utest === 'done' ? [{ who: 'yi' as const, text: '新增「非线性 U 型检验」，两套算法结果一致', at: '周三，表 3' }] : []),
     ...(a ? [{ who: 'jia' as const, text: '「结果解读与成文」三条红线全部通过', at: '周三，段落 v2' }] : []),
-    ...(s.phase === 'blocked' ? [{ who: 'jia' as const, text: '「结果解读与成文」缺 U 型检验，甲和乙在补', at: '周三，不需要您处理' }] : []),
+    ...(s.phase === 'blocked' ? [{ who: 'jia' as const, text: s.utest === 'done' ? '「结果解读与成文」等甲用表 3 重跑' : '「结果解读与成文」缺 U 型检验，甲和乙在补', at: '周三，不需要您处理' }] : []),
     ...inbox(s, 'pi').map((c) => ({ who: c.from as 'jia' | 'yi', text: c.kind === 'abConflict' ? '结果解读有 A、B 两版，等您选' : c.title, at: `${c.at}，见右侧`, need: true })),
   ]
   const stale = s.cards.filter((c) => c.kind === 'stale' && c.status === 'open').length
@@ -67,7 +67,7 @@ function Conflict({ c }: { c: Card }) {
         {opts.map((o) => (
           <div key={o.id} className={choice === o.id ? 'opt on' : 'opt'} onClick={() => setChoice(o.id)}>
             <label className="opt-h"><input type="radio" name="ab" checked={choice === o.id} onChange={() => setChoice(o.id)} /><b>{o.name}</b><span className="chip ok">红线 {o.d.checks.filter((x) => x.ok).length}/3</span></label>
-            <div className="said-by"><Avatar who={o.by} size="sm" /><span>“{o.words}。”</span></div>
+            <div className="said-by"><Avatar who={o.by} size="sm" /><span className="words">“{o.words}”</span></div>
             <Paragraph segs={o.d.segs} small />
           </div>
         ))}
@@ -76,7 +76,8 @@ function Conflict({ c }: { c: Card }) {
       <div className="note-f">
         <label htmlFor="pn"><b>批注</b>会作为您的原话保存，之后的写作都会遵循</label>
         <textarea id="pn" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="可以不写" />
-        {!note && <button className="btn ghost sm example" onClick={() => setNote(PI_NOTE + '。')}>填入演示批注</button>}
+        {!note && choice === 'A' && <button className="btn ghost sm example" onClick={() => setNote(PI_NOTE)}>填入演示批注</button>}
+        {note.trim() && !canReplayNote(note, choice) && <p className="clash">这条批注会保存，但没有录制对应的重写，正文不会变。</p>}
       </div>
       <div className="dact">
         <button className="btn pri lg" onClick={() => { if (act({ type: 'decide', as: 'pi', choice, note })) notify(`已采用 ${choice} 版，另一版保留为分支`) }}>采用 {choice} 版{note.trim() && '并保存批注'}</button>

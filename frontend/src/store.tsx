@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
-import { SCHEMA, initialState, reduce, stateAt, type Action } from './domain/state'
+import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
 import type { AppState, NumRef, Role } from './domain/types'
 
 const KEY = 'scienceflow-prototype'
@@ -28,15 +28,16 @@ interface Store {
 const Ctx = createContext<Store | null>(null)
 export const useStore = () => useContext(Ctx)!
 
-function load(): AppState {
+function read(): AppState | null {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as AppState | null
     if (raw?.schema === SCHEMA) return raw
   } catch {
-    /* 存档损坏就从头开始 */
+    /* 存档损坏或不能读，就用内存里的状态 */
   }
-  return initialState()
+  return null
 }
+const load = () => read() ?? initialState()
 function save(s: AppState) {
   try {
     localStorage.setItem(KEY, JSON.stringify(s))
@@ -99,9 +100,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const act = useCallback((a: Action) => {
-    const next = reduce(live.current, a)
-    if (next === live.current) {
-      notify('这一步现在做不了，可能已经被别的窗口处理过')
+    // 以存档为准：别的窗口可能刚写过，而同步事件还没到
+    const now = read() ?? live.current
+    const next = reduce(now, a)
+    if (next === now) {
+      commit(now)
+      notify(changedAnchor(now) ? '锚点已改，没有对应录制，这一步先暂停' : '这一步现在做不了，可能已经在别的窗口处理过')
       return false
     }
     commit(next)
@@ -110,13 +114,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const play = useCallback<Store['play']>((j, ms, a, then) => {
     clearTimeout(timer.current)
+    const { epoch } = read() ?? live.current
     setJob(j)
     timer.current = window.setTimeout(() => {
       setJob(null)
+      if ((read() ?? live.current).epoch !== epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
       const ok = [a].flat().every((x) => act(x))
       if (ok) then?.()
     }, ms)
-  }, [act])
+  }, [act, notify])
 
   const go = useCallback((to: string) => {
     location.hash = '/' + to
@@ -139,7 +145,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     clearTimeout(timer.current)
     setJob(null)
     showSource(null)
-    commit(stateAt(stage))
+    commit({ ...stateAt(stage), epoch: Date.now() })
   }, [commit])
 
   const value = useMemo(

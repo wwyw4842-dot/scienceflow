@@ -6,6 +6,14 @@ import type { Anchor, Decision, Seg, Slot } from '../domain/types'
 
 export const FAKE_AI = true as const
 
+/** 录制时的锚点。锚点改了，录制结果就不能再当证据 */
+export const RECORDED_ANCHORS: Record<Anchor['id'], string> = {
+  question: '数字经济→绿色创新',
+  hypothesis: 'H1 倒 U 型关系',
+  measure: '数字经济指数',
+  sample: '2011–2022 制造业',
+}
+
 export const JIA_WORDS = '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest'
 export const YI_REASON = '拐点离样本上界很近，结论稳一点更好'
 export const PI_NOTE = '保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来'
@@ -37,7 +45,7 @@ const locksStrong = (slots: Slot[]) => slots.some((s) => s.id === 'strength' && 
 /** 第 1 步前置过滤：与原话冲突的片段由代码让位，不进入模型候选 */
 function guard(slots: Slot[]): Decision | null {
   return locksStrong(slots)
-    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '和原话“结论要写得鲜明”冲突，这次让位，不放进写作要求。' }
+    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '原话锁定了“结论强度：强”，这次让位，不放进写作要求。' }
     : null
 }
 
@@ -104,8 +112,8 @@ export function replayRejudge(base: Decision[], reason: string): Replay {
   }
 }
 
-/** 按导师批注重写：只录制了「补报拐点置信区间」 */
-export const canReplayNote = (note: string) => /置信区间/.test(note) && !/不(要|用|必)[^，。]*置信区间/.test(note)
+/** 按导师批注重写：只录制了「采用 A 版 + 演示批注」。其他批注照样保存，但不猜它的意思 */
+export const canReplayNote = (note: string, branch: 'A' | 'B') => branch === 'A' && key(note) === key(PI_NOTE)
 export function replayNote(base: Seg[], decisions: Decision[]): Replay {
   const at = base.findIndex((s) => typeof s !== 'string' && 'ref' in s && s.ref === 't3.turning')
   return {

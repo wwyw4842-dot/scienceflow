@@ -50,7 +50,7 @@ export function TraceScreen() {
                 <Marker e={e} />
                 <button className="st-b" aria-expanded={open === e.id} onClick={() => setOpen(open === e.id ? null : e.id)}>
                   <span className="st-t">{e.title}<span className="tm">{e.at}</span></span>
-                  <span className="st-d">{e.detail}{e.quote && <q>{e.quote}。</q>}</span>
+                  <span className="st-d">{e.detail}{e.quote && <q className="words">{e.quote}</q>}</span>
                 </button>
                 {open === e.id && <Detail e={e} canRejudge={s.phase === 'passed' && e.kind === 'gate'} onRejudge={ask} />}
               </li>

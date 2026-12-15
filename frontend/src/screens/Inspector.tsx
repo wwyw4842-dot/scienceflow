@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MEMBERS, SNIPPETS, STRENGTH_LABEL, ZONE } from '../domain/copy'
-import { currentDraft, jiaWords, nodeStatus } from '../domain/state'
+import { changedAnchor, currentDraft, jiaWords, nodeStatus, staleOf } from '../domain/state'
 import type { Decision, Slot, StepNode, Strength } from '../domain/types'
 import { JIA_WORDS, canReplayRejudge, detectAnchorConflict, detectSlots } from '../replay/fakeAi'
 import { useStore } from '../store'
@@ -54,7 +54,7 @@ function Composer() {
     <div className="said">
       <label className="said-top" htmlFor="words"><Avatar who="jia" size="sm" /><b>说说这一段想怎么写</b></label>
       <textarea id="words" rows={3} value={text} placeholder="用你自己的话写，会逐字保留" onChange={(e) => { setText(e.target.value); setDropped([]) }} />
-      {!text && <button className="btn ghost sm example" onClick={() => setText(JIA_WORDS + '。')}>填入演示原话</button>}
+      {!text && <button className="btn ghost sm example" onClick={() => setText(JIA_WORDS)}>填入演示原话</button>}
       {slots.length > 0 && (
         <div className="slots">
           {slots.map((x: Slot) => (
@@ -90,15 +90,15 @@ function Interpret() {
       {words && (
         <div className="said">
           <div className="said-top"><Avatar who="jia" size="sm" /><b>{role === 'jia' ? '你的原话' : '甲的原话'}</b><span className="t">{words.at}</span></div>
-          <p>“{words.text}。”</p>
+          <p className="words">“{words.text}”</p>
           {words.slots.length > 0 && <div className="slots">{words.slots.map((x) => <span key={x.id} className="chip slot">{x.label}：{x.value}</span>)}</div>}
           {pending && <p className="clash">已作为冲突裁决卡发给张老师，主样本锚点暂时不变。</p>}
         </div>
       )}
       {s.phase === 'unrecorded' && (
         <div className="redline">
-          <div className="redline-t"><Icon name="warn" />这句话没有录制过</div>
-          <p>离线时只能按规则挑选规范，不会编一段正文给你看。换成演示原话，并保留全部标签，可以看到完整流程。</p>
+          <div className="redline-t"><Icon name="warn" />{changedAnchor(s) ? '锚点改过后没有录制' : '这句话没有录制过'}</div>
+          <p>离线时只能按规则挑选规范，不会编一段正文给你看。{changedAnchor(s) ? '锚点改回后可以继续。' : '换成演示原话，并保留全部标签，可以看到完整流程。'}</p>
         </div>
       )}
 
@@ -157,6 +157,7 @@ function Plain({ n }: { n: StepNode }) {
   const { s, role, act, go } = useStore()
   const st = nodeStatus(s, n)
   const stale = s.cards.find((c) => c.kind === 'stale' && c.nodeId === n.id && c.status === 'open')
+  const rerun = !stale && staleOf(s, n.id) === 'rerun'
   const relay = s.utterances.find((u) => u.relayedBy)
   const traced = s.trace.some((t) => t.node === n.id)
   return (
@@ -171,6 +172,13 @@ function Plain({ n }: { n: StepNode }) {
           <div className="redline-t"><Icon name="clock" />{stale.title}</div>
           <p>{stale.body}</p>
           {stale.to === role ? <div className="acts"><button className="btn pri" onClick={() => go(`inbox/${stale.id}`)}>去核对</button></div> : <p className="f-n">等{MEMBERS[stale.to].name}核对。</p>}
+        </div>
+      )}
+      {rerun && (
+        <div className="redline">
+          <div className="redline-t"><Icon name="clock" />已标为待重跑</div>
+          <p>原型没有重跑的录制，所以先停在这个状态。旧结果仍然保留。</p>
+          {n.owner === role && s.stale[n.id] === 'rerun' && <div className="acts"><button className="btn sec" onClick={() => act({ type: 'settleStale', as: role, id: n.id })}>改为不用重跑</button></div>}
         </div>
       )}
       <div className="acts">
