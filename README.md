@@ -19,6 +19,11 @@
 - `orca.yaml`：Orca worktree 初始化配置
 - `.github/workflows/pr-gate.yml`：基础仓库卫生、密钥防泄漏与单元测试检查
 
+## 设计规格文档
+
+- [ScienceFlow UI 功能设计说明（v3 定稿，供 UI 设计师）](docs/ScienceFlow_UI功能设计说明_v3定稿_供UI设计师.md)
+- [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
+
 ## 本地验证
 
 ```bash
