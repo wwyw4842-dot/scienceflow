@@ -1,0 +1,162 @@
+/** 角色标识与后端约定一致：?as=pi|jia|yi */
+export type Role = 'pi' | 'jia' | 'yi'
+
+/** 与工程规格 skill_decisions.strength 一致。界面文案见 copy.ts 的 STRENGTH_LABEL。 */
+export type Strength = 'default' | 'suggest' | 'off'
+
+export interface Anchor {
+  id: 'question' | 'hypothesis' | 'measure' | 'sample'
+  label: string
+  value: string
+  confirmedAt: string
+}
+
+export interface Slot {
+  id: 'strength' | 'object' | 'model'
+  label: string
+  value: string
+}
+
+export interface Decision {
+  snippet: SnippetId
+  strength: Strength
+  by: 'llm' | 'code' | 'rule' | 'human'
+  reason: string
+  /** 前置保护命中：原话锁定了同一槽位 */
+  overridden?: boolean
+}
+
+export type SnippetId = 'conservative' | 'threeLine' | 'coefReport' | 'litExpand' | 'turningPoint' | 'logUnit'
+
+/** 正文片段。数字只能以 ref 形式出现，值从统计产物读取。 */
+export type Seg = string | { ref: NumRef } | { mark: 'a' | 'b'; text: Seg[] }
+export type NumRef = `${ArtifactId}.${string}`
+export type ArtifactId = 't2' | 't3'
+
+export interface Check {
+  id: 'backlink' | 'claim' | 'unit'
+  ok: boolean
+  /** 作者把论断标成待检验假说后，红线不再阻断，但也不算通过 */
+  deferred?: boolean
+}
+
+export interface Draft {
+  id: 'v1' | 'v2' | 'B' | 'v3'
+  branch: 'A' | 'B'
+  segs: Seg[]
+  decisions: Decision[]
+  checks: Check[]
+  adherence: 'ok' | 'drift' | 'rejudged'
+  at: string
+}
+
+export interface Utterance {
+  id: string
+  by: Role
+  relayedBy?: Role
+  text: string
+  at: string
+  where: string
+  slots: Slot[]
+  confirmed: boolean
+}
+
+export type Zone = 'explore' | 'verify'
+export interface StepNode {
+  id: string
+  title: string
+  zone: Zone
+  owner: Role
+  reviewer?: Role
+  x: number
+  y: number
+  custom?: boolean
+}
+export interface StepEdge {
+  id: string
+  source: string
+  target: string
+}
+
+export type CardType = 'review' | 'signoff' | 'conflict' | 'handoff' | 'stale'
+export type CardKind =
+  | 'relay'
+  | 'override'
+  | 'abReview'
+  | 'applyNote'
+  | 'signoff'
+  | 'anchor'
+  | 'abConflict'
+  | 'handoff'
+  | 'handoffReturn'
+  | 'stale'
+
+export interface Card {
+  id: string
+  type: CardType
+  kind: CardKind
+  from: Role
+  to: Role
+  title: string
+  body: string
+  at: string
+  status: 'draft' | 'open' | 'done'
+  result?: string
+  doneAt?: string
+  /** handoff：发起人补充的一句话 */
+  note?: string
+  /** anchor：变更提议 */
+  change?: { anchor: Anchor['id']; before: string; after: string; reason: string }
+  /** stale：受影响的步骤 */
+  nodeId?: string
+}
+
+export type TraceKind = 'say' | 'gate' | 'write' | 'check' | 'code' | 'recheck' | 'rejudge' | 'wait' | 'decide' | 'final'
+export interface TraceEvent {
+  id: string
+  node: string
+  kind: TraceKind
+  branch: 'A' | 'B'
+  by?: Role
+  title: string
+  detail: string
+  quote?: string
+  at: string
+  draft?: Draft['id']
+}
+
+export type Phase =
+  | 'empty'
+  | 'unrecorded'
+  | 'blocked'
+  | 'passed'
+  | 'forked'
+  | 'decided'
+  | 'signoff'
+  | 'final'
+
+export interface AppState {
+  schema: number
+  /** 每次跳转或重来都会换一个值，用来作废还没落地的回放 */
+  epoch: number
+  now: string
+  phase: Phase
+  anchors: Anchor[]
+  nodes: StepNode[]
+  edges: StepEdge[]
+  utterances: Utterance[]
+  drafts: Draft[]
+  adopted: Draft['id'] | null
+  /** 未命中录制时，只保留规则给出的挂载结果 */
+  ruleDecisions: Decision[] | null
+  hypothesis: boolean
+  utest: 'none' | 'added' | 'done'
+  reviewedByPeer: boolean
+  /** 上游更新后受影响的步骤：check 等主责人核对，rerun 主责人已决定重跑 */
+  stale: Record<string, 'check' | 'rerun'>
+  /** 因锚点变更受影响的步骤，锚点改回时一起清掉 */
+  anchorStale: Record<string, 'check' | 'rerun'>
+  cards: Card[]
+  trace: TraceEvent[]
+  seq: number
+}

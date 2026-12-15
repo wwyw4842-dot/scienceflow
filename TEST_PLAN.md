@@ -12,6 +12,16 @@
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
+### 1.1 前端原型（`frontend/`）
+
+```bash
+cd frontend
+npm ci
+npm test          # 状态机、红线检查、统计自洽、离线回放
+npm run build     # 类型检查与构建
+npm run e2e       # 用本机 Chrome 点完整条故事线，并检查没有请求离开本机
+```
+
 > 随业务代码落地，在此按模块补充对应单元测试、类型检查与构建命令。
 
 ### 2. CI 自动检查工作流
@@ -20,6 +30,7 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 - 仓库唯一总入口与 `INTENT.md` 作用域校验
 - 敏感文件 / `.env` / 密钥防入库索引检查
 - `tests/` 自动单测
+- `frontend/` 单测、类型检查与构建（`npm run e2e` 只在本机跑，CI 不跑）
 
 ---
 
