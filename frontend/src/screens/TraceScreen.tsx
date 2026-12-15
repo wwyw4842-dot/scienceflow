@@ -6,6 +6,7 @@ import type { Draft, TraceEvent, TraceKind } from '../domain/types'
 import { useStore } from '../store'
 import { Icon, type IconName } from '../ui/Icon'
 import { Avatar, Cells, DecisionRow, Paragraph } from '../ui/bits'
+import { Result } from './NodeScreen'
 import { RejudgeDialog } from './RejudgeDialog'
 
 const MARK: Partial<Record<TraceKind, { cls: string; icon: IconName }>> = {
@@ -90,6 +91,7 @@ function Detail({ e, canRejudge, onRejudge }: { e: TraceEvent; canRejudge: boole
 function Single({ id, onRejudge }: { id: string; onRejudge: () => void }) {
   const { s, role, act, job } = useStore()
   const d = id === 'interpret' ? currentDraft(s) : undefined
+  if (id === 'baseline' || id === 'utest') return <div className="card result"><Result id={id === 'baseline' ? 't2' : 't3'} /></div>
   if (!d) return <div className="blank"><h2>{id === 'interpret' ? '还没有段落' : '这一步没有分支'}</h2><p>{id === 'interpret' ? '生成段落后，可以在这里看正文和它引用的数字。' : '左侧点开任意一条记录，可以看它的输入和结果。'}</p></div>
   return (
     <>

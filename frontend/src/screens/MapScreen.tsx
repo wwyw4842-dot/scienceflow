@@ -9,7 +9,7 @@ import type { Anchor, AppState, StepNode } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar } from '../ui/bits'
-import { AddStepDialog, AnchorDialog } from './MapDialogs'
+import { AddStepDialog, AnchorDialog, RelayDialog } from './MapDialogs'
 import { Inspector } from './Inspector'
 
 const W = 200
@@ -110,6 +110,13 @@ function toEdges(s: AppState, ghost: boolean): Edge[] {
 
 function ZoomBar() {
   const { zoomIn, zoomOut, fitView } = useReactFlow()
+  // 窗口变窄或转屏后重新取景
+  useEffect(() => {
+    let t = 0
+    const on = () => { clearTimeout(t); t = window.setTimeout(() => fitView(FIT), 120) }
+    addEventListener('resize', on)
+    return () => { clearTimeout(t); removeEventListener('resize', on) }
+  }, [fitView])
   const { zoom } = useViewport()
   return (
     <Panel position="bottom-right" className="float zoom">
@@ -123,6 +130,7 @@ function ZoomBar() {
 function Canvas() {
   const { s, role, route, act, go, notify } = useStore()
   const [adding, setAdding] = useState(false)
+  const [relaying, setRelaying] = useState(false)
   const [anchor, setAnchor] = useState<Anchor['id'] | null>(null)
   const ghost = s.phase === 'blocked' && s.utest === 'none'
   const selected = route.id ?? 'interpret'
@@ -179,7 +187,7 @@ function Canvas() {
         maxZoom={1.6}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="rgba(0,0,0,.1)" />
-        <Panel position="top-right"><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
+        <Panel position="top-right" className="tools"><button className="btn sec" onClick={() => setRelaying(true)}><Icon name="quote" small />代录一句话</button><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
         <Panel position="bottom-left" className="float legend">
           <span className="k"><i className="dot g" />已采用</span>
           <span className="k"><i className="dot b" />运行中</span>
@@ -190,6 +198,7 @@ function Canvas() {
         </Panel>
         <ZoomBar />
       </ReactFlow>
+      {relaying && <RelayDialog nodeId={selected} onClose={() => setRelaying(false)} />}
       {adding && <AddStepDialog onClose={() => setAdding(false)} />}
       {anchor && <AnchorDialog id={anchor} onClose={() => setAnchor(null)} />}
     </div>

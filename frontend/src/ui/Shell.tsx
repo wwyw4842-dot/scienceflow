@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { MEMBERS, PROJECT, ROLES } from '../domain/copy'
 import { STAGES, changedAnchor, inbox, nextStep, nodeStatus, stageOf } from '../domain/state'
 import { lookup } from '../domain/stats'
@@ -9,7 +9,7 @@ import { Avatar } from './bits'
 
 export const inboxTitle = (r: Role) => (r === 'pi' ? '导师裁决' : '待我处理')
 
-function Side() {
+function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { s, role, route, go, jump, setRole } = useStore()
   const count = inbox(s, role).length
   const nav: { page: string; to: string; icon: IconName; text: string; n?: number }[] = [
@@ -21,7 +21,7 @@ function Side() {
   const next = nextStep(s)
   const stage = stageOf(s)
   return (
-    <aside className="side">
+    <aside className={open ? 'side open' : 'side'} id="side" onClick={(e) => (e.target as Element).closest('a, .demo-next') && onClose()}>
       <div className="proj">
         <div className="proj-app">
           <span className="proj-mark"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 9.5c1.5-5 4.5-7 8-7M2 9.5h8" /></svg></span>
@@ -98,7 +98,7 @@ function Truth() {
   return (
     <div className="truth-w">
       <button className="truth" aria-expanded={open} onClick={() => setOpen(!open)} onBlur={() => setOpen(false)}>
-        <i className="dot a" />{now === 3 ? '离线规则' : '离线回放'}，示例数据
+        <i className="dot a" /><span>{now === 3 ? '离线规则' : '离线回放'}，示例数据</span>
       </button>
       {open && (
         <div className="pop truth-pop">
@@ -143,17 +143,26 @@ function Paused() {
 
 export function Shell({ title, crumb, children }: { title: string; crumb?: { text: string; to: string }; children: ReactNode }) {
   const { role, setRole, toast } = useStore()
+  const [menu, setMenu] = useState(false)
+  useEffect(() => {
+    if (!menu) return
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [menu])
   return (
     <div className="app">
-      <Side />
+      <Side open={menu} onClose={() => setMenu(false)} />
+      {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       <main className="main">
         <header className="topbar">
+          <button className="icon-btn menu" aria-label="打开菜单" aria-expanded={menu} aria-controls="side" onClick={() => setMenu(true)}><Icon name="menu" /></button>
           <div className="top-t">{crumb && <a className="crumb" href={`#/${crumb.to}`}>{crumb.text} /</a>}<h1>{title}</h1></div>
           <Island />
           <div className="seg" role="group" aria-label="切换角色">
             {ROLES.map((r) => (
               <button key={r} className={r === role ? 'on' : ''} aria-pressed={r === role} onClick={() => setRole(r)}>
-                <Avatar who={r} size="sm" />{MEMBERS[r].name}
+                <Avatar who={r} size="sm" /><span>{MEMBERS[r].name}</span>
               </button>
             ))}
           </div>

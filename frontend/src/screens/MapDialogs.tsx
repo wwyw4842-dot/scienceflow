@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { MEMBERS, ZONE } from '../domain/copy'
-import type { Anchor, Zone } from '../domain/types'
+import { MEMBERS, ROLES, ZONE } from '../domain/copy'
+import type { Anchor, Role, Zone } from '../domain/types'
 import { YI_SAMPLE_REASON } from '../replay/fakeAi'
 import { useStore } from '../store'
-import { Dialog, Quote } from '../ui/bits'
+import { Avatar, Dialog, Quote } from '../ui/bits'
 
 export function AddStepDialog({ onClose }: { onClose: () => void }) {
   const { act, role, s, go } = useStore()
@@ -28,6 +28,31 @@ export function AddStepDialog({ onClose }: { onClose: () => void }) {
         </div>
         <p className="f-n">新步骤由{role === 'pi' ? '张老师' : '你'}主责，可以拖动，也可以从圆点拉线连到别的步骤。</p>
         <div className="dialog-a"><button type="button" className="btn sec" onClick={onClose}>取消</button><button className="btn pri" disabled={!title.trim()}>新增</button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+export function RelayDialog({ nodeId, onClose }: { nodeId: string; onClose: () => void }) {
+  const { s, act, role, notify } = useStore()
+  const others = ROLES.filter((r) => r !== role)
+  const [by, setBy] = useState<Role>(others[0])
+  const [at, setAt] = useState(s.nodes.some((n) => n.id === nodeId) ? nodeId : 'interpret')
+  const [text, setText] = useState('')
+  return (
+    <Dialog title="代录一句话" onClose={onClose}>
+      <form onSubmit={(e) => {
+        e.preventDefault()
+        if (act({ type: 'relay', as: role, by, text, nodeId: at })) { onClose(); notify(`已请${MEMBERS[by].name}确认，确认前不生效`) }
+      }}>
+        <p className="f-n">把组会或微信里听到的话记下来。要等说话的人自己确认，才会算作本人的原话。</p>
+        <div className="f-l">谁说的</div>
+        <div className="seg" role="group" aria-label="谁说的">{others.map((r) => <button type="button" key={r} className={by === r ? 'on' : ''} aria-pressed={by === r} onClick={() => setBy(r)}><Avatar who={r} size="sm" />{MEMBERS[r].name}</button>)}</div>
+        <label className="f-l" htmlFor="rl-n">关于哪一步</label>
+        <select id="rl-n" value={at} onChange={(e) => setAt(e.target.value)}>{s.nodes.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}</select>
+        <label className="f-l" htmlFor="rl-t">原话</label>
+        <textarea id="rl-t" autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="照原样写，不要概括" />
+        <div className="dialog-a"><button type="button" className="btn sec" onClick={onClose}>取消</button><button className="btn pri" disabled={!text.trim()}>请{MEMBERS[by].name}确认</button></div>
       </form>
     </Dialog>
   )

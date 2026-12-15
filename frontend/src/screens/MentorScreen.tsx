@@ -11,14 +11,14 @@ import { Avatar, Paragraph, Quote } from '../ui/bits'
 export function MentorScreen() {
   const { s } = useStore()
   const cards = inbox(s, 'pi')
-  const order = { abConflict: 0, signoff: 1, anchor: 2 } as Record<string, number>
+  const order = { abConflict: 0, signoff: 1, anchor: 2, relay: 3 } as Record<string, number>
   const desk = [...cards].sort((a, b) => order[a.kind] - order[b.kind])
   const old = handled(s, 'pi')
   return (
     <div className="wrap mentor">
       <Week />
       <div className="desk">
-        {desk.map((c) => (c.kind === 'abConflict' ? <Conflict key={c.id} c={c} /> : c.kind === 'signoff' ? <Signoff key={c.id} c={c} /> : <AnchorCard key={c.id} c={c} />))}
+        {desk.map((c) => (c.kind === 'abConflict' ? <Conflict key={c.id} c={c} /> : c.kind === 'signoff' ? <Signoff key={c.id} c={c} /> : c.kind === 'relay' ? <RelayCard key={c.id} c={c} /> : <AnchorCard key={c.id} c={c} />))}
         {desk.length === 0 && <div className="dcard blank in"><h2>现在没有需要您决定的事</h2><p>甲和乙意见不同、要改锚点，或者可以定稿时，卡片会出现在这里。</p></div>}
         {old.length > 0 && <div className="decided"><div className="grp-h">您已决定</div>{old.map((c) => <div key={c.id}><Icon name="check" small /><b>{c.title}</b><span>{c.result}，{c.doneAt}</span></div>)}</div>}
       </div>
@@ -106,6 +106,19 @@ function AnchorCard({ c }: { c: Card }) {
         <button className="btn sec" onClick={() => pick('parallel', '已在地图上加了一条稳健性支线')}>留作稳健性支线</button>
         <span className="muted">批准会影响校验区 {affected} 个步骤，不会自动重跑</span>
       </div>
+    </article>
+  )
+}
+
+function RelayCard({ c }: { c: Card }) {
+  const { s, act } = useStore()
+  const u = s.utterances.find((x) => x.id === c.utteranceId)!
+  const done = (result: string) => act({ type: 'resolveCard', as: 'pi', card: c.id, result })
+  return (
+    <article className="mini">
+      <div className="dh"><span className="chip line">{CARD_LABEL[c.type]}</span><b className="mini-t">{c.title}</b><span className="tm">{c.at}</span></div>
+      <div className="mini-q"><Quote by="pi" text={u.text} meta={c.body.replace('你的', '您的')} /></div>
+      <div className="dact"><button className="btn sec" onClick={() => done('已确认')}>是我说的</button><button className="btn sec" onClick={() => done('不是原话，未生效')}>不是我的原话</button></div>
     </article>
   )
 }

@@ -98,7 +98,7 @@ export function Tri({ value, label, onPick }: { value: Strength; label: string; 
   )
 }
 
-const BY = { llm: 'Bot 选的', code: '代码让位', rule: '离线规则', human: '人工改判' }
+const BY = { llm: 'Bot 选的', code: '按批注', rule: '离线规则', human: '人工改判' }
 export function DecisionRow({ d, onPick }: { d: Decision; onPick?: (to: Strength) => void }) {
   return (
     <div className="g-row">
