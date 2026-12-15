@@ -3,7 +3,6 @@ name: PR Gate
 on:
   pull_request:
     branches:
-      - dev
       - main
   push:
     branches:
