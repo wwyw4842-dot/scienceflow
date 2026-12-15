@@ -30,6 +30,8 @@ build/
 .vite/
 npm-debug.log*
 pnpm-debug.log*
+test-results/
+playwright-report/
 
 # OS & Editors
 .DS_Store
