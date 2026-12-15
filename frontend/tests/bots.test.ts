@@ -39,13 +39,13 @@ describe('技能都归进流程配方', () => {
 })
 
 describe('一次只问一件事', () => {
-  it.each(stages)('第 %i 步：主线只问轮到的那个人，而且排在最前面', (i) => {
+  it.each(stages)('第 %i 步：主线只问轮到的那个人，除了要先定的锚点都排在它后面', (i) => {
     const s = stateAt(i)
     const turn = nextStep(s)?.role
     for (const r of ROLES) {
       const list = asks(s, r)
       expect(list.filter((a) => a.main)).toHaveLength(r === turn ? 1 : 0)
-      if (r === turn) expect(list[0].main).toBe(true)
+      if (r === turn) expect(list.filter((a) => !a.urgent)[0].main).toBe(true)
       expect(new Set(list.map((a) => a.id)).size).toBe(list.length)
     }
   })
@@ -74,7 +74,7 @@ describe('一次只问一件事', () => {
   })
   it.each(stages)('第 %i 步：排队的每件事，每个选项都真的能执行', (i) => {
     const s = stateAt(i)
-    for (const r of ROLES) for (const a of asks(s, r)) for (const o of a.options) if (!o.open) apply(s, o.run(''))
+    for (const r of ROLES) for (const a of asks(s, r)) for (const o of a.options) if (!o.open) apply(s, o.run(o.needs ? '先改第二句' : ''))
   })
 })
 
@@ -97,7 +97,7 @@ describe('过程追溯', () => {
   })
   it('没有录制的原话：写作 Bot 说明没写出来', () => {
     const s = reduce(initialState(), { type: 'say', as: 'jia', text: '写得更有文采', slots: [] })
-    expect(runs(s).find((r) => r.id === 'r-rule')!.calls.at(-1)).toMatchObject({ bad: true })
+    expect(runs(s).find((r) => r.id.startsWith('r-rule-'))!.calls.at(-1)).toMatchObject({ bad: true })
   })
 })
 
@@ -141,5 +141,64 @@ describe('问 Bot', () => {
     expect(answer('main', '现在到哪一步了？', stateAt(6))).toContain('张老师')
     expect(answer('gate', '两版差在哪里？', stateAt(5))).toBe('现在只有一版。')
   })
-  it('答不上来就直说', () => expect(answer('write', '帮我订机票', stateAt(3))).toContain('答不上来'))
+  it('答不上来就直说', () => expect(answer('write', '帮我订机票', stateAt(3))).toContain('还不会处理'))
+})
+
+describe('复核发现过的问题，不能再出现', () => {
+  const peer = () => asks(stateAt(5), 'yi').find((a) => a.id === 'peer')!
+  it('乙随手写一句“可以”，只转给甲，不会被当成反对', () => {
+    const s = apply(stateAt(5), peer().options[0].run('可以，写得不错'))
+    expect(s.phase).toBe('signoff')
+    expect(s.drafts.some((d) => d.id === 'B')).toBe(false)
+    expect(threads(s, 'jia').find((t) => t.key === 'yi')!.posts.some((p) => p.text === '可以，写得不错')).toBe(true)
+  })
+  it('乙自己写的话，不会变成另写一版的理由', () => {
+    const s = apply(stateAt(5), peer().options[1].run('第二句再看看'))
+    expect(s.utterances.findLast((u) => u.where === '改判规范')!.text).not.toContain('第二句再看看')
+  })
+  it('在消息里问 Bot，问题和回答都留在那个会话里，而且不算未读', () => {
+    const before = unreadTotal(stateAt(5), 'jia')
+    const s = apply(stateAt(5), [{ type: 'chat', as: 'jia', bot: 'stat', text: '拐点是多少？', reply: '1.11' }])
+    expect(threads(s, 'jia').find((t) => t.key === 'stat')!.posts.slice(-2).map((p) => p.text)).toEqual(['拐点是多少？', '1.11'])
+    expect(unreadTotal(s, 'jia')).toBe(before)
+    expect(threads(s, 'yi').flatMap((t) => t.posts).some((p) => p.text === '拐点是多少？')).toBe(false)
+  })
+  it('“待处理”只标给收到的人，发出去的不算', () => {
+    const s = stateAt(3)
+    expect(threads(s, 'yi').find((t) => t.key === 'jia')!.waiting).toBe(true)
+    expect(threads(s, 'jia').find((t) => t.key === 'yi')!.posts.some((p) => p.from === 'jia' && p.ask)).toBe(true)
+    const only = apply(initialState(), [{ type: 'assign', as: 'pi', to: 'yi', text: '补一张表' }])
+    expect(threads(only, 'pi').find((t) => t.key === 'yi')!.waiting).toBe(false)
+  })
+  it('处理过的事不再算未读；全部做完后，谁都没有未读的任务', () => {
+    const s = stateAt(9)
+    for (const r of ROLES) for (const t of threads(s, r)) for (const p of t.posts) if (p.to === r && p.task && p.id === 'm1') expect(p.task).toBe('done')
+    expect(threads(s, 'pi').find((t) => t.key === 'gate')!.unread).toBe(0)
+  })
+  it('老师可以先不定稿，意见会发给甲，之后还能定稿', () => {
+    const q = asks(stateAt(8), 'pi').find((a) => a.id === 'signoff')!
+    const no = q.options.find((o) => o.needs)!
+    expect(reduce(stateAt(8), no.run('')[0]).held).toBe(false)
+    let s = apply(stateAt(8), no.run('第二句太长了，拆开'))
+    expect(s.phase).toBe('signoff')
+    expect(threads(s, 'jia').find((t) => t.key === 'pi')!.last).toMatchObject({ text: '第二句太长了，拆开', task: 'open' })
+    s = apply(s, asks(s, 'pi').find((a) => a.id === 'signoff')!.options[0].run(''))
+    expect(s.phase).toBe('final')
+    expect(s.messages.filter((m) => m.task === 'open' && m.nodeId === 'interpret')).toEqual([])
+  })
+  it('甲说过的每一句都有记录，后一句不会盖掉前一句', () => {
+    let s = initialState()
+    for (const text of ['写得更有文采', '样本改成 2015-2022 再写']) s = reduce(s, { type: 'say', as: 'jia', text, slots: [] })
+    expect(runs(s).filter((r) => r.id.startsWith('r-say-'))).toHaveLength(2)
+    expect(runs(s).filter((r) => r.id.startsWith('r-rule-'))).toHaveLength(1)
+  })
+  it('老师对锚点做的决定留在记录里', () => {
+    let s = reduce(initialState(), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
+    s = apply(s, asks(s, 'pi').find((a) => a.urgent)!.options[0].run(''))
+    expect(s.trace.at(-1)).toMatchObject({ node: 'anchors', by: 'pi', kind: 'decide' })
+  })
+  it('改锚点的提议排在选版本前面', () => {
+    const s = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
+    expect(asks(s, 'pi').map((a) => a.urgent ?? false).slice(0, 2)).toEqual([true, false])
+  })
 })

@@ -58,7 +58,7 @@ function AnchorRail({ data }: NodeProps<Node<AnchorData>>) {
           <small>{a.label}</small><span>{a.value}</span>
         </button>
       ))}
-      <div className="by"><Avatar who="pi" size="sm" />{last}确认</div>
+      <div className="by"><Avatar who="pi" size="sm" />{last} 确认</div>
       {SLOTS.map((p, i) => <Handle key={`b${i}`} type="source" id={`b${i}`} position={Position.Bottom} style={{ left: `${p * 100}%` }} />)}
     </div>
   )
@@ -189,7 +189,7 @@ function Canvas() {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="rgba(0,0,0,.1)" />
         <Panel position="top-right"><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
         <Panel position="bottom-left" className="float legend">
-          <span className="k"><i className="dot g" />已采用</span>
+          <span className="k"><i className="dot g" />已完成</span>
           <span className="k"><i className="dot b" />运行中</span>
           <span className="k"><i className="dot a" />需要处理</span>
           <span className="k"><i className="dot x" />未开始</span>
@@ -204,9 +204,20 @@ function Canvas() {
   )
 }
 
+/** 手机上画布太小，改成一列步骤 */
+function StepList() {
+  const { s, route } = useStore()
+  return (
+    <ol className="step-list">
+      {s.nodes.map((n) => { const st = nodeStatus(s, n); return <li key={n.id}><a href={`#/map/${n.id}`} className={(route.id ?? 'interpret') === n.id ? 'on' : ''}><i className={`dot ${TONE[st.tone]}`} /><b>{n.title}</b><span>{st.label}</span></a></li> })}
+    </ol>
+  )
+}
+
 export function MapScreen() {
   return (
     <>
+      <StepList />
       <ReactFlowProvider><Canvas /></ReactFlowProvider>
       <StepPanel />
     </>

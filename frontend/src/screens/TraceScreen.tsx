@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { BOTS, BOT_IDS, isBot, spaced } from '../domain/bots'
-import { runs } from '../domain/runs'
+import { MEMBERS } from '../domain/copy'
+import { orderOf, runs, type Run } from '../domain/runs'
+import type { TraceEvent } from '../domain/types'
 import { useStore } from '../store'
 import { Avatar } from '../ui/bits'
 import { RunView, isLookup } from '../ui/blocks'
@@ -13,6 +15,10 @@ export function TraceScreen() {
   const all = runs(s)
   const list = all.filter((r) => (!bot || r.bot === bot) && (!only || r.calls.some(isLookup))).reverse()
   const calls = list.reduce((n, r) => n + (only ? r.calls.filter(isLookup) : r.calls).length, 0)
+  // 人做的决定也插进来，看得出 Bot 交的东西后来怎样了
+  const people = bot || only ? [] : s.trace.filter((e) => e.by && (e.kind === 'decide' || e.kind === 'final'))
+  const rows: { order: number; at: string; r?: Run; e?: TraceEvent }[] = [...list.map((r) => ({ order: r.order, at: r.at, r })), ...people.map((e) => ({ order: orderOf(e.id), at: e.at, e }))].sort((a, b) => b.order - a.order)
+  const first = rows.findIndex((x) => x.r)
   let day = ''
   return (
     <div className="page">
@@ -24,12 +30,18 @@ export function TraceScreen() {
           </div>
           <label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />只看查了什么</label>
         </div>
-        <p className="mut">{list.length} 趟活，{calls} 次工具调用，最新的在上面。点开每一步，能看到查到了什么、来自哪里。</p>
-        {list.map((r, i) => {
-          const d = r.at.split(' ')[0]
+        <p className="mut">{list.length} 趟活，{calls} 次工具调用，最新的在上面。点开能看到查了什么、来自哪里、交出了什么。</p>
+        {rows.map((x, i) => {
+          const d = x.at.split(' ')[0]
           const sep = d !== day
           day = d
-          return <div key={r.id + only}>{sep && <h2 className="day-h">{d}</h2>}<RunView r={r} open={i === 0 || only} only={only ? isLookup : undefined} /></div>
+          return (
+            <div key={(x.r?.id ?? x.e!.id) + only}>
+              {sep && <h2 className="day-h">{d}</h2>}
+              {x.r ? <RunView r={x.r} open={i === first || only} only={only ? isLookup : undefined} full={!only} />
+                : <div className="did wide"><Avatar who={x.e!.by!} size="sm" /><span>{x.e!.title.startsWith(MEMBERS[x.e!.by!].name) ? '' : MEMBERS[x.e!.by!].name}{x.e!.title}{x.e!.quote && `：“${x.e!.quote}”`}</span><time>{x.at}</time></div>}
+            </div>
+          )
         })}
         {list.length === 0 && <p className="mut">{bot ? `${spaced(BOTS[bot].name)}还没有干过活。` : '还没有记录。'}</p>}
       </div>

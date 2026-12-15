@@ -78,9 +78,9 @@ describe('主故事线', () => {
   })
   it('乙算完不等于交接闭环，甲重跑通过后才闭环', () => {
     const run = reduce(stateAt(4), { type: 'returnHandoff', as: 'yi' })
-    expect(run.cards.find((c) => c.kind === 'handoff')!.result).toContain('等甲重跑')
+    expect(run.cards.find((c) => c.kind === 'handoff')!.result).toContain('等甲更新正文')
     const done = reduce(run, { type: 'rewrite', as: 'jia' })
-    expect(done.cards.find((c) => c.kind === 'handoff')!.result).toBe('已闭环，红线 3/3')
+    expect(done.cards.find((c) => c.kind === 'handoff')!.result).toBe('检验补好了，三条红线都过了')
     expect(draftOf(done, 'v2')!.checks.every((c) => c.ok)).toBe(true)
   })
   it('A/B 两版输入只差一条规范', () => {
@@ -147,7 +147,7 @@ describe('离线回放不编造', () => {
     const s = reduce(initialState(), say('请写得更有文采'))
     expect(s.phase).toBe('unrecorded')
     expect(s.drafts).toHaveLength(0)
-    expect(s.ruleDecisions!.every((d) => d.by !== 'llm')).toBe(true)
+    expect(s.utterances.at(-1)!.rule!.every((d) => d.by !== 'llm')).toBe(true)
   })
   it('点掉一个标签就不再命中录制', () => {
     expect(reduce(initialState(), say(JIA_WORDS, detectSlots(JIA_WORDS).slice(1))).phase).toBe('unrecorded')
@@ -166,7 +166,7 @@ describe('离线回放不编造', () => {
 })
 
 describe('锚点', () => {
-  const proposed = stateAt(6)
+  const proposed = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
   const card = proposed.cards.find((c) => c.kind === 'anchor')!.id
   it('成员不能直接改锚点，只能提议', () => {
     expect(proposed.anchors.find((a) => a.id === 'sample')!.value).toBe('2011–2022 制造业')
@@ -205,7 +205,7 @@ describe('原话逐字保存', () => {
   })
   it('规则理由不替用户编引语', () => {
     const s = reduce(initialState(), say('写得有力！'))
-    expect(s.ruleDecisions![0].reason).not.toContain('结论要写得鲜明')
+    expect(s.utterances.at(-1)!.rule![0].reason).not.toContain('结论要写得鲜明')
   })
 })
 
@@ -269,15 +269,15 @@ describe('岔路不留死结', () => {
   it('标为待重跑后状态看得见，也能改回', () => {
     const s = run(initialState(), { type: 'resolveCard', as: 'jia', card: 'c-stale', result: RERUN })
     const lit = s.nodes.find((n) => n.id === 'lit')!
-    expect(nodeStatus(s, lit).label).toBe('v2 待重跑')
-    expect(nodeStatus(reduce(s, { type: 'settleStale', as: 'jia', id: 'lit' }), lit).label).toBe('已采用 v2')
+    expect(nodeStatus(s, lit).label).toBe('结果要重做')
+    expect(nodeStatus(reduce(s, { type: 'settleStale', as: 'jia', id: 'lit' }), lit).label).toBe('已完成')
   })
 })
 
 describe('锚点变更和主流程交叉', () => {
   const propose: Action = { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: 'x' }
   const approve = (s: AppState) => reduce(s, { type: 'decideAnchor', as: 'pi', card: s.cards.find((c) => c.kind === 'anchor' && c.status === 'open')!.id, choice: 'approve' })
-  const flow = STAGES.slice(1).flatMap((x) => x.actions).filter((a) => a.type !== 'proposeAnchor')
+  const flow = STAGES.slice(1).flatMap((x) => x.actions)
   it.each(STAGES.map((_, i) => i))('第 %i 步批准新样本后，旧结果不能再往下走到定稿；改回后能走完', (stage) => {
     const base = stateAt(stage)
     const open = base.cards.some((c) => c.kind === 'anchor' && c.status === 'open')
@@ -294,7 +294,7 @@ describe('锚点变更和主流程交叉', () => {
   it('锚点过期的结果不能靠“核对过”放行', () => {
     const s = approve(reduce(stateAt(5), propose))
     const card = s.cards.find((c) => c.kind === 'stale' && c.nodeId === 'utest')!.id
-    expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: '核对过，不用重跑' })).toBe(s)
+    expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: '看过了，不用改' })).toBe(s)
     expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: RERUN }).anchorStale.utest).toBe('rerun')
   })
   it('甲改口只留最后一张冲突卡；批准后别人的旧提议作废', () => {
@@ -325,6 +325,6 @@ describe('地图编辑', () => {
 })
 
 it('规范片段的覆盖与改判次数随动作变化', () => {
-  expect(snippetStats(stateAt(0), 'conservative')).toEqual({ overridden: 1, rejudged: 0 })
-  expect(snippetStats(stateAt(6), 'conservative')).toEqual({ overridden: 2, rejudged: 1 })
+  expect(snippetStats(stateAt(0), 'conservative')).toEqual({ overridden: 0, rejudged: 0 })
+  expect(snippetStats(stateAt(6), 'conservative')).toEqual({ overridden: 1, rejudged: 1 })
 })

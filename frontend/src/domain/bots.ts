@@ -6,20 +6,22 @@ import { REDLINES, SNIPPETS } from './copy'
 import type { BotId, Role, SnippetId } from './types'
 
 export const BOT_IDS: BotId[] = ['main', 'write', 'stat', 'check', 'gate']
-export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string }> = {
+export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string; mine?: string }> = {
   main: { name: '总管', mark: '总', owner: null, job: '听你说想法，派活，告诉你结果' },
-  write: { name: '写作 Bot', mark: '写', owner: 'jia', job: '照甲的原话写正文' },
+  write: { name: '写作 Bot', mark: '写', owner: 'jia', job: '照甲的原话写正文', mine: '照你的原话写正文' },
   stat: { name: '统计 Bot', mark: '统', owner: 'yi', job: '跑回归和检验，再算一遍核对' },
   check: { name: '检查 Bot', mark: '查', owner: null, job: '查三条红线，看有没有偏离原话' },
-  gate: { name: '把关 Bot', mark: '关', owner: 'pi', job: '把要决定的事摆齐，送给张老师' },
+  gate: { name: '把关 Bot', mark: '关', owner: 'pi', job: '把要决定的事摆齐，送给张老师', mine: '把要你决定的事摆齐，送到你这里' },
 }
 /** 名字以英文结尾时，和后面的汉字之间留一个空格 */
 export const spaced = (name: string) => (/[A-Za-z]$/.test(name) ? `${name} ` : name)
+/** 对主人说话用“你” */
+export const jobOf = (b: BotId, me: Role) => (BOTS[b].owner === me && BOTS[b].mine) || BOTS[b].job
 export const isBot = (p: string): p is BotId => p in BOTS
 
 export type Category = 'check' | 'norm' | 'method' | 'team'
 export const CATEGORIES: { id: Category; name: string; note: string }[] = [
-  { id: 'check', name: '检查', note: '由代码执行，谁也绕不开。没过就不能定稿。' },
+  { id: 'check', name: '检查', note: '前三条是红线，有一条没过就不能定稿。原话遵从只是提醒。' },
   { id: 'norm', name: '写作规范', note: '可用可不用。和成员的原话冲突时，自动让位。' },
   { id: 'method', name: '统计方法', note: '固定的算法，同样的数据得到同样的结果。' },
   { id: 'team', name: '协作', note: '记原话、派活、交接、对比，让三个人接得上。' },
@@ -52,6 +54,7 @@ export const SKILLS: Skill[] = [
   { id: 'anchorGuard', name: '核对锚点', desc: '原话和锚点对不上时，去问张老师，不直接改。', cat: 'team' },
   { id: 'dispatch', name: '派活给 Bot', desc: '看这件事该谁做，交给对应的 Bot。', cat: 'team' },
   { id: 'handoff', name: '起草交接单', desc: '附上原话和完成标准，等人点发送。', cat: 'team' },
+  { id: 'branch', name: '另写一版', desc: '有人不同意时另写一版，原来那版不动。', cat: 'team' },
   { id: 'compare', name: '并排对比两版', desc: '指出两版到底差在哪里，其余是否相同。', cat: 'team' },
   { id: 'digest', name: '整理本周变化', desc: '只挑张老师需要知道的事。', cat: 'team' },
 ]
@@ -66,8 +69,9 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
       { name: '挑规范，写正文', bot: 'write', skills: ['conservative', 'coefReport', 'threeLine', 'turningPoint', 'logUnit', 'litExpand'] },
       { name: '查红线和原话', bot: 'check', skills: ['backlink', 'claim', 'unit', 'adherence'] },
       { name: '缺证据就交接', bot: 'main', human: '发起人点发送', skills: ['handoff'] },
-      { name: '意见不同就分两版', bot: 'gate', human: '同学复核', skills: ['compare'] },
-      { name: '送老师定稿', bot: 'gate', human: '张老师决定', skills: ['digest'] },
+      { name: '意见不同就另写一版', bot: 'write', human: '同学复核', skills: ['branch'] },
+      { name: '把两版摆在一起', bot: 'gate', skills: ['compare'] },
+      { name: '送老师定稿', bot: 'gate', human: '张老师决定', skills: ['digest', 'remember'] },
     ],
   },
   {

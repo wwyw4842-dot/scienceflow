@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
-import { DRAFT_NAME, type Call, type Output, type Run } from '../domain/runs'
+import { DRAFT_NAME, fateOf, type Call, type Output, type Run } from '../domain/runs'
+import { partyName } from '../domain/feed'
 import { comparePair, draftOf, jiaWords } from '../domain/state'
 import { ARTIFACTS, num } from '../domain/stats'
 import type { Draft } from '../domain/types'
@@ -10,19 +11,28 @@ import { Icon } from './Icon'
 import { Avatar, Num, Paragraph, Quote } from './bits'
 
 /** Bot 交出来的东西：正文、检查结果、表、两版对比、交接单 */
-export function OutputView({ out, bare }: { out: Output; bare?: boolean }) {
+export function OutputView({ out, bare, why }: { out: Output; bare?: boolean; why?: boolean }) {
   const { s, setPanel } = useStore()
   switch (out.t) {
     case 'draft': {
       const d = draftOf(s, out.id)
-      return d ? <div className="out"><div className="out-h">{DRAFT_NAME[d.id]}</div><Paragraph segs={d.segs} /></div> : null
+      if (!d) return null
+      const gave = d.decisions.find((x) => x.overridden)
+      const lacks = d.checks.some((c) => c.id === 'claim' && !c.ok)
+      return (
+        <div className={lacks ? 'out lacks' : 'out'}>
+          <div className="out-h">{s.phase === 'final' && d.id === s.adopted ? '定稿' : DRAFT_NAME[d.id]}{lacks && <span className="warn-t">橙色那句还缺检验</span>}</div>
+          <Paragraph segs={d.segs} />
+          {why && gave && <p className="mut">按甲的原话，这次没用「{SNIPPETS[gave.snippet].name}」。{d.decisions.length - 1} 条别的规范照常挑选。</p>}
+        </div>
+      )
     }
     case 'checks':
       return <Checks d={draftOf(s, out.id)!} />
     case 'table':
       return (
         <div className="out">
-          <div className="out-h">{ARTIFACTS[out.id].name}，{ARTIFACTS[out.id].title}<button className="link" onClick={() => setPanel({ t: 'table', id: out.id })}>看完整的表</button></div>
+          <div className="out-h"><span>{ARTIFACTS[out.id].name}，{ARTIFACTS[out.id].title}<em className="eg">示例数据</em></span><button className="link" onClick={() => setPanel({ t: 'table', id: out.id })}>看完整的表</button></div>
           {out.id === 't3' ? (
             <>
               {!bare && <div className="mini-chart"><UChart /></div>}
@@ -36,7 +46,7 @@ export function OutputView({ out, bare }: { out: Output; bare?: boolean }) {
       if (!p) return null
       return (
         <div className="pair">
-          {([['A 版，甲的意思', p.a], ['B 版，乙的意思', p.b]] as const).map(([name, d]) => <div className="out" key={d.id}><div className="out-h">{name}</div><Paragraph segs={d.segs} /></div>)}
+          {([['A 版：第二稿，甲的意思', p.a], ['B 版：乙的意思', p.b]] as const).map(([name, d]) => <div className="out" key={d.id}><div className="out-h">{name}</div><Paragraph segs={d.segs} /></div>)}
         </div>
       )
     }
@@ -44,14 +54,14 @@ export function OutputView({ out, bare }: { out: Output; bare?: boolean }) {
       const w = jiaWords(s)
       const h = s.cards.find((c) => c.kind === 'handoff')
       const ran = s.utest === 'done'
-      const closed = h?.result?.startsWith('已闭环')
+      const closed = !!h?.result?.startsWith('检验补好了')
       return (
         <details className="out fold">
           <summary>交接单：补一份倒 U 型检验<Icon name="down" small /></summary>
           {w && <Quote by="jia" text={w.text} />}
           {h?.note && <p className="words">{h.note}</p>}
           <div className="out-h">怎样算完成</div>
-          <ul className="cks"><Tick ok={ran}>乙交出检验结果，有拐点和置信区间</Tick><Tick ok={!!closed}>甲更新正文后，「{REDLINES.claim.name}」通过</Tick></ul>
+          <ul className="cks"><Tick ok={ran}>乙交出检验结果，有拐点和置信区间</Tick><Tick ok={closed}>甲更新正文后，「{REDLINES.claim.name}」通过</Tick></ul>
         </details>
       )
     }
@@ -76,11 +86,11 @@ function Checks({ d }: { d: Draft }) {
 }
 
 /** 一次工具调用。点开看查到了什么、来自哪里 */
-function CallRow({ c }: { c: Call }) {
+function CallRow({ c, n }: { c: Call; n: number }) {
   return (
     <details className={c.bad ? 'call bad' : 'call'}>
       <summary>
-        <span className="call-ic"><Icon name={c.bad ? 'warn' : /^(search|read)/.test(c.code) ? 'search' : 'check'} small /></span>
+        <span className="call-ic">{c.bad ? '!' : n}</span>
         <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span></span>
         <Icon name="down" small />
       </summary>
@@ -97,9 +107,10 @@ function CallRow({ c }: { c: Call }) {
 export const isLookup = (c: Call) => /^(search|read|probe|trace|check)/.test(c.code)
 
 /** 一趟活：先一句话结果，展开是每一步 */
-export function RunView({ r, open = false, only, chat }: { r: Run; open?: boolean; only?: (c: Call) => boolean; chat?: boolean }) {
-  const { go } = useStore()
+export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: boolean; only?: (c: Call) => boolean; chat?: boolean; full?: boolean }) {
+  const { s, go } = useStore()
   const [on, setOn] = useState(open)
+  const fate = full ? fateOf(s, r) : null
   const calls = only ? r.calls.filter(only) : r.calls
   if (!calls.length) return null
   return (
@@ -112,13 +123,13 @@ export function RunView({ r, open = false, only, chat }: { r: Run; open?: boolea
       </button>
       {on && (
         <div className="run-x">
-          <div className="run-by">{r.at}，{r.task}</div>
-          {calls.map((c, i) => <CallRow key={c.code + i} c={c} />)}
+          <div className="run-by">{r.at}，{partyName(r.by)}让它做的：{r.task}</div>
+          {calls.map((c, i) => <CallRow key={c.code + i} c={c} n={i + 1} />)}
+          {full && r.out && <details className="gave"><summary>交出了什么<Icon name="down" small /></summary><OutputView out={r.out} /></details>}
+          {fate && <p className="fate">后来：{fate}</p>}
           {chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}
         </div>
       )}
     </div>
   )
 }
-
-export const snippetName = (id: keyof typeof SNIPPETS) => SNIPPETS[id].name

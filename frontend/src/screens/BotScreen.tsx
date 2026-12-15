@@ -1,30 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { answer } from '../domain/answer'
+import { UNKNOWN, answer, isQuestion } from '../domain/answer'
 import { asks } from '../domain/asks'
-import { BOTS, spaced } from '../domain/bots'
+import { BOTS, jobOf, spaced } from '../domain/bots'
+import { plainText } from '../domain/checks'
 import { MEMBERS } from '../domain/copy'
-import { orderOf, runs, type Output, type Run } from '../domain/runs'
-import { changedAnchor, nextStep } from '../domain/state'
+import { digest, orderOf, runs, type Output, type Run } from '../domain/runs'
+import { changedAnchor, currentDraft, nextStep } from '../domain/state'
 import type { AppState, BotId, Party, Role, Slot } from '../domain/types'
 import { detectAnchorConflict, detectSlots } from '../replay/fakeAi'
 import { useStore } from '../store'
-import { AskCard, useOption } from '../ui/AskCard'
+import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
 import { Icon } from '../ui/Icon'
 import { Avatar } from '../ui/bits'
 import { OutputView, RunView } from '../ui/blocks'
 
-type Line = { id: string; order: number } & ({ t: 'said'; by: Party; text: string; at: string } | { t: 'did'; by: Role; text: string; at: string } | { t: 'run'; r: Run })
+type Line = { id: string; order: number } & ({ t: 'said'; by: Party; text: string; at: string; about?: string } | { t: 'did'; by: Role; text: string; at: string } | { t: 'run'; r: Run })
 
 /** 总管的聊天：课题组三个人看到的是同一条故事线 */
 function story(s: AppState, role: Role): Line[] {
   const out: Line[] = []
   for (const u of s.utterances)
     if (['结果解读与成文', '改判规范', '冲突裁决'].includes(u.where) || u.where.endsWith('变更提议'))
-      out.push({ id: u.id, order: orderOf(u.id) + (u.where === '冲突裁决' ? 0.05 : 0), t: 'said', by: u.by, text: u.text, at: u.at })
+      out.push({ id: u.id, order: orderOf(u.id), t: 'said', by: u.by, text: u.text, at: u.at, about: u.where.endsWith('变更提议') ? `提议改${u.where.replace('变更提议', '')}，理由是` : undefined })
   for (const e of s.trace)
-    if (e.node === 'interpret' && e.by && (e.kind === 'decide' || e.kind === 'final'))
-      out.push({ id: e.id, order: orderOf(e.id), t: 'did', by: e.by, text: e.title.replace(/^(张老师|乙)/, ''), at: e.at })
+    if (['interpret', 'anchors'].includes(e.node) && e.by && (e.kind === 'decide' || e.kind === 'final'))
+      out.push({ id: e.id, order: orderOf(e.id), t: 'did', by: e.by, text: e.title.replace(/^(张老师|乙)/, '') + (e.quote ? `：“${e.quote}”` : ''), at: e.at })
   for (const r of runs(s)) if (orderOf('c10') < r.order) out.push({ id: r.id, order: r.order, t: 'run', r })
   return [...out, ...private_(s, 'main', role)].sort((a, b) => a.order - b.order)
 }
@@ -33,7 +34,7 @@ const private_ = (s: AppState, bot: BotId, role: Role): Line[] =>
   s.messages.filter((m) => (m.from === role && m.to === bot) || (m.from === bot && m.to === role)).map((m) => ({ id: m.id, order: orderOf(m.id), t: 'said', by: m.from, text: m.text, at: m.at }))
 
 /** 这几样在故事线里直接摊开。正在问的那件事已经带着内容，就不再重复一遍 */
-const SHOW_OUT = new Set(['r-w-v2', 'r-w-v3', 'r-g-pair'])
+const SHOW_OUT = new Set(['r-w-v1', 'r-w-v2', 'r-w-v3', 'r-g-pair'])
 const same = (a?: Output, b?: Output) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b)
 
 export function BotScreen({ id }: { id: BotId }) {
@@ -41,19 +42,24 @@ export function BotScreen({ id }: { id: BotId }) {
   const files = route.sub === 'files'
   const main = id === 'main'
   const queue = useMemo(() => asks(s, role), [s, role])
-  const ask = main ? queue[0] : undefined
+  // 主线的问题，也出现在干这活的 Bot 那里（只有它的主人看得到）
+  const ask = queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && BOTS[id].owner === role))
+  const small = main ? queue.filter((a) => a !== ask) : []
+  const turn = nextStep(s)
   const lines = useMemo<Line[]>(() => (main ? story(s, role) : [...runs(s).filter((r) => r.bot === id).map((r) => ({ id: r.id, order: r.order, t: 'run' as const, r })), ...private_(s, id, role)].sort((a, b) => a.order - b.order)), [s, role, id, main])
   const log = useRef<HTMLDivElement>(null)
   const tail = lines.at(-1)?.id
+  // 最新一稿直接摊开，旧稿收起。定稿后正文在最下面单独显示，这里都收起
+  const lastOut = s.phase === 'final' ? undefined : lines.findLast((l) => l.t === 'run' && SHOW_OUT.has(l.r.id))?.id
   useEffect(() => {
     const el = log.current
     if (!el) return
-    // 滚到底；但问题比屏幕还高时，从问题的第一行开始看
-    const q = el.querySelector<HTMLElement>('.ask')
+    // 滚到底；但问题比屏幕还高时，从问题的第一行开始看。刚问过 Bot 时，先看到它的回答
+    const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh' : '.ask')
     const bottom = el.scrollHeight - el.clientHeight
     el.scrollTo({ top: q && !job ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
   }, [tail, ask?.id, job, files])
-  const turn = nextStep(s)
+  const doneSmall = small.length > 0
 
   return (
     <div className="chat">
@@ -65,17 +71,20 @@ export function BotScreen({ id }: { id: BotId }) {
         <>
           <div className="log" ref={log}>
             <div className="log-in">
-              <Said by={id}>{main ? '你说想法就行。我安排别的 Bot 去做，做完告诉你。需要你决定的时候，我才来问。' : hello(id, role)}</Said>
-              {lines.map((l) => <LineView key={l.id} l={l} main={main} me={role} asked={ask?.show} />)}
-              {job && main && <div className="typing" role="status"><span className="spin sm" />{job.title}</div>}
-              {main && !job && !ask?.main && (
+              <Said by={id}>{main ? intro(role, turn?.role === role) : hello(id, role, lines.length > 0)}</Said>
+              {main && role === 'pi' && <Digest />}
+              {lines.map((l) => <LineView key={l.id} l={l} main={main} me={role} asked={ask?.show} fold={l.id !== lastOut} fresh={l.id === lines.at(-2)?.id && l.id.startsWith('m')} />)}
+              {job && <div className="typing" role="status"><span className="spin sm" />{job.title}</div>}
+              {main && !job && !ask && s.phase === 'final' && <Final />}
+              {main && !job && !ask && (
                 <div className="idle">
-                  <p>{turn ? `论文这边在等${MEMBERS[turn.role].name}${turn.text}。` : changedAnchor(s) ? '锚点改过了，论文这边先停下，等张老师决定。' : '这一段已经定稿。'}{ask ? '等的时候，有件小事要你回一下：' : '没有要你决定的事。'}</p>
-                  {turn && <button className="btn sec" onClick={() => setRole(turn.role)}>切到{MEMBERS[turn.role].name}看看</button>}
+                  <p>{turn ? `论文这边在等${MEMBERS[turn.role].name}${turn.text}。` : changedAnchor(s) ? '锚点改过了，论文这边先停下，等张老师决定。' : '这一段已经定稿。'}{doneSmall ? (turn ? '等的时候，这几件可以先看：' : '另外还有几件：') : turn ? '没有要你决定的事。' : ''}</p>
+                  {turn && <button className="btn pri" onClick={() => setRole(turn.role)}>切到{MEMBERS[turn.role].name}继续</button>}
                 </div>
               )}
-              {main && !job && ask && <AskCard key={ask.id} ask={ask} />}
-              {main && queue.length > 1 && <button className="link more" onClick={() => go('msg')}>还有 {queue.length - 1} 件不急的事，在消息里</button>}
+              {!job && ask && <AskCard key={ask.id + s.phase + s.held} ask={ask} />}
+              {main && !job && !ask && small.map((a) => <SmallAsk key={a.id} ask={a} />)}
+              {main && ask && doneSmall && <button className="link more" onClick={() => go(`msg/${small[0].from}`)}>另外还有 {small.length} 件等你回，在消息里</button>}
             </div>
           </div>
           <Composer id={id} ask={ask} />
@@ -85,23 +94,44 @@ export function BotScreen({ id }: { id: BotId }) {
   )
 }
 
-const hello = (id: BotId, role: Role) => {
+/** 主线问题对应的 Bot */
+const WHERE: Record<string, BotId> = { say: 'write', rewrite: 'write', 'apply-note': 'write', 'run-test': 'stat', 'return-test': 'stat', choose: 'gate', signoff: 'gate' }
+
+const intro = (role: Role, turn: boolean) =>
+  role === 'jia' ? '你现在是甲，负责写论文。你说想法，我安排别的 Bot 去做，做完告诉你。轮到乙或张老师时，我会请你切过去。'
+    : `你现在是${MEMBERS[role].name}。${turn ? '有一件事要你决定，在下面。' : '需要你决定的事，我会放在这里，点选项就行。'}也可以问我进度和结果。`
+const hello = (id: BotId, role: Role, any: boolean) => {
   const o = BOTS[id].owner
-  return `${BOTS[id].job}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。` : '下面是我做过的事，点开能看到每一步。'}`
+  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。` : any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`
+}
+
+function Digest() {
+  const { s } = useStore()
+  return <div className="out digest"><div className="out-h"><span><Avatar who="gate" size="sm" />这周有什么变化</span></div><ul>{digest(s).map((x) => <li key={x.text}><time>{x.at}</time>{x.text}</li>)}</ul></div>
+}
+
+function Final() {
+  const { s, notify } = useStore()
+  const d = currentDraft(s)!
+  const copy = () => navigator.clipboard.writeText(plainText(d.segs)).then(() => notify('已复制'), () => notify('浏览器不让复制，请手动选中'))
+  return <div className="final"><OutputView out={{ t: 'draft', id: d.id }} /><button className="btn pri" onClick={copy}>复制这一段</button></div>
 }
 
 function Said({ by, children, at }: { by: Party; children: ReactNode; at?: string }) {
   return <div className="said"><Avatar who={by} size="sm" /><div className="said-b"><div className="words">{children}</div>{at && <time>{at}</time>}</div></div>
 }
 
-function LineView({ l, main, me, asked }: { l: Line; main: boolean; me: Role; asked?: Output }) {
+function LineView({ l, main, me, asked, fold, fresh }: { l: Line; main: boolean; me: Role; asked?: Output; fold?: boolean; fresh?: boolean }) {
   switch (l.t) {
     case 'said':
-      return l.by === me ? <div className="mine"><div className="words">{l.text}</div><time>{l.at}</time></div> : <Said by={l.by} at={l.at}>{l.by in MEMBERS && <b className="nm">{MEMBERS[l.by as Role].name}</b>}{l.text}</Said>
+      return l.by === me ? <div className={fresh ? 'mine fresh' : 'mine'}>{l.about && <b className="nm">{l.about}</b>}<div className="words">{l.text}</div><time>{l.at}</time></div> : <Said by={l.by} at={l.at}>{l.by in MEMBERS && <b className="nm">{MEMBERS[l.by as Role].name}{l.about}</b>}{l.text}</Said>
     case 'did':
       return <div className="did"><Avatar who={l.by} size="sm" />{l.by === me ? '你' : MEMBERS[l.by].name}{l.text}<time>{l.at}</time></div>
     case 'run':
-      return <><RunView r={l.r} chat={main} />{l.r.out && (!main || (SHOW_OUT.has(l.r.id) && !same(l.r.out, asked))) && <OutputView out={l.r.out} />}</>
+      {
+      const show = l.r.out && (!main || SHOW_OUT.has(l.r.id)) && !same(l.r.out, asked)
+      return <><RunView r={l.r} chat={main} />{show && (fold && main ? <details className="old"><summary>看{l.r.out!.t === 'pair' ? '两版' : '这一稿'}<Icon name="down" small /></summary><OutputView out={l.r.out!} why /></details> : <OutputView out={l.r.out!} why />)}</>
+    }
   }
 }
 
@@ -112,15 +142,21 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const [text, setText] = useState('')
   const [dropped, setDropped] = useState<string[]>([])
   const [weak, setWeak] = useState(false)
+  const { go } = useStore()
   const submit = ask?.input?.submit
-  const asking = /[?？]\s*$/.test(text)
+  const asking = isQuestion(text)
+  /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
+  const [unsure, setUnsure] = useState(false)
   const slots: Slot[] = ask?.input?.slots && !asking ? detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x)) : []
   const clash = ask?.input?.slots ? detectAnchorConflict(text, s.anchors) : null
-  const clear = () => { setText(''); setDropped([]); setWeak(false) }
+  const clear = () => { setText(''); setDropped([]); setWeak(false); setUnsure(false) }
+  const say = () => run(submit!(text, slots), text, () => { clear(); if (id !== 'main') go('bot/main') })
+  const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s) })) clear() }
   const send = () => {
     if (!text.trim() || job) return
-    if (submit && !asking) return run(submit(text, slots), text, clear)
-    if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s) })) clear()
+    if (submit && !asking && (slots.length > 0 || clash)) return say()
+    if (submit && !asking && answer(id, text, s).startsWith(UNKNOWN)) return setUnsure(true)
+    chat()
   }
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
@@ -135,8 +171,9 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
         </div>
       )}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。发出去以后，我会先问张老师，锚点不变。</p>}
+      {unsure && <div className="unsure" role="status">这句是写作要求，还是在问我？<button type="button" className="btn sec" onClick={say}>写作要求，记下来</button><button type="button" className="btn sec" onClick={chat}>只是问一句</button></div>}
       <div className="comp-row">
-        <textarea rows={1} aria-label={submit ? ask!.input!.hint : `问${spaced(BOTS[id].name)}一句`} placeholder={submit ? `${ask!.input!.hint}` : `问${spaced(BOTS[id].name)}一句，比如“${EG[id]}”`} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+        <textarea rows={1} aria-label={submit ? ask!.input!.hint : `问${spaced(BOTS[id].name)}一句`} placeholder={submit ? `${ask!.input!.hint}` : `问${spaced(BOTS[id].name)}一句，比如“${EG[id]}”`} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false); setUnsure(false) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
         <button className="send" aria-label="发送" disabled={!text.trim() || !!job}><Icon name="send" /></button>
       </div>
     </form>

@@ -45,7 +45,7 @@ const locksStrong = (slots: Slot[]) => slots.some((s) => s.id === 'strength' && 
 /** 第 1 步前置过滤：与原话冲突的片段由代码让位，不进入模型候选 */
 function guard(slots: Slot[]): Decision | null {
   return locksStrong(slots)
-    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '原话锁定了“结论强度：强”，这次让位，不放进写作要求。' }
+    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '甲要求结论写得鲜明，所以这条没用。' }
     : null
 }
 
@@ -60,12 +60,12 @@ const RECORDED_PICKS: Decision[] = [
 export function pickByRule(slots: Slot[]): Decision[] {
   const g = guard(slots)
   return [
-    g ?? { snippet: 'conservative', strength: 'default', by: 'rule', reason: '原话没有锁定结论强度，按校验区默认值。' },
-    { snippet: 'threeLine', strength: 'default', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'coefReport', strength: 'default', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'turningPoint', strength: 'suggest', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'litExpand', strength: 'off', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'logUnit', strength: 'default', by: 'rule', reason: '校验区默认值。' },
+    g ?? { snippet: 'conservative', strength: 'default', by: 'rule', reason: '原话没提语气，按写正文时的默认规则。' },
+    { snippet: 'threeLine', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'coefReport', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'turningPoint', strength: 'suggest', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'litExpand', strength: 'off', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'logUnit', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
   ]
 }
 

@@ -1,4 +1,4 @@
-import { BOTS, isBot } from './domain/bots'
+import { BOTS, isBot, jobOf } from './domain/bots'
 import { MEMBERS } from './domain/copy'
 import { progress } from './domain/state'
 import type { BotId } from './domain/types'
@@ -18,7 +18,7 @@ export function App() {
       const id: BotId = route.id && isBot(route.id) ? route.id : 'main'
       const b = BOTS[id]
       return (
-        <Shell title={b.name} sub={b.owner ? `${b.owner === role ? '你' : MEMBERS[b.owner].name}的 Bot，${b.job}` : b.job} icon={<Avatar who={id} size="lg" />} extra={id === 'main' ? <Steps at={progress(s)} /> : undefined}>
+        <Shell title={b.name} sub={b.owner ? `${b.owner === role ? '你' : MEMBERS[b.owner].name}的 Bot，${jobOf(id, role)}` : b.job} icon={<Avatar who={id} size="lg" />} extra={id === 'main' ? <Steps at={progress(s)} /> : undefined}>
           <BotScreen key={id + role} id={id} />
         </Shell>
       )
@@ -26,7 +26,7 @@ export function App() {
     case 'msg':
       return <Shell title="消息" sub="老师派的任务、同学和别人的 Bot 发来的话"><MessagesScreen key={role} /></Shell>
     case 'trace':
-      return <Shell title="过程追溯" sub="每个 Bot 用了什么工具，查了什么"><TraceScreen /></Shell>
+      return <Shell title="过程追溯" sub="每个 Bot 用了什么工具，查了什么，交出了什么"><TraceScreen /></Shell>
     case 'library':
       return <Shell title="流程配方" sub="所有技能，都归在某条流程的某一步"><LibraryScreen /></Shell>
     case 'map':

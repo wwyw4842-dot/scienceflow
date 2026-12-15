@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { answer } from '../domain/answer'
-import { BOTS, isBot, spaced } from '../domain/bots'
+import { BOTS, isBot, jobOf, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { partyFull, threads, type Post } from '../domain/feed'
 import type { Party, Role } from '../domain/types'
@@ -50,7 +50,13 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
   const [relay, setRelay] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const tail = posts.at(-1)?.id
-  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }) }, [tail, who])
+  useEffect(() => {
+    const el = log.current
+    if (!el) return
+    // 有事等你回，就停在那一条；没有就看最新的
+    const q = el.querySelector<HTMLElement>('.bub.todo-b')
+    el.scrollTo({ top: q && !tail?.startsWith('m') ? q.offsetTop - el.offsetTop - 30 : el.scrollHeight })
+  }, [tail, who])
   const bot = isBot(who)
   const send = () => {
     if (!text.trim()) return
@@ -62,7 +68,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
     <div className="conv">
       <div className="conv-h">
         <button className="icon-btn back" aria-label="返回列表" onClick={() => go('msg')}><Icon name="back" /></button>
-        <Avatar who={who} size="sm" /><b>{partyFull(who, role)}</b><span>{bot ? BOTS[who].job : MEMBERS[who as Role].duty}</span>
+        <Avatar who={who} size="sm" /><b>{partyFull(who, role)}</b><span>{bot ? jobOf(who, role) : MEMBERS[who as Role].duty}</span>
         {bot && <button className="link" onClick={() => go(`bot/${who}`)}>看它做了什么</button>}
       </div>
       <div className="conv-log" ref={log}>
@@ -96,14 +102,14 @@ function Bubble({ p, me }: { p: Post; me: Role }) {
   const out = p.from === me
   const tag = TAG[p.kind]
   return (
-    <div className={`bub ${out ? 'out' : ''} ${p.kind}`}>
+    <div className={`bub ${out ? 'out' : ''} ${p.kind} ${!out && (p.ask || p.task === 'open') ? 'todo-b' : ''}`}>
       {tag && <span className="tag">{tag}</span>}
       <div className="words">{p.text}</div>
       {p.quote && <Quote by={p.quote.by} text={p.quote.text} />}
-      {p.ask && !out && <AskCard ask={p.ask} inBubble />}
+      {p.ask && !out && <AskCard key={p.ask.id} ask={p.ask} inBubble skip={p.quote?.text} />}
       {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops"><button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
       {p.result && <div className="res">✓ {p.result}</div>}
-      <time>{p.at.split(' ')[1] ?? p.at}</time>
+      <time>{p.ghost && '总管代写，'}{p.at.split(' ')[1] ?? p.at}</time>
     </div>
   )
 }

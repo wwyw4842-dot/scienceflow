@@ -65,7 +65,7 @@ export function AnchorDialog({ id, onClose }: { id: Anchor['id']; onClose: () =>
   const [reason, setReason] = useState(demo ? YI_SAMPLE_REASON : '')
   return (
     <Dialog title={`锚点：${a.label}`} onClose={onClose}>
-      <div className="anchor-now"><b>{a.value}</b><span>张老师 {a.confirmedAt}确认</span></div>
+      <div className="anchor-now"><b>{a.value}</b><span>张老师，{a.confirmedAt} 确认</span></div>
       {origin && <Quote by="pi" text={origin.text} meta={`${origin.at}，${origin.where}`} />}
       {pending ? (
         <p className="mut">{MEMBERS[pending.from].name}已提议改为“{pending.change!.after}”，等张老师决定。</p>
@@ -74,7 +74,7 @@ export function AnchorDialog({ id, onClose }: { id: Anchor['id']; onClose: () =>
       ) : (
         <form onSubmit={(e) => {
           e.preventDefault()
-          if (act({ type: 'proposeAnchor', as: role, anchor: id, value, reason })) { onClose(); notify('提议已发给张老师，锚点暂时不变') }
+          if (act({ type: 'proposeAnchor', as: role, anchor: id, value, reason })) { onClose(); notify('已发给张老师，锚点先不变') }
         }}>
           <p className="mut">锚点改动会影响下游步骤，所以需要张老师决定。你可以在这里提议。</p>
           <label className="f-l" htmlFor="an-v">改为</label>

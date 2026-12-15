@@ -66,13 +66,20 @@ export function Paragraph({ segs }: { segs: Seg[] }) {
   return <p className="paper">{render(segs)}</p>
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** 打开模态窗；关掉后把焦点还给原来的按钮（窗口先被移出页面，浏览器不会自己还） */
+export function useModal() {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
+    const back = document.activeElement as HTMLElement | null
     const d = ref.current
     d?.showModal()
-    return () => d?.close()
+    return () => { d?.close(); back?.focus() }
   }, [])
+  return ref
+}
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useModal()
   return (
     <dialog ref={ref} className="dialog" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }} onClick={(e) => e.target === ref.current && onClose()}>
       <div className="dialog-in">

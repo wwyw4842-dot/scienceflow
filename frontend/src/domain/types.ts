@@ -59,6 +59,9 @@ export interface Utterance {
   where: string
   slots: Slot[]
   confirmed: boolean
+  /** 甲说想法后的结果。没有录制、碰到锚点时，也随这句话留着，不会因为再说一句就丢掉 */
+  outcome?: 'ok' | 'unrecorded' | 'conflict'
+  rule?: Decision[]
   /** 代录时选的步骤，确认后显示在那一步 */
   nodeId?: string
 }
@@ -151,6 +154,8 @@ export interface Message {
   at: string
   /** task：张老师派的任务 */
   task?: 'open' | 'done'
+  /** 任务对应地图上的哪一步。那一步完成，任务自动完成 */
+  nodeId?: string
 }
 
 export interface AppState {
@@ -165,11 +170,11 @@ export interface AppState {
   utterances: Utterance[]
   drafts: Draft[]
   adopted: Draft['id'] | null
-  /** 未命中录制时，只保留规则给出的挂载结果 */
-  ruleDecisions: Decision[] | null
   hypothesis: boolean
   utest: 'none' | 'added' | 'done'
   reviewedByPeer: boolean
+  /** 张老师说先不定稿 */
+  held: boolean
   /** 上游更新后受影响的步骤：check 等主责人核对，rerun 主责人已决定重跑 */
   stale: Record<string, 'check' | 'rerun'>
   /** 因锚点变更受影响的步骤，锚点改回时一起清掉 */

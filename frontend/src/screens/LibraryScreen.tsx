@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, skill, skillsOf, usedIn } from '../domain/bots'
-import { REDLINES, STRENGTH_LABEL, SNIPPETS, ZONE } from '../domain/copy'
+import { REDLINES, STRENGTH_LABEL, SNIPPETS, usedLabel } from '../domain/copy'
 import { DRAFT_NAME } from '../domain/runs'
 import { blockedCount, snippetStats } from '../domain/state'
 import type { BotId } from '../domain/types'
@@ -54,7 +54,7 @@ function ByCategory({ onSkill }: { onSkill: (id: string) => void }) {
                 return (
                   <button key={k.id} className="sk" onClick={() => onSkill(k.id)}>
                     <b>{k.name}</b><span>{k.desc}</span>
-                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : [...new Set(at.map((u) => u.flow.name))].join('、')}</span>
+                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : [...new Set(at.map((u) => `${u.flow.name}第 ${u.n} 步`))].join('、')}</span>
                   </button>
                 )
               })}
@@ -95,11 +95,11 @@ function SkillDialog({ id, onClose }: { id: string; onClose: () => void }) {
       {k.snippet && st && (
         <>
           <h3>什么时候用</h3>
-          <p>{ZONE.explore.name}默认{STRENGTH_LABEL[SNIPPETS[k.snippet].explore]}，{ZONE.verify.name}默认{STRENGTH_LABEL[SNIPPETS[k.snippet].verify]}。被原话盖过 {st.overridden} 次，被人改回 {st.rejudged} 次。</p>
+          <p>探索想法时默认{STRENGTH_LABEL[SNIPPETS[k.snippet].explore]}，写正文时默认{STRENGTH_LABEL[SNIPPETS[k.snippet].verify]}。{st.overridden > 0 && `因为和原话冲突，让位过 ${st.overridden} 次。`}{st.rejudged > 0 && `复核的人要求用回来 ${st.rejudged} 次。`}</p>
         </>
       )}
-      {log.length > 0 && <><h3>这篇里用了没有</h3><ul className="plain">{log.map(({ d, x }) => <li key={d.id}>{DRAFT_NAME[d.id]}：{STRENGTH_LABEL[x.strength]}。{x.by === 'human' ? `乙要求的，“${x.reason}”` : x.reason}</li>)}</ul></>}
-      {k.redline && <p>本周拦下 {blockedCount(s, k.redline, REDLINES[k.redline].seed)} 次。</p>}
+      {log.length > 0 && <><h3>这篇里用了没有</h3><ul className="plain">{log.map(({ d, x }) => <li key={d.id}>{DRAFT_NAME[d.id]}：{usedLabel(x)}。{x.by === 'human' ? `乙要求的，“${x.reason}”` : x.reason}</li>)}</ul></>}
+      {k.redline && <p>{blockedCount(s, k.redline, REDLINES[k.redline].seed) > 0 ? `这周拦下过 ${blockedCount(s, k.redline, REDLINES[k.redline].seed)} 次。` : '这周还没拦下过。'}</p>}
       <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`trace/${usedIn(id)[0].step.bot}`) }}>看 Bot 怎么用它</button></div>
     </Dialog>
   )

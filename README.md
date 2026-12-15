@@ -25,15 +25,15 @@
 - [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
 - [ScienceFlow 后端功能需求（给队员）](docs/ScienceFlow_后端功能需求_给队员.md)
 
-## 可点击原型
+## 前端
 
-`frontend/` 是 v3 六个界面的可点击原型（React、Vite、React Flow）。它只回放录制好的示例数据，不接真模型，也不跑真统计。
+`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。现在是离线版，只回放录制好的示例，不接真模型，也不跑真统计。
 
 ```bash
 cd frontend && npm ci && npm run dev
 ```
 
-打开 <http://127.0.0.1:5187/?as=jia>。说明见 [frontend/README.md](frontend/README.md)，截图在 [docs/ui-prototype-v3/screens](docs/ui-prototype-v3/screens)。
+打开 <http://127.0.0.1:5187/?as=jia>。说明见 [frontend/README.md](frontend/README.md)，截图在 [docs/ui-prototype-v4/screens](docs/ui-prototype-v4/screens)。
 
 ## 本地验证
 
