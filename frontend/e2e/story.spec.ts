@@ -27,6 +27,7 @@ test('主故事线：只靠点击，从原话走到定稿', async ({ page }) => 
   await role(page, '乙')
   await nav(page, '待我处理')
   await main.getByRole('button', { name: '接手，去运行' }).click()
+  await main.getByRole('button', { name: '用示例数据' }).click()
   await main.getByRole('button', { name: '运行', exact: true }).click()
   await expect(page.getByRole('heading', { name: /表 3/ })).toBeVisible()
   await expect(main.getByText('检验已完成，待回传')).toBeVisible()
@@ -157,3 +158,64 @@ test('另一窗口还没收到同步时，也不会覆盖已做的裁决', async
   await expect(page.locator('.decided')).toContainText('维持原锚点')
   await expect(page.locator('.decided')).toContainText('采用 B 版')
 })
+
+test('拖入 CSV：缺字段会说明，字段齐全会识别，但不冒充算过', async ({ page }) => {
+  await page.goto('/?as=yi#/node/utest')
+  await page.getByLabel(/演示进度/).selectOption('3')
+  await page.getByRole('button', { name: /添加「非线性/ }).click()
+  const file = page.locator('input[type=file]')
+  const csv = (head: string) => ({ name: 'mine.csv', mimeType: 'text/csv', buffer: Buffer.from(`${head}\n1,2015,3,0.5,22,0.4,0.05,9\n`) })
+  await file.setInputFiles(csv('firm_id,year,patents,dig_index,size,lev,roa,age'))
+  await expect(page.getByRole('alert')).toContainText('缺少字段：green_pat')
+  await file.setInputFiles(csv('firm_id,year,green_pat,dig_index,size,lev,roa,age'))
+  await expect(page.getByText('1 行，8 个字段')).toBeVisible()
+  await page.getByRole('main').getByRole('button', { name: '运行', exact: true }).click()
+  await expect(page.getByText('这份数据没有录制结果')).toBeVisible()
+  await expect(page.getByRole('heading', { name: /表 3/ })).toHaveCount(0)
+})
+
+test('代录导师的话，导师确认后才出现在那一步', async ({ page }) => {
+  await page.goto('/?as=jia')
+  await page.getByRole('button', { name: '代录一句话' }).click()
+  await page.getByLabel('原话', { exact: true }).fill('机制先别写进结论。')
+  await page.getByRole('button', { name: '请张老师确认' }).click()
+  await expect(page.locator('.insp')).not.toContainText('机制先别写进结论')
+  await role(page, '张老师')
+  await nav(page, '导师裁决')
+  await page.getByRole('button', { name: '是我说的' }).click()
+  await nav(page, '研究地图')
+  await expect(page.locator('.insp')).toContainText('机制先别写进结论。')
+})
+
+test('识别错的强弱标签可以点着改', async ({ page }) => {
+  await page.goto('/?as=jia')
+  await page.getByRole('button', { name: '填入演示原话' }).click()
+  await page.getByRole('button', { name: '把结论强度改为弱' }).click()
+  await page.getByRole('button', { name: '按这句话写初稿' }).click()
+  await expect(page.locator('.said .slots').last()).toContainText('结论强度：弱')
+  await expect(page.getByText('这句话没有录制过')).toBeVisible()
+})
+
+for (const [w, h] of [[1440, 900], [1024, 768], [820, 1100], [390, 844]])
+  test(`宽 ${w}：每个界面都不横向溢出，主要按钮够得着`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h })
+    await page.goto('/')
+    if (w <= 1180) await page.getByRole('button', { name: '打开菜单' }).click()
+    await page.getByLabel(/演示进度/).selectOption('6')
+    for (const [as, to] of [['jia', 'map/interpret'], ['yi', 'node/utest'], ['yi', 'trace/interpret'], ['yi', 'trace/utest'], ['jia', 'inbox'], ['pi', 'inbox'], ['yi', 'library']]) {
+      await page.goto(`/?as=${as}#/${to}`)
+      await page.reload()
+      const over = await page.evaluate(() => {
+        const edge = innerWidth + 1
+        const bad = [...document.querySelectorAll('main button, main h1, main h2, main h3, main p')].filter((e) => {
+          const r = e.getBoundingClientRect()
+          return r.width > 0 && r.right > edge && !e.closest('.react-flow, .result, .seg')
+        })
+        return { page: document.documentElement.scrollWidth - innerWidth, bad: bad.map((e) => e.textContent!.slice(0, 20)) }
+      })
+      expect(over, `${as} ${to}`).toEqual({ page: 0, bad: [] })
+    }
+    await page.goto('/?as=pi#/inbox')
+    await page.getByRole('button', { name: '采用 A 版', exact: true }).click()
+    await expect(page.getByText('结果解读用哪一版？')).toBeVisible()
+  })

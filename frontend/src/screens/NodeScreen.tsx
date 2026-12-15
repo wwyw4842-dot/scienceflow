@@ -16,6 +16,7 @@ const FIXED_FIELDS: [string, string, string?][] = [
 export function NodeScreen() {
   const { s, role, route, act, play, job, go, notify } = useStore()
   const [y, setY] = useState('green_pat')
+  const [data, setData] = useState<Loaded | null>(null)
   const table: ArtifactId | null = route.sub === 't2' ? 't2' : s.utest === 'done' ? 't3' : null
   const mine = role === 'yi'
   const handoff = s.cards.find((c) => c.kind === 'handoff' && c.status !== 'draft')
@@ -32,9 +33,11 @@ export function NodeScreen() {
     )
 
   const run = () => {
+    if (data?.own) return notify('这份数据没有录制结果。接上后端以后才能真的计算')
     if (y !== 'green_pat') return notify('没有录制换变量后的结果。改回 green_pat 可以运行')
     play({ title: 'U 型检验与拐点置信区间', by: 'yi' }, 1200, { type: 'runUTest', as: 'yi' }, () => go('node/utest'))
   }
+  const ready = s.utest === 'done' || data?.ok === true
   const closed = handoff?.result?.startsWith('已闭环')
 
   return (
@@ -54,7 +57,9 @@ export function NodeScreen() {
       )}
       <div className="cols">
         <div className="card inputs">
-          <div className="file"><div className="file-ic">CSV</div><div><b>{DATASET.file}</b><div className="muted">{DATASET.firms.toLocaleString('en-US')} 家企业，{DATASET.years}，{DATASET.obs.toLocaleString('en-US')} 条观测</div></div></div>
+          {!ready ? <DropZone mine={mine} data={data} onLoad={setData} /> : <>
+          <div className="file"><div className="file-ic">CSV</div><div><b>{data?.name ?? DATASET.file}</b><div className="muted">{data?.own ? `${data.rows!.toLocaleString('en-US')} 行，${data.cols!.length} 个字段` : `${DATASET.firms.toLocaleString('en-US')} 家企业，${DATASET.years}，${DATASET.obs.toLocaleString('en-US')} 条观测`}</div></div>
+            {mine && s.utest !== 'done' && <button className="btn ghost sm" onClick={() => setData(null)}>换一份</button>}</div>
           <div>
             <div className="lab">字段已识别</div>
             <div className="roles">
@@ -80,6 +85,7 @@ export function NodeScreen() {
               <div className="row"><p>{mine ? '你' : '乙'}周二用相同设定跑过</p><button className="btn sec" onClick={() => go('node/utest/t2')}>复用表 2</button></div>
             </div>
           </div>
+          </>}
         </div>
         <div className="card result">
           {table ? <Result id={table} /> : (
@@ -91,7 +97,38 @@ export function NodeScreen() {
   )
 }
 
-function Result({ id }: { id: ArtifactId }) {
+interface Loaded { ok: boolean; name: string; own?: boolean; rows?: number; cols?: string[]; problem?: string }
+const NEEDED = ['firm_id', 'year', 'green_pat', 'dig_index', 'size', 'lev', 'roa', 'age']
+
+/** 只在浏览器里读表头和行数，文件不会上传 */
+async function readCsv(f: File): Promise<Loaded> {
+  if (!/\.csv$/i.test(f.name)) return { ok: false, name: f.name, problem: '只认 CSV 文件' }
+  const lines = (await f.text()).replace(/^\uFEFF/, '').split(/\r?\n/).filter((x) => x.trim())
+  const cols = (lines[0] ?? '').split(',').map((x) => x.trim().replace(/^"|"$/g, ''))
+  const missing = NEEDED.filter((x) => !cols.includes(x))
+  if (missing.length) return { ok: false, name: f.name, problem: `缺少字段：${missing.join('、')}` }
+  return { ok: true, own: true, name: f.name, rows: lines.length - 1, cols }
+}
+
+function DropZone({ mine, data, onLoad }: { mine: boolean; data: Loaded | null; onLoad: (d: Loaded) => void }) {
+  const [over, setOver] = useState(false)
+  const take = async (f?: File) => { if (f && mine) onLoad(await readCsv(f)) }
+  if (!mine) return <p className="empty">等乙放入面板数据。</p>
+  return (
+    <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]) }}>
+      <div className="file-ic">CSV</div>
+      <b>把面板数据拖到这里</b>
+      <p>放进来就会识别字段，并按课题锚点填好变量。文件只在本机读取，不会上传。</p>
+      {data?.problem && <p className="clash" role="alert">{data.name}：{data.problem}</p>}
+      <div className="drop-a">
+        <button className="btn pri" onClick={() => onLoad({ ok: true, name: DATASET.file })}>用示例数据</button>
+        <label className="btn sec">选择文件<input type="file" accept=".csv" className="sr" onChange={(e) => { void take(e.target.files?.[0]); e.target.value = '' }} /></label>
+      </div>
+    </div>
+  )
+}
+
+export function Result({ id }: { id: ArtifactId }) {
   const a = ARTIFACTS[id]
   const rows = id === 't3' ? TABLE3 : TABLE2
   return (

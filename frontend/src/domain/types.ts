@@ -59,6 +59,8 @@ export interface Utterance {
   where: string
   slots: Slot[]
   confirmed: boolean
+  /** 代录时选的步骤，确认后显示在那一步 */
+  nodeId?: string
 }
 
 export type Zone = 'explore' | 'verify'
@@ -107,6 +109,8 @@ export interface Card {
   note?: string
   /** anchor：变更提议 */
   change?: { anchor: Anchor['id']; before: string; after: string; reason: string }
+  /** relay：对应哪句代录的话 */
+  utteranceId?: string
   /** stale：受影响的步骤 */
   nodeId?: string
 }

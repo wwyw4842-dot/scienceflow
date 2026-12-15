@@ -17,6 +17,8 @@ const PATHS = {
   right: 'm8 5 5 5-5 5',
   file: 'M5 2.5h7l3 3v12H5zM12 2.5v3h3',
   scale: 'M10 3v14M6 17h8M4 6h12M4 6l-2 5h4zM16 6l-2 5h4z',
+  quote: 'M4 5h12v8H9l-4 3v-3H4zM7 8h6M7 10.5h4',
+  menu: 'M3.5 6h13M3.5 10h13M3.5 14h13',
   close: 'M5 5l10 10M15 5 5 15',
   trash: 'M4 6h12M8 6V4h4v2M5.5 6l.7 10.5h7.6L14.5 6',
 } as const

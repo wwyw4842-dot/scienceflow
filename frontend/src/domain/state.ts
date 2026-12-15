@@ -13,11 +13,12 @@ import type {
   Anchor, AppState, ArtifactId, Card, Draft, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 2
+export const SCHEMA = 3
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
   | { type: 'say'; as: Role; text: string; slots: Slot[] }
+  | { type: 'relay'; as: Role; by: Role; text: string; nodeId: string }
   | { type: 'markHypothesis'; as: Role }
   | { type: 'draftHandoff'; as: Role }
   | { type: 'editHandoff'; as: Role; note: string }
@@ -75,7 +76,7 @@ export function initialState(): AppState {
     ],
     utterances: [
       { id: 'u1', by: 'pi', text: PI_SAMPLE_WORDS, at: '12 月 9 日', where: '锚点确认', slots: [], confirmed: true },
-      { id: 'u2', by: 'jia', relayedBy: 'yi', text: '融资约束可以先放进机制部分讨论', at: '周一 10:20', where: '组会', slots: [], confirmed: false },
+      { id: 'u2', by: 'jia', relayedBy: 'yi', text: '融资约束可以先放进机制部分讨论', at: '周一 10:20', where: '组会', slots: [], confirmed: false, nodeId: 'idea' },
     ],
     drafts: [],
     adopted: null,
@@ -87,7 +88,7 @@ export function initialState(): AppState {
     anchorStale: {},
     cards: [
       {
-        id: 'c-relay', type: 'review', kind: 'relay', from: 'yi', to: 'jia', status: 'open', at: '周一',
+        id: 'c-relay', type: 'review', kind: 'relay', utteranceId: 'u2', from: 'yi', to: 'jia', status: 'open', at: '周一',
         title: '确认乙代录的组会发言', body: '确认后这句话才会作为你的原话生效。',
       },
       {
@@ -126,6 +127,8 @@ export const comparePair = (s: AppState) => {
   return a && b ? { a, b } : null
 }
 export const jiaWords = (s: AppState) => s.utterances.findLast((u) => u.by === 'jia' && u.where === '结果解读与成文')
+/** 某一步上已经由本人确认的代录原话 */
+export const relayedOn = (s: AppState, nodeId: string) => s.utterances.filter((u) => u.relayedBy && u.confirmed && u.nodeId === nodeId)
 export const piNote = (s: AppState) => s.utterances.findLast((u) => u.by === 'pi' && u.where === '冲突裁决')
 export const availableArtifacts = (s: AppState): ArtifactId[] => (s.utest === 'done' ? ['t2', 't3'] : ['t2'])
 
@@ -316,6 +319,17 @@ export function reduce(prev: AppState, a: Action): AppState {
       }
       return s
     }
+    case 'relay': {
+      const n = node(a.nodeId)
+      if (!n || a.by === a.as || !a.text.trim()) return prev
+      const id = `u${++s.seq}`
+      s.utterances.push({ id, by: a.by, relayedBy: a.as, text: a.text, at: s.now, where: '代录', slots: [], confirmed: false, nodeId: a.nodeId })
+      push({
+        type: 'review', kind: 'relay', from: a.as, to: a.by, at: s.now, utteranceId: id,
+        title: `确认${MEMBERS[a.as].name}代录的一句话`, body: `关于「${n.title}」。确认后这句话才会作为你的原话生效。`,
+      })
+      return s
+    }
     case 'markHypothesis':
       if (a.as !== 'jia' || s.phase !== 'blocked' || s.hypothesis) return prev
       s.hypothesis = true
@@ -499,7 +513,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       const c = s.cards.find((x) => x.id === a.card && x.status === 'open' && x.to === a.as)
       if (!c || !['relay', 'override', 'stale'].includes(c.kind)) return prev
       if (c.kind === 'relay') {
-        const u = s.utterances.find((x) => x.relayedBy && !x.confirmed)
+        const u = s.utterances.find((x) => x.id === c.utteranceId)
         if (u) u.confirmed = a.result === '已确认'
       }
       if (c.kind === 'stale') {

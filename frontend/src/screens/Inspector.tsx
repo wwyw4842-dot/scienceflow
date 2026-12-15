@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MEMBERS, SNIPPETS, STRENGTH_LABEL, ZONE } from '../domain/copy'
-import { changedAnchor, currentDraft, jiaWords, nodeStatus, staleOf } from '../domain/state'
+import { changedAnchor, currentDraft, jiaWords, nodeStatus, relayedOn, staleOf } from '../domain/state'
 import type { Decision, Slot, StepNode, Strength } from '../domain/types'
 import { JIA_WORDS, canReplayRejudge, detectAnchorConflict, detectSlots } from '../replay/fakeAi'
 import { useStore } from '../store'
@@ -46,21 +46,28 @@ function Composer() {
   const { s } = useStore()
   const [text, setText] = useState('')
   const [dropped, setDropped] = useState<string[]>([])
-  const slots = detectSlots(text).filter((x) => !dropped.includes(x.id))
+  const [weak, setWeak] = useState(false)
+  const slots = detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x))
+  const reset = () => { setDropped([]); setWeak(false) }
   const clash = detectAnchorConflict(text, s.anchors)
   const submit = () =>
-    play({ title: clash ? '核对锚点' : '挑选规范，写初稿', by: 'jia' }, clash ? 500 : 1400, { type: 'say', as: 'jia', text, slots }, () => { setText(''); setDropped([]) })
+    play({ title: clash ? '核对锚点' : '挑选规范，写初稿', by: 'jia' }, clash ? 500 : 1400, { type: 'say', as: 'jia', text, slots }, () => { setText(''); reset() })
   return (
     <div className="said">
       <label className="said-top" htmlFor="words"><Avatar who="jia" size="sm" /><b>说说这一段想怎么写</b></label>
-      <textarea id="words" rows={3} value={text} placeholder="用你自己的话写，会逐字保留" onChange={(e) => { setText(e.target.value); setDropped([]) }} />
+      <textarea id="words" rows={3} value={text} placeholder="用你自己的话写，会逐字保留" onChange={(e) => { setText(e.target.value); reset() }} />
       {!text && <button className="btn ghost sm example" onClick={() => setText(JIA_WORDS)}>填入演示原话</button>}
       {slots.length > 0 && (
         <div className="slots">
           {slots.map((x: Slot) => (
-            <button key={x.id} className="chip slot" aria-label={`去掉标签 ${x.label}：${x.value}`} onClick={() => setDropped([...dropped, x.id])}>{x.label}：{x.value}<span className="x">×</span></button>
+            <span key={x.id} className="chip slot">
+              {x.id === 'strength'
+                ? <button className="chip-v" aria-label={`把${x.label}改为${x.value === '强' ? '弱' : '强'}`} onClick={() => setWeak(!weak)}>{x.label}：<u>{x.value}</u></button>
+                : `${x.label}：${x.value}`}
+              <button className="x" aria-label={`去掉标签 ${x.label}：${x.value}`} onClick={() => setDropped([...dropped, x.id])}>×</button>
+            </span>
           ))}
-          <span className="hint">识别有误就点掉</span>
+          <span className="hint">识别有误就点掉，强弱可以点着改</span>
         </div>
       )}
       {clash && <p className="clash">这句话和主样本锚点（{clash.before}）不一致。提交后会请张老师决定，锚点先不变。</p>}
@@ -95,6 +102,7 @@ function Interpret() {
           {pending && <p className="clash">已作为冲突裁决卡发给张老师，主样本锚点暂时不变。</p>}
         </div>
       )}
+      <Relayed id="interpret" />
       {s.phase === 'unrecorded' && (
         <div className="redline">
           <div className="redline-t"><Icon name="warn" />{changedAnchor(s) ? '锚点改过后没有录制' : '这句话没有录制过'}</div>
@@ -145,6 +153,11 @@ function Interpret() {
   )
 }
 
+function Relayed({ id }: { id: string }) {
+  const { s } = useStore()
+  return <>{relayedOn(s, id).map((u) => <Quote key={u.id} by={u.by} text={u.text} meta={`${u.at}，${MEMBERS[u.relayedBy!].name}代录，本人已确认`} />)}</>
+}
+
 const ABOUT: Record<string, string> = {
   lit: '梳理数字经济与绿色创新的已有研究，说明本文补的是哪块空白。',
   idea: '数字经济可能通过缓解融资约束影响绿色创新。还在探索，不做红线拦截。',
@@ -158,15 +171,14 @@ function Plain({ n }: { n: StepNode }) {
   const st = nodeStatus(s, n)
   const stale = s.cards.find((c) => c.kind === 'stale' && c.nodeId === n.id && c.status === 'open')
   const rerun = !stale && staleOf(s, n.id) === 'rerun'
-  const relay = s.utterances.find((u) => u.relayedBy)
+  const waiting = s.utterances.find((u) => u.relayedBy && !u.confirmed && u.nodeId === n.id && s.cards.some((c) => c.utteranceId === u.id && c.status === 'open'))
   const traced = s.trace.some((t) => t.node === n.id)
   return (
     <>
       <div className="status-line"><i className={`dot ${{ ok: 'g', run: 'b', warn: 'a', idle: 'x', idea: 'p' }[st.tone]}`} /><b>{st.label}</b><span>{st.desc}</span></div>
       <p className="about">{ABOUT[n.id] ?? (n.zone === 'explore' ? '新想法先放在这里，不做红线拦截。' : '新增的步骤，还没有运行记录。')}</p>
-      {n.id === 'idea' && relay && (relay.confirmed
-        ? <Quote by={relay.by} text={relay.text} meta={`${relay.at}，${relay.where}，乙代录，甲已确认`} />
-        : <p className="f-n">乙代录了一句甲的组会发言，等甲确认后才会出现在这里。</p>)}
+      <Relayed id={n.id} />
+      {waiting && <p className="f-n">{MEMBERS[waiting.relayedBy!].name}代录了{MEMBERS[waiting.by].name}的一句话，等{MEMBERS[waiting.by].name}确认后才会出现在这里。</p>}
       {stale && (
         <div className="redline">
           <div className="redline-t"><Icon name="clock" />{stale.title}</div>

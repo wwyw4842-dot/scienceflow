@@ -84,10 +84,10 @@ function Body({ c }: { c: Card }) {
     case 'handoff':
       return <Handoff c={c} />
     case 'relay': {
-      const u = s.utterances.find((x) => x.relayedBy)!
+      const u = s.utterances.find((x) => x.id === c.utteranceId)!
       return (
         <>
-          <div><div className="blk-h">乙替你记下的话</div><Quote by={u.by} text={u.text} meta={`${u.at}，${u.where}`} /></div>
+          <div><div className="blk-h">{MEMBERS[c.from].name}替你记下的话</div><Quote by={u.by} text={u.text} meta={`${u.at}，${u.where}`} /></div>
           <div className="acts"><button className="btn pri lg" onClick={() => done('已确认')}>是我说的</button><button className="btn sec lg" onClick={() => done('不是原话，未生效')}>不是我的原话</button></div>
         </>
       )
