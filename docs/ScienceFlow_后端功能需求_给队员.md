@@ -117,4 +117,16 @@
 
 ## 可以参考的代码
 
-模拟数据脚本和统计计算已经有一份写好的草稿（第 1、2 项），在负责人本机的 `claude/backend-m1` 分支上，没有推送，也没有自动测试。需要的话找负责人要，用不用由你们决定。
+远端分支 [`claude/backend-m1`](https://github.com/wwyw4842-dot/scienceflow/tree/claude/backend-m1/backend) 里有一份没做完的草稿，覆盖第 1、2 项：模拟数据和统计计算。**仅供参考，用不用由你们决定。**
+
+- 它没有自动测试，没有经过审查，也没有接到前端，不要直接合并到 `main`。
+- 先看里面的 [README](https://github.com/wwyw4842-dot/scienceflow/blob/claude/backend-m1/backend/README.md)，写了怎么运行、缺什么、要注意什么。
+- 它算出来的数字和前端现在显示的示例数字不同，接后端时要整套换掉。
+
+取代码：
+
+```bash
+git fetch origin && git switch claude/backend-m1
+```
+
+正式开发请从 `main` 另开分支，不要直接在这个分支上改。
