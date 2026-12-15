@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
-import { DRAFT_NAME, fateOf, type Call, type Output, type Run } from '../domain/runs'
+import { DRAFT_NAME, closeTip, fateOf, type Call, type Output, type Run } from '../domain/runs'
 import { partyName } from '../domain/feed'
 import { comparePair, draftOf, jiaWords } from '../domain/state'
 import { ARTIFACTS, num } from '../domain/stats'
@@ -81,6 +81,7 @@ function Checks({ d }: { d: Draft }) {
         {d.checks.map((c) => <Tick key={c.id} ok={c.ok} bad={!c.ok}>{REDLINES[c.id].name}{!c.ok && c.id === 'claim' && '：还没有倒 U 型检验'}{c.deferred && '，已标成待检验'}</Tick>)}
         <Tick ok={d.adherence !== 'drift'} bad={d.adherence === 'drift'}>{words}</Tick>
       </ul>
+      {d.id === 'v2' && <p className="tip"><span><b>建议：</b>{closeTip()}</span></p>}
     </div>
   )
 }

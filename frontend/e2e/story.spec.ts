@@ -125,6 +125,8 @@ test('每个 Bot 能单独点开，问得到答案', async ({ page }) => {
     await bot(page, n)
     await expect(page.getByRole('heading', { name: n, level: 1 })).toBeVisible()
   }
+  await bot(page, '检查 Bot')
+  await expect(page.locator('.log .tip')).toContainText('只差 0.23')
   await bot(page, '统计 Bot')
   await page.getByPlaceholder(/问统计 Bot 一句/).fill('拐点是多少？')
   await page.getByRole('button', { name: '发送' }).click()
