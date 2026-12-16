@@ -1,8 +1,9 @@
-"""像用户一样试安装包：解到一个带空格和中文的文件夹，启动，等页面打得开，跑一段代码，关掉。"""
+"""像用户一样试安装包：解到一个带空格和中文的文件夹，启动，等页面打得开，跑一段代码，看它碰不碰得到登录信息，关掉。"""
 import os
+import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 import zipfile
@@ -12,13 +13,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        at = Path(d) / "我的 软件"
+    d = Path.home() / "试装 ScienceFlow"                            # 不用系统的临时文件夹：Windows 上那里沙箱进不去，和真的用起来不一样
+    d.mkdir()
+    try:
+        at = d / "我的 软件"
         with zipfile.ZipFile(ROOT / f"dist/ScienceFlow-{sys.argv[1]}.zip") as z:
             z.extractall(at)
         app, url = at / "ScienceFlow", "http://127.0.0.1:8799"
-        env = {**os.environ, "SF_PORT": "8799", "SF_CODEX_HOME": str(Path(d) / "家/codex")}
-        p = subprocess.Popen([sys.executable, "start.py", "--no-open"], cwd=app, env=env)
+        env = {**os.environ, "SF_PORT": "8799", "SF_CODEX_HOME": str(d / "家/codex")}
+        p = subprocess.Popen([sys.executable, "start.py", "--no-open"], cwd=app, env=env, start_new_session=True)
         try:
             for _ in range(900):
                 if p.poll() is not None:
@@ -39,24 +42,36 @@ def main() -> None:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdout=subprocess.DEVNULL, check=False)
             else:
-                p.terminate()
-                subprocess.run(["pkill", "-f", "backend.agents.page"], check=False)
+                os.killpg(p.pid, signal.SIGTERM)
             p.wait()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 # 在软件自己的环境里，把一段代码放进 Codex 的沙箱里跑
 TRY = """
-import asyncio, tempfile
+import asyncio, os
 from pathlib import Path
+from backend.agents import lock
 from backend.agents.lab import Lab
 from backend.agents.files import Files
 from backend.agents.events import Log
 from backend.tools import Tools
 log = Log(); lab = Lab(Tools(log), Files(log))
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    out, ok = asyncio.run(lab._go("try", [Path(d).resolve()], "import pandas; open('结果.csv','w',encoding='utf8').write('1'); print('跑成了')"))
-    print('沙箱里跑代码：', ok, out[-1500:])
-    raise SystemExit(0 if ok and (Path(d)/'结果.csv').exists() else 3)
+base = lock.home().parent; secret = base / 'team.json'
+CODE = '''
+import pandas, urllib.request
+open('结果.csv', 'w', encoding='utf8').write('1'); print('能写')
+try: print('看到了登录信息', open(r'SECRET', encoding='utf8').read())
+except OSError: print('看不到登录信息')
+print('能上网', urllib.request.urlopen('https://pypi.org/simple/six/', timeout=20).status)
+'''.replace('SECRET', str(secret))
+for n in range(3):
+    lock.write(secret, 'SECRET')                                    # 每次都换一个新文件，看是不是每次都禁得住
+    work = base.parent / f'资料 {n % 2}'; work.mkdir(exist_ok=True)
+    out, ok = asyncio.run(lab._go(f'jia-{n % 2}', [work.resolve()], CODE))
+    print(n, ok, out, flush=True)
+    if not (ok and (work / '结果.csv').exists() and '看不到登录信息' in out and '能上网 200' in out): raise SystemExit(3)
 """
 
 if __name__ == "__main__":

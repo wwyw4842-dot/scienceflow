@@ -57,10 +57,32 @@ def build_codex() -> None:
     shutil.copytree(ROOT / "codex/source", copy, symlinks=True, dirs_exist_ok=True)
     print("  从源码编 Codex，要几十分钟，第一次还要下载很多东西……", flush=True)
     env = {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16", **os.environ, "CARGO_TARGET_DIR": str(target)}
-    if subprocess.call(["cargo", "build", "--release", "-p", "codex-cli", "--bin", "codex"], cwd=copy / "codex-rs", env=env):
+    if subprocess.call(["cargo", "build", "--release", "--bin", "codex", "--bin", "codex-code-mode-host"], cwd=copy / "codex-rs", env=env):
         stop("没编成。多半是网络断了，再运行一次会接着编。不编也能用，去掉 --build-codex 就行。")
     OWN.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(target / "release" / OWN.name, OWN)
+    for x in (OWN, OWN.with_stem("codex-code-mode-host")):               # 后面那个是它要用的，得放在一起
+        shutil.copy2(target / "release" / x.name, x)
+
+
+def fence() -> None:
+    """Windows 上第一次要管理员点一次头，Codex 才能把 Bot 跑的代码关在文件夹里。不点也能用，只是 Bot 不能跑代码"""
+    home = Path(os.environ.get("SF_CODEX_HOME") or Path.home() / ".scienceflow/codex").resolve().parent / "lab/codex/win"
+    if (home / "ready").exists():
+        return
+    import ctypes
+    home.mkdir(parents=True, exist_ok=True)
+    print("  装隔离。弹出来的窗口点“是”……", flush=True)
+    node = shutil.which("node")
+    args = [str(ROOT / "codex/acp/dist/index.js"), "cli", "sandbox", "setup", "--elevated", "--user", f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}", "--codex-home", str(home)]
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        bad = subprocess.call([node, *args])
+    else:
+        quote = lambda x: "'" + x.replace("'", "''") + "'"
+        bad = subprocess.call(["powershell", "-NoProfile", "-Command", f"try {{ exit (Start-Process -FilePath {quote(node)} -ArgumentList {quote(subprocess.list2cmdline(args))} -Verb RunAs -WindowStyle Hidden -Wait -PassThru).ExitCode }} catch {{ exit 1 }}"])
+    if bad:
+        print("  隔离没装成，Bot 先不能跑代码，写稿不受影响。下次打开会再问一次。", flush=True)
+    else:
+        (home / "ready").touch()
 
 
 def ready() -> bool:
@@ -97,6 +119,8 @@ def main() -> None:
         do("装 Codex", "npm", "ci", "--no-audit", "--no-fund", at=acp)
         do("打包 Codex 的连接程序", "npm", "run", "build", at=acp)
         done and done()
+    if os.name == "nt":
+        fence()
     web = ROOT / "frontend"
     if (done := changed("web", web / "src", web / "api.ts", web / "index.html", web / "package-lock.json")) or not (web / "dist/index.html").exists():
         do("装页面要用的包", "npm", "ci", "--no-audit", "--no-fund", at=web)

@@ -1,6 +1,7 @@
 """Bot 跑 Python 的地方：就在人选的文件夹里，能选几个，第一个是主的。没选就给这个对话开一个空的。
 
 选了的文件夹随便读写，能上网，能装包。别的都看不到，包括登录文件、密钥、别人的对话，也连不上本机的服务。
+Windows 上松一点：Codex 在那里只能“先都让读，再一个个禁掉”，所以禁掉的是登录文件、密钥、对话这些；本机的服务也连得上。
 用 Codex 自带的沙箱隔开，见 codex/source。跑完新出来的、改过的文件，自动存一份到全组的资料。
 """
 import asyncio
@@ -38,14 +39,34 @@ def readable() -> list[str]:
     return list(dict.fromkeys(str(p) for p in found if p and Path(p).exists()))
 
 
+WIN = os.name == "nt"
+MODE = 0o777 if WIN else 0o700          # Windows 上写 0o700，沙箱里的代码自己也进不去。那边用户的文件夹本来就是各看各的
+
+
+def hidden(folders: list[Path]) -> list[Path]:
+    """Windows 上要禁掉的：我们自己放登录、key、对话的地方，和常见的放密钥的地方"""
+    base = lock.home().parent
+    found = [*(x for x in base.iterdir() if x.name != "lab"), *(Path.home() / x for x in (".codex", ".claude", ".ssh", ".aws", ".gnupg", ".config", ".netrc", ".git-credentials", "AppData/Roaming/GitHub CLI"))]
+    return [x for x in found if x.exists() and not any(f == x or f.is_relative_to(x) for f in folders)]
+
+
+def win(folders: list[Path], side: Path) -> str:
+    rows = [*(f'{json.dumps(str(p))} = "deny"' for p in hidden(folders)), *(f'{json.dumps(str(p))} = "write"' for p in [*folders[1:], side])]
+    return _config('":root" = "read"', rows)
+
+
 def config(more: list[Path]) -> str:
     """more：除了主的那个，还能读写哪几个"""
-    can = "\n".join([*(f'{json.dumps(p)} = "read"' for p in readable()), *(f'{json.dumps(str(p))} = "write"' for p in more)])
+    return _config('":minimal" = "read"', [*(f'{json.dumps(p)} = "read"' for p in readable()), *(f'{json.dumps(str(p))} = "write"' for p in more)])
+
+
+def _config(first: str, rows: list[str]) -> str:
+    can = "\n".join(rows)
     return f"""default_permissions = "lab"
 [features]
 network_proxy = true
 [permissions.lab.filesystem]
-":minimal" = "read"
+{first}
 {can}
 [permissions.lab.filesystem.":workspace_roots"]
 "." = "write"
@@ -102,7 +123,7 @@ class Lab:
         key = re.sub(r"[^\w-]", "_", f"{p.who}-{where}")
         if not (found := self.folders(p.who, where)):
             found = [self.path / "work" / key]
-            found[0].mkdir(parents=True, exist_ok=True, mode=0o700)
+            found[0].mkdir(parents=True, exist_ok=True, mode=MODE)
         return key, found
 
     def _bring(self, at: Path, names: list[str]) -> None:
@@ -156,18 +177,24 @@ class Lab:
 
     async def _go(self, key: str, folders: list[Path], code: str) -> tuple[str, bool]:
         # 它自己要用的东西放在旁边，不弄乱人的文件夹。沙箱的配置再单独放，跑的代码改不到
-        home, side = self.path / "codex" / key, self.path / "side" / key
+        # Windows 上的隔离要管理员点一次头，是跟着配置的文件夹走的，所以大家共用一个，各用各的配置文件
+        home, side = self.path / "codex" / ("win" if WIN else key), self.path / "side" / key
         for d in (home, *(side / x for x in ("tmp", "mpl", "pkgs", "steps"))):
-            d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        side = side.resolve()
-        lock.write(home / "config.toml", config([*folders[1:], side]))
+            d.mkdir(parents=True, exist_ok=True, mode=MODE)
+        side, name = side.resolve(), hashlib.sha256(key.encode()).hexdigest()[:12]
+        if WIN:
+            if not (home / "config.toml").exists():
+                lock.write(home / "config.toml", '[windows]\nsandbox = "elevated"\n')
+            lock.write(home / f"{name}.config.toml", win(folders, side))
+        else:
+            lock.write(home / "config.toml", config([*folders[1:], side]))
         script = side / "steps" / f"{hashlib.sha256(code.encode()).hexdigest()[:12]}.py"
         script.write_text(code, encoding="utf8")
         (side / "mpl/matplotlibrc").write_text(f"backend: Agg\nfont.family: sans-serif\nfont.sans-serif: {FONTS}\naxes.unicode_minus: False\nsavefig.dpi: 200\nsavefig.bbox: tight\n", encoding="utf8")
-        env = lock.some("HTTPS_PROXY", "NO_PROXY") | {
+        env = lock.some("HTTPS_PROXY", "NO_PROXY", *(("USERPROFILE", "USERNAME", "USERDOMAIN", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA") if WIN else ())) | {
             "CODEX_HOME": str(home), "HOME": str(side), **{k: str(side / "tmp") for k in ("TMPDIR", "TEMP", "TMP")}, "MPLCONFIGDIR": str(side / "mpl"), "PYTHONPATH": str(side / "pkgs"), "PIP_TARGET": str(side / "pkgs"),
             "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "en_US.UTF-8"}
-        p = await asyncio.create_subprocess_exec(*cli(), "sandbox", "-P", "lab", "-C", str(folders[0]), "--", sys.executable, str(script), cwd=folders[0], env=env,
+        p = await asyncio.create_subprocess_exec(*cli(), "sandbox", *(("-p", name) if WIN else ()), "-P", "lab", "-C", str(folders[0]), "--", sys.executable, str(script), cwd=folders[0], env=env,
                                                  stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         got = bytearray()
 
@@ -184,6 +211,8 @@ class Lab:
         finally:
             lock.kill(p.pid)                               # 它起的别的程序一起收掉
             await p.wait()
+        if WIN and got.lstrip().startswith(b"windows sandbox failed"):
+            return "这台电脑还不能跑代码：Windows 的隔离没装好。关掉 ScienceFlow 再打开，弹出来的窗口点“是”。", False
         return _text(got, [*folders, side]), p.returncode == 0
 
     def plug_into(self, tools: Tools) -> None:
