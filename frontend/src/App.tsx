@@ -30,6 +30,6 @@ export function App() {
     case 'library':
       return <Shell title="流程配方" sub="技能、Bot 和 MCP，点一个就能看到相关的"><LibraryScreen /></Shell>
     case 'map':
-      return <Shell title="研究地图" sub="整个课题有哪些步骤，走到哪里"><MapScreen /></Shell>
+      return <Shell title="研究地图" sub="自动跟着进度走，只看，不用改"><MapScreen /></Shell>
   }
 }

@@ -40,6 +40,14 @@ export function detectAnchorConflict(text: string, anchors: Anchor[]) {
   return { anchor: sample.id, before: sample.value, after: sample.value.replace(now[0], `${said[1]}–${said[2]}`) }
 }
 
+/** 听起来想改哪个锚点：直接说“改主样本”，或者说样本要用别的年份 */
+export function detectAnchorWish(text: string, anchors: Anchor[]): { id: Anchor['id']; value?: string } | null {
+  const clash = detectAnchorConflict(text, anchors)
+  if (clash && /改|换|样本/.test(text)) return { id: clash.anchor, value: clash.after }
+  const hit = anchors.find((a) => new RegExp(`(改|换|调整).{0,6}${a.label}|${a.label}.{0,6}(改|换|调整)`).test(text))
+  return hit ? { id: hit.id } : /(改|换|调整).{0,4}锚点|锚点.{0,4}(改|换|调整)/.test(text) ? { id: 'sample' } : null
+}
+
 const locksStrong = (slots: Slot[]) => slots.some((s) => s.id === 'strength' && s.value === '强')
 
 /** 第 1 步前置过滤：与原话冲突的片段由代码让位，不进入模型候选 */

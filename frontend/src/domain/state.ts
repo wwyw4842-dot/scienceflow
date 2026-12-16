@@ -12,10 +12,10 @@ import { MEMBERS, SNIPPETS } from './copy'
 import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from './memory'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
+  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent,
 } from './types'
 
-export const SCHEMA = 8
+export const SCHEMA = 9
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -48,12 +48,6 @@ export type Action =
   | { type: 'finishTask'; as: Role; id: string }
   | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string }
   | { type: 'see'; as: Role; thread: string; upto: number }
-  | { type: 'addNode'; as: Role; title: string; zone: Zone }
-  | { type: 'renameNode'; as: Role; id: string; title: string }
-  | { type: 'removeNode'; as: Role; id: string }
-  | { type: 'moveNode'; id: string; x: number; y: number }
-  | { type: 'addEdge'; source: string; target: string }
-  | { type: 'removeEdge'; id: string }
 
 export const RERUN = '要改，先记下'
 export const PI_SAMPLE_WORDS = '样本先定 2011–2022 年的上市制造业企业，把主效应做扎实'
@@ -190,7 +184,8 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
     case 'interpret':
       return interpretStatus(s)
     default:
-      return { tone: 'idle', label: '未开始', desc: n.zone === 'explore' ? '假说，待实证检验' : '还没有运行记录', when: '' }
+      // 张老师另开的支线：统计 Bot 排着，但没有录制，不能假装会跑完
+      return { tone: 'idle', label: '排队中', desc: '演示版没有录制，跑不出结果', when: '' }
   }
 }
 
@@ -385,9 +380,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.as !== 'yi' || s.utest !== 'none') return prev
       s.utest = 'added'
       s.nodes.push({ id: 'utest', title: '倒 U 型检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320, y: 604 })
-      s.edges.push({ id: 'e-ut-int', source: 'utest', target: 'interpret' })
-      // 有人把地图改成“结果解读 → 基准回归”时，再补这条就会成环
-      if (!reaches(s, 'utest', 'baseline')) s.edges.push({ id: 'e-base-ut', source: 'baseline', target: 'utest' })
+      s.edges.push({ id: 'e-ut-int', source: 'utest', target: 'interpret' }, { id: 'e-base-ut', source: 'baseline', target: 'utest' })
       return s
     case 'runUTest':
       if (a.as !== 'yi' || s.utest !== 'added') return prev
@@ -543,7 +536,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.choice === 'keep') close(c, '不改')
       if (a.choice === 'parallel') {
         close(c, '另开一条支线')
-        s.nodes.push({ id: `n${++s.seq}`, title: `稳健性支线：${c.change.after}`, zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320, y: 760, custom: true })
+        s.nodes.push({ id: `n${++s.seq}`, title: `稳健性支线：${c.change.after}`, zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320 + s.nodes.filter((n) => n.side).length * 224, y: 776, side: true })
         s.edges.push({ id: `e${++s.seq}`, source: 'robust', target: s.nodes.at(-1)!.id })
       }
       if (a.choice === 'approve') {
@@ -599,47 +592,6 @@ export function reduce(prev: AppState, a: Action): AppState {
       if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
       s.seen[a.as][a.thread] = a.upto
       return s
-    case 'addNode': {
-      const title = a.title.trim()
-      if (!title) return prev
-      const taken = s.nodes.filter((n) => n.custom && n.zone === a.zone).length
-      const id = `n${++s.seq}`
-      s.nodes.push({
-        id, title, zone: a.zone, owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', custom: true,
-        x: a.zone === 'explore' ? 268 + taken * 24 : 556 + taken * 24, y: a.zone === 'explore' ? 130 + taken * 14 : 660 + taken * 24,
-      })
-      s.edges.push(a.zone === 'explore' ? { id: `e${++s.seq}`, source: id, target: 'anchors' } : { id: `e${++s.seq}`, source: 'anchors', target: id })
-      return s
-    }
-    case 'renameNode': {
-      const n = node(a.id)
-      if (!n || !a.title.trim() || (n.owner !== a.as && a.as !== 'pi')) return prev
-      n.title = a.title.trim()
-      return s
-    }
-    case 'removeNode': {
-      const n = node(a.id)
-      if (!n?.custom || (n.owner !== a.as && a.as !== 'pi')) return prev
-      s.nodes = s.nodes.filter((x) => x.id !== a.id)
-      s.edges = s.edges.filter((e) => e.source !== a.id && e.target !== a.id)
-      return s
-    }
-    case 'moveNode': {
-      const n = node(a.id)
-      if (!n) return prev
-      n.x = a.x
-      n.y = a.y
-      return s
-    }
-    case 'addEdge':
-      if (a.source === a.target || s.edges.some((e) => e.source === a.source && e.target === a.target)) return prev
-      if (reaches(s, a.target, a.source)) return prev
-      s.edges.push({ id: `e${++s.seq}`, source: a.source, target: a.target })
-      return s
-    case 'removeEdge':
-      if (!s.edges.some((e) => e.id === a.id)) return prev
-      s.edges = s.edges.filter((e) => e.id !== a.id)
-      return s
   }
 
   /** 地图上的一步完成了，对应的任务跟着完成 */
@@ -681,7 +633,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       return
     }
     const ran = s.nodes.filter(
-      (n) => n.zone === 'verify' && !n.custom && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'),
+      (n) => n.zone === 'verify' && !n.side && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'),
     )
     for (const n of ran) {
       s.anchorStale[n.id] = 'check'
@@ -697,18 +649,6 @@ export function reduce(prev: AppState, a: Action): AppState {
 
 const anchorTitle = (choice: AnchorChoice, label: string, c: NonNullable<Card['change']>) =>
   choice === 'approve' ? `张老师批准把${label}改成 ${c.after}` : choice === 'keep' ? `张老师没批准改${label}，还是 ${c.before}` : `张老师没改${label}，另开一条支线试 ${c.after}`
-
-/** 从 from 出发能否走到 to，用来挡住会成环的连线 */
-function reaches(s: AppState, from: string, to: string): boolean {
-  const seen = new Set<string>()
-  const walk = (id: string): boolean => {
-    if (id === to) return true
-    if (seen.has(id)) return false
-    seen.add(id)
-    return s.edges.filter((e) => e.source === id).some((e) => walk(e.target))
-  }
-  return walk(from)
-}
 
 export function gateSummary(d: Pick<Draft, 'decisions'>) {
   const n = (x: Strength) => d.decisions.filter((k) => k.strength === x).length

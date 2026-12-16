@@ -62,7 +62,7 @@ export function posts(s: AppState): Post[] {
   for (const c of s.cards) {
     if (c.status === 'draft') continue
     const t = cardText(s, c)
-    if (t) out.push({ id: c.id, order: orderOf(c.id) + 0.5, to: c.to, at: c.at, kind: isBot(t.from) ? 'work' : 'msg', ...t, ask: c.status === 'open' ? open.get(c.id) : undefined, ghost: !isBot(t.from), result: c.status === 'done' ? c.result : undefined })
+    if (t) out.push({ id: c.id, order: orderOf(c.id) + 0.5, to: c.to, at: c.at, kind: isBot(t.from) ? 'work' : 'msg', ...t, ask: open.get(c.id), ghost: !isBot(t.from), result: c.status === 'done' ? c.result : undefined })
   }
   for (const r of runs(s)) {
     // 只是告诉一声的，不出按钮，看过就算

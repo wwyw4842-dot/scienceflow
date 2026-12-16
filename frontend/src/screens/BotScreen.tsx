@@ -10,11 +10,12 @@ import { plan } from '../domain/plan'
 import { digest, orderOf, runsFor, type Output, type Run } from '../domain/runs'
 import { changedAnchor, currentDraft, nextStep } from '../domain/state'
 import type { AppState, BotId, Party, Role, Slot } from '../domain/types'
-import { detectAnchorConflict, detectSlots } from '../replay/fakeAi'
+import { detectAnchorConflict, detectAnchorWish, detectSlots } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
 import { Icon } from '../ui/Icon'
+import { ProposeAnchor, type Wish } from '../ui/ProposeAnchor'
 import { Team } from '../ui/Team'
 import { Avatar } from '../ui/bits'
 import { OutputView, RunView } from '../ui/blocks'
@@ -170,8 +171,13 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const [text, setText] = useState('')
   const [dropped, setDropped] = useState<string[]>([])
   const [weak, setWeak] = useState(false)
-  const { go } = useStore()
+  const { go, route } = useStore()
   const submit = ask?.input?.submit
+  // 锚点只能在总管这里提议。地图上的“去总管那里提议”也会带着是哪个锚点跳过来
+  const propose = id === 'main' && role !== 'pi'
+  const [wish, setWish] = useState<Wish | null>(null)
+  const linked = propose && route.sub?.startsWith('anchor') ? ((s.anchors.find((a) => `anchor-${a.id}` === route.sub)?.id ?? 'sample')) : null
+  const open = wish ?? (linked && { id: linked })
   const asking = isQuestion(text) || !!toRemember(text)
   /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
   const [unsure, setUnsure] = useState(false)
@@ -183,10 +189,13 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const send = () => {
     if (!text.trim() || job) return
     if (submit && !asking && (slots.length > 0 || clash)) return say()
+    const want = propose && !asking ? detectAnchorWish(text, s.anchors) : null
+    if (want) return setWish({ ...want, reason: text })
     if (submit && !asking && answer(id, text, s, role).startsWith(UNKNOWN)) return setUnsure(true)
     chat()
   }
   return (
+    <>
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
       {slots.length > 0 && (
         <div className="slots">我听出来的要求：
@@ -200,11 +209,14 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
       )}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。发出去以后，我会先问张老师，锚点不变。</p>}
       {unsure && <div className="unsure" role="status">这句是写作要求，还是在问我？<button type="button" className="btn sec" onClick={say}>写作要求，记下来</button><button type="button" className="btn sec" onClick={chat}>只是问一句</button></div>}
+      {propose && <div className="comp-opt"><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>提议改锚点</button></div>}
       <div className="comp-row">
         <textarea rows={1} aria-label={submit ? ask!.input!.hint : `问${spaced(BOTS[id].name)}一句`} placeholder={submit ? `${ask!.input!.hint}` : `问${spaced(BOTS[id].name)}一句，比如“${EG[id]}”`} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false); setUnsure(false) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
         <button className="send" aria-label="发送" disabled={!text.trim() || !!job}><Icon name="send" /></button>
       </div>
     </form>
+    {open && <ProposeAnchor key={open.id} wish={open} onClose={(sent) => { if (sent && wish?.reason) clear(); setWish(null); if (linked) go('bot/main') }} />}
+    </>
   )
 }
 const EG: Record<BotId, string> = { main: '现在到哪一步了？', write: '用了哪些规范？', stat: '拐点是多少？', check: '哪条红线没过？', gate: '两版差在哪里？' }

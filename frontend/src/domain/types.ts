@@ -75,7 +75,8 @@ export interface StepNode {
   reviewer?: Role
   x: number
   y: number
-  custom?: boolean
+  /** 张老师没改锚点，另开的支线 */
+  side?: boolean
 }
 export interface StepEdge {
   id: string

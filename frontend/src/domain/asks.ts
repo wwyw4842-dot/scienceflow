@@ -61,6 +61,10 @@ export function asks(s: AppState, role: Role): Ask[] {
   list.push(...cards.filter((a) => a.urgent))
   if (turn?.role === role) list.push(mainAsk(s, role))
   list.push(...cards.filter((a) => !a.urgent))
+  // 自己说过要重做的步骤，改好了在这里说一声，不用去地图上改
+  for (const n of s.nodes)
+    if (n.owner === role && s.stale[n.id] === 'rerun' && !s.anchorStale[n.id])
+      list.push({ id: `redo-${n.id}`, card: s.cards.find((c) => c.kind === 'stale' && c.nodeId === n.id && !c.change)?.id, from: 'stat', main: false, short: `「${n.title}」要重做，改好了告诉我`, q: `「${n.title}」改好了吗？`, options: [{ label: '改好了，不用再重做', done: '知道了，地图上已经更新', run: () => [{ type: 'settleStale', as: role, id: n.id }] }] })
   for (const p of proposals(s))
     if (p.to === role && !p.answer)
       list.push({

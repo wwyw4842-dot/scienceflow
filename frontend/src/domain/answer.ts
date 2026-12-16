@@ -33,7 +33,7 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
   }
   const hit = (re: RegExp, ...who: BotId[]) => re.test(text) && (bot === 'main' || who.includes(bot))
   const d = currentDraft(s)
-  if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。要改得张老师同意。`
+  if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。甲、乙想改，在总管这里点“提议改锚点”，由张老师批准。`
   if (/红线.*(什么|意思|是啥)|什么.*红线/.test(text)) return '红线是三条必须过的检查：数字有出处、强结论有检验、读法和变量形式对得上。有一条没过就不能定稿。'
   if (TEAM.test(text)) {
     const list = runs(s)

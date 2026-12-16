@@ -40,6 +40,7 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
   if (bot === 'stat') {
     if (!tested) out.push({ what: '稳健性检验', from: 'yi', state: 'doing', note: '跑完 1 组，还有 2 组' })
     if (open && !tested) out.push({ what: '倒 U 型检验', from: 'main', state: 'hold', note: s.declined ? '乙没批准，先放着，不挡别的活' : '等乙批准。甲在等，批准后下一个就做它' })
+    for (const n of s.nodes) if (n.side) out.push({ what: n.title, from: 'pi', state: 'wait', note: '张老师另开的支线。演示版没有录制，先排着' })
     if (open && tested) out.push({ what: '把表 3 发给甲', from: 'main', state: 'hold', note: '等乙批准' })
   }
   if (bot === 'write') {

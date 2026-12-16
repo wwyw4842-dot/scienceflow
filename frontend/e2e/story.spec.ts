@@ -300,10 +300,23 @@ test('换一份数据：缺字段会说明，字段齐全也不冒充算过', as
   await expect(page.getByRole('button', { name: '批准，回传给甲' })).toBeVisible()
 })
 
-test('改锚点要老师点头；改了以后停下，能改回来', async ({ page }) => {
+test('改锚点：跟总管提议，老师批准；改了以后停下，能改回来', async ({ page }) => {
+  // 地图上的锚点只能看，按钮带你去总管那里
   await page.goto('/?as=yi#/map')
-  await page.locator('.pin', { hasText: '主样本' }).click()
-  await page.getByRole('button', { name: '发给张老师' }).click()
+  await page.locator('.pin', { hasText: '核心测度' }).click()
+  await page.getByRole('button', { name: '去总管那里提议' }).click()
+  const dlg = page.getByRole('dialog', { name: '提议改锚点' })
+  await expect(dlg.getByLabel('改哪一个')).toHaveValue('measure')
+  await dlg.getByRole('button', { name: '取消' }).click()
+  await expect(dlg).toHaveCount(0)
+  // 直接跟总管说也行，说的话就是理由
+  await page.locator('.composer textarea').fill('主样本换成 2015–2022 年吧，前几年口径不一致')
+  await page.keyboard.press('Enter')
+  await expect(dlg.getByLabel('改为')).toHaveValue('2015–2022 制造业')
+  await expect(dlg.getByLabel(/理由/)).toHaveValue('主样本换成 2015–2022 年吧，前几年口径不一致')
+  await dlg.getByRole('button', { name: '发给张老师' }).click()
+  await expect(page.locator('.mine').last()).toContainText('前几年口径不一致')
+  await expect(page.locator('.composer textarea')).toHaveValue('')
   await as(page, '张老师')
   await page_(page, /消息/)
   await page.locator('.th', { hasText: '乙' }).first().click()
@@ -314,22 +327,32 @@ test('改锚点要老师点头；改了以后停下，能改回来', async ({ pa
   await expect(page.locator('.paused')).toHaveCount(0)
 })
 
-test('研究地图：能新增、拖动、删除，看得到 Bot 做过的事', async ({ page }) => {
+test('研究地图只看不改：拖不动、没有编辑按钮，进度变了自己更新', async ({ page, context }) => {
   await page.goto('/?as=jia#/map')
-  await page.getByRole('button', { name: '新增步骤' }).click()
-  await page.getByLabel('步骤名称').fill('异质性分析')
-  await page.getByRole('button', { name: '新增', exact: true }).click()
-  const added = page.locator('.react-flow__node', { hasText: '异质性分析' })
-  const a = (await added.boundingBox())!
-  await page.mouse.move(a.x + 60, a.y + 50)
-  await page.mouse.down()
-  await page.mouse.move(a.x + 30, a.y + 20, { steps: 8 })
-  await page.mouse.up()
-  expect((await added.boundingBox())!.y).toBeLessThan(a.y - 10)
-  await page.getByRole('button', { name: '删除步骤' }).click()
-  await expect(added).toHaveCount(0)
-  await page.locator('.react-flow__node', { hasText: '基准面板回归' }).click()
+  const lit = page.locator('.react-flow__node', { hasText: '基准面板回归' })
+  await lit.click()
   await expect(page.locator('.insp .run')).toContainText('跑完了基准回归')
+  for (const name of [/新增/, /改名/, /删除/]) await expect(page.getByRole('main').getByRole('button', { name })).toHaveCount(0)
+  const gap = async () => { const a = (await lit.boundingBox())!, b = (await page.locator('.react-flow__node', { hasText: '稳健性检验' }).boundingBox())!; return [Math.round(b.x - a.x), Math.round(b.y - a.y)] }
+  const before = await gap()
+  const box = (await lit.boundingBox())!
+  await page.mouse.move(box.x + 60, box.y + 40)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 160, box.y + 10, { steps: 8 })
+  await page.mouse.up()
+  expect(await gap()).toEqual(before)
+  await page.keyboard.press('Delete')
+  await expect(lit).toBeVisible()
+  // 乙在另一个窗口跑完检验，这边的地图不用刷新就多出一步
+  await expect(page.locator('.react-flow__node-step')).toHaveCount(5)
+  const yi = await context.newPage()
+  await yi.goto('/?as=yi')
+  await stage(yi, 4)
+  await expect(page.locator('.react-flow__node-step')).toHaveCount(6)
+  await expect(page.locator('.react-flow__node', { hasText: '倒 U 型检验' })).toContainText('已完成')
+  // 键盘也能点开
+  await page.locator('a.node', { hasText: '倒 U 型检验' }).press('Enter')
+  await expect(page.locator('.insp h2')).toHaveText('倒 U 型检验')
 })
 
 test('另一窗口还没收到同步时，也不会覆盖已做的决定', async ({ page, context }) => {

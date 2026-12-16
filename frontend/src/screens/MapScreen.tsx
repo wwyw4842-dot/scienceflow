@@ -1,23 +1,27 @@
 import {
   Background, BackgroundVariant, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useViewport,
-  type Connection, type Edge, type Node, type NodeProps,
+  type Edge, type Node, type NodeProps,
 } from '@xyflow/react'
 import { useEffect, useMemo, useState } from 'react'
-import { ZONE } from '../domain/copy'
+import { MEMBERS, ZONE } from '../domain/copy'
 import { nodeStatus } from '../domain/state'
 import type { Anchor, AppState, BotId, StepNode } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
-import { Avatar } from '../ui/bits'
-import { AddStepDialog, AnchorDialog } from './MapDialogs'
+import { Avatar, Dialog, Quote } from '../ui/bits'
 import { StepPanel } from './StepPanel'
 
+/*
+ * 研究地图只看不改：步骤、位置、连线和状态都从进度来，没有任何手动编辑。
+ * 原因见 MAP_INTENT.md 的 MAP-01。要改锚点走总管，老师给方向走消息。
+ */
+
 /** 这一步由哪个 Bot 干活 */
-export const botOf = (id: string): BotId => (['baseline', 'robust', 'utest'].includes(id) ? 'stat' : 'write')
+export const botOf = (n: StepNode): BotId => (n.side || ['baseline', 'robust', 'utest'].includes(n.id) ? 'stat' : 'write')
 
 const W = 200
 // 只按主要节点取景，背景色块不参与；底部给图例留位
-const FIT = { padding: { top: '10px', left: '24px', right: '24px', bottom: '70px' } as const, maxZoom: 1, nodes: ['lab-ex', 'anchors', 'lit', 'idea', 'baseline', 'robust', 'interpret'].map((id) => ({ id })) }
+const fitOf = (ids: string[]) => ({ padding: { top: '10px', left: '24px', right: '24px', bottom: '70px' } as const, maxZoom: 1, nodes: ['lab-ex', 'anchors', ...ids].map((id) => ({ id })) })
 const ANCHOR = { x: 24, y: 272, w: 752 }
 const SLOTS = [0.16, 0.38, 0.62, 0.84]
 const TONE = { ok: 'g', run: 'b', warn: 'a', idle: 'x', idea: 'p' } as const
@@ -30,19 +34,19 @@ function StepCard({ data }: NodeProps<Node<StepData>>) {
   const { step, selected } = data
   const st = nodeStatus(s, step)
   return (
-    <div className={`node ${selected ? 'sel' : ''} ${st.tone === 'idea' ? 'idea' : ''}`}>
+    <a href={`#/map/${step.id}`} draggable={false} aria-current={selected ? 'true' : undefined} className={`node ${selected ? 'sel' : ''} ${st.tone === 'idea' ? 'idea' : ''}`}>
       <Handle type="target" id="t" position={Position.Top} />
       <Handle type="target" id="l" position={Position.Left} />
       <div className={`node-st ${st.tone === 'warn' ? 'warn' : ''}`}><i className={`dot ${TONE[st.tone]}`} />{st.label}</div>
       <div className="node-t">{step.title}</div>
       <div className="node-d">{st.desc}</div>
       <div className="node-f">
-        <Avatar who={step.owner} size="sm" /><Avatar who={botOf(step.id)} size="sm" />
+        <Avatar who={step.owner} size="sm" /><Avatar who={botOf(step)} size="sm" />
         <span className="when">{st.when}</span>
       </div>
       <Handle type="source" id="b" position={Position.Bottom} />
       <Handle type="source" id="r" position={Position.Right} />
-    </div>
+    </a>
   )
 }
 
@@ -54,7 +58,7 @@ function AnchorRail({ data }: NodeProps<Node<AnchorData>>) {
       {SLOTS.map((p, i) => <Handle key={`t${i}`} type="target" id={`t${i}`} position={Position.Top} style={{ left: `${p * 100}%` }} />)}
       <div className="rail-h"><Icon name="lock" />锚点</div>
       {s.anchors.map((a) => (
-        <button key={a.id} className="pin nodrag nopan" onClick={(e) => { e.stopPropagation(); data.onPick(a.id) }}>
+        <button key={a.id} className="pin nopan" onClick={(e) => { e.stopPropagation(); data.onPick(a.id) }}>
           <small>{a.label}</small><span>{a.value}</span>
         </button>
       ))}
@@ -72,18 +76,17 @@ function ZoneLabel({ data }: NodeProps<Node<{ zone: 'explore' | 'verify' }>>) {
 }
 function Ghost() {
   return (
-    <div className="node ghost">
+    <a href="#/bot/main" draggable={false} className="node ghost">
       <Handle type="target" id="l" position={Position.Left} />
       <div className="node-st warn">还没有这一步</div>
-      <div className="node-t">非线性 U 型检验</div>
+      <div className="node-t">倒 U 型检验</div>
       <div className="node-d">结论要说“倒 U 型”，需要它</div>
       <Handle type="source" id="r" position={Position.Right} />
-    </div>
+    </a>
   )
 }
 const nodeTypes = { step: StepCard, anchors: AnchorRail, band: Band, label: ZoneLabel, ghost: Ghost }
 
-const fixed = { draggable: false, selectable: false, deletable: false, connectable: false, focusable: false }
 const nearest = (x: number) =>
   SLOTS.reduce((best, p, i) => (Math.abs(ANCHOR.x + p * ANCHOR.w - x) < Math.abs(ANCHOR.x + SLOTS[best] * ANCHOR.w - x) ? i : best), 0)
 
@@ -100,68 +103,55 @@ function toEdges(s: AppState, ghost: boolean): Edge[] {
       sourceHandle: a ? (side ? 'r' : 'b') : `b${nearest((b?.x ?? 0) + W / 2)}`,
       targetHandle: b ? (side ? 'l' : 't') : `t${nearest((a?.x ?? 0) + W / 2)}`,
       className: idea ? 'edge-idea' : '',
-      deletable: e.source !== 'anchors' && e.target !== 'anchors',
     }
   })
   if (ghost)
     list.push(
-      { id: 'g1', source: 'baseline', sourceHandle: 'r', target: 'ghost', targetHandle: 'l', className: 'edge-ghost', deletable: false },
-      { id: 'g2', source: 'ghost', sourceHandle: 'r', target: 'interpret', targetHandle: 'l', className: 'edge-ghost', deletable: false },
+      { id: 'g1', source: 'baseline', sourceHandle: 'r', target: 'ghost', targetHandle: 'l', className: 'edge-ghost' },
+      { id: 'g2', source: 'ghost', sourceHandle: 'r', target: 'interpret', targetHandle: 'l', className: 'edge-ghost' },
     )
   return list
 }
 
-function ZoomBar() {
+function ZoomBar({ ids }: { ids: string }) {
   const { zoomIn, zoomOut, fitView } = useReactFlow()
-  // 窗口变窄或转屏后重新取景
+  const fit = useMemo(() => fitOf(ids.split(',')), [ids])
+  // 多了一步、窗口变窄或转屏后，重新取景，不用人去拖
   useEffect(() => {
-    let t = 0
-    const on = () => { clearTimeout(t); t = window.setTimeout(() => fitView(FIT), 120) }
+    let t = window.setTimeout(() => fitView(fit), 120)
+    const on = () => { clearTimeout(t); t = window.setTimeout(() => fitView(fit), 120) }
     addEventListener('resize', on)
     return () => { clearTimeout(t); removeEventListener('resize', on) }
-  }, [fitView])
+  }, [fitView, fit])
   const { zoom } = useViewport()
   return (
     <Panel position="bottom-right" className="float zoom">
       <button aria-label="缩小" onClick={() => zoomOut()}>−</button>
-      <button aria-label="适合窗口" onClick={() => fitView(FIT)}>{Math.round(zoom * 100)}%</button>
+      <button aria-label="适合窗口" onClick={() => fitView(fit)}>{Math.round(zoom * 100)}%</button>
       <button aria-label="放大" onClick={() => zoomIn()}>+</button>
     </Panel>
   )
 }
 
 function Canvas() {
-  const { s, route, act, go, notify } = useStore()
-  const [adding, setAdding] = useState(false)
+  const { s, route } = useStore()
   const [anchor, setAnchor] = useState<Anchor['id'] | null>(null)
   const ghost = s.phase === 'blocked' && s.utest === 'none'
   const selected = route.id ?? 'interpret'
 
-  const built = useMemo<Node[]>(() => {
-    const steps: Node[] = s.nodes.map((n) => ({
-      id: n.id, type: 'step', position: { x: n.x, y: n.y }, data: { step: n, selected: n.id === selected }, deletable: false, ariaLabel: n.title, zIndex: 2,
-    }))
-    return [
-      { id: 'band', type: 'band', position: { x: -1200, y: -900 }, data: {}, zIndex: -2, ...fixed },
-      { id: 'lab-ex', type: 'label', position: { x: 28, y: 12 }, data: { zone: 'explore' }, zIndex: -1, ...fixed },
-      { id: 'lab-ve', type: 'label', position: { x: 300, y: 372 }, data: { zone: 'verify' }, zIndex: -1, ...fixed },
-      { id: 'anchors', type: 'anchors', position: { x: ANCHOR.x, y: ANCHOR.y }, data: { onPick: setAnchor }, zIndex: 3, ...fixed, connectable: true },
-      ...steps,
-      ...(ghost ? [{ id: 'ghost', type: 'ghost', position: { x: 320, y: 604 }, data: {}, zIndex: 2, ...fixed } satisfies Node] : []),
-    ]
-  }, [s, selected, ghost])
-  // 拖动过程只改本地位置，松手才写回状态
+  const built = useMemo<Node[]>(() => [
+    { id: 'band', type: 'band', position: { x: -1200, y: -900 }, data: {}, zIndex: -2 },
+    { id: 'lab-ex', type: 'label', position: { x: 28, y: 12 }, data: { zone: 'explore' }, zIndex: -1 },
+    { id: 'lab-ve', type: 'label', position: { x: 300, y: 372 }, data: { zone: 'verify' }, zIndex: -1 },
+    { id: 'anchors', type: 'anchors', position: { x: ANCHOR.x, y: ANCHOR.y }, data: { onPick: setAnchor }, zIndex: 3 },
+    ...s.nodes.map((n) => ({ id: n.id, type: 'step', position: { x: n.x, y: n.y }, data: { step: n, selected: n.id === selected }, zIndex: 2 })),
+    ...(ghost ? [{ id: 'ghost', type: 'ghost', position: { x: 320, y: 604 }, data: {}, zIndex: 2 }] : []),
+  ], [s, selected, ghost])
+  // 只用来接住 React Flow 量到的尺寸，位置一律以状态为准
   const [nodes, setNodes] = useState(built)
   useEffect(() => setNodes((old) => built.map((n) => ({ ...n, measured: old.find((o) => o.id === n.id)?.measured }))), [built])
-  const builtEdges = useMemo(() => toEdges(s, ghost), [s, ghost])
-  const [edges, setEdges] = useState(builtEdges)
-  useEffect(() => setEdges(builtEdges), [builtEdges])
-
-  const onConnect = (c: Connection) => {
-    if (c.source === 'ghost' || c.target === 'ghost') return
-    if (s.edges.some((e) => e.source === c.source && e.target === c.target)) return notify('这两步已经连上了')
-    if (act({ type: 'addEdge', source: c.source, target: c.target })) notify('已连线。选中连线后按 Delete 可以删掉')
-  }
+  const edges = useMemo(() => toEdges(s, ghost), [s, ghost])
+  const ids = s.nodes.map((n) => n.id).join(',')
 
   return (
     <div className="canvas">
@@ -170,24 +160,21 @@ function Canvas() {
         edges={edges}
         nodeTypes={nodeTypes}
         onNodesChange={(c) => setNodes((ns) => c.applyTo(ns))}
-        onEdgesChange={(c) => setEdges((es) => c.applyTo(es))}
-        onNodeDragStop={(_, n) => act({ type: 'moveNode', id: n.id, x: n.position.x, y: n.position.y })}
-        onNodeClick={(_, n) => {
-          if (n.id === 'ghost') {
-            go('bot/main')
-          } else if (s.nodes.some((x) => x.id === n.id)) go(`map/${n.id}`)
-        }}
-        onConnect={onConnect}
-        onEdgesDelete={(list) => list.forEach((e) => act({ type: 'removeEdge', id: e.id }))}
-        deleteKeyCode={['Delete', 'Backspace']}
+        // 只是让卡片接得住点击，跳转由卡片自己的链接完成
+        onNodeClick={() => {}}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        nodesFocusable={false}
+        edgesFocusable={false}
+        elementsSelectable={false}
+        deleteKeyCode={null}
         fitView
-        fitViewOptions={FIT}
+        fitViewOptions={fitOf(s.nodes.map((n) => n.id))}
         attributionPosition="bottom-center"
         minZoom={0.4}
         maxZoom={1.6}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color="rgba(0,0,0,.1)" />
-        <Panel position="top-right"><button className="btn sec" onClick={() => setAdding(true)}><Icon name="plus" small />新增步骤</button></Panel>
         <Panel position="bottom-left" className="float legend">
           <span className="k"><i className="dot g" />已完成</span>
           <span className="k"><i className="dot b" />运行中</span>
@@ -196,11 +183,26 @@ function Canvas() {
           <span className="k"><Avatar who="jia" size="sm" />负责人</span>
           <span className="k"><Avatar who="write" size="sm" />干活的 Bot</span>
         </Panel>
-        <ZoomBar />
+        <ZoomBar ids={ids} />
       </ReactFlow>
-      {adding && <AddStepDialog onClose={() => setAdding(false)} />}
-      {anchor && <AnchorDialog id={anchor} onClose={() => setAnchor(null)} />}
+      {anchor && <AnchorInfo id={anchor} onClose={() => setAnchor(null)} />}
     </div>
+  )
+}
+
+/** 锚点现在是什么、谁定的。只看；要改去找总管 */
+function AnchorInfo({ id, onClose }: { id: Anchor['id']; onClose: () => void }) {
+  const { s, role, go } = useStore()
+  const a = s.anchors.find((x) => x.id === id)!
+  const pending = s.cards.find((c) => c.kind === 'anchor' && c.status === 'open' && c.change?.anchor === id)
+  const origin = id === 'sample' ? s.utterances.find((u) => u.by === 'pi' && u.where === '锚点确认') : undefined
+  return (
+    <Dialog title={`锚点：${a.label}`} onClose={onClose}>
+      <div className="anchor-now"><b>{a.value}</b><span>张老师，{a.confirmedAt} 确认</span></div>
+      {origin && <Quote by="pi" text={origin.text} meta={`${origin.at}，${origin.where}`} />}
+      <p className="mut">{pending ? `${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。` : role === 'pi' ? '锚点由你批准。甲或乙想改，总管会来问你。' : '想改的话，跟总管提议，由张老师批准。'}</p>
+      {role !== 'pi' && !pending && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>去总管那里提议</button></div>}
+    </Dialog>
   )
 }
 
