@@ -47,10 +47,10 @@ export function AccountMenu() {
             <Avatar who={role} size="lg" /><span><b>{MEMBERS[role].name}</b><span>账号和成员</span></span><Icon name="right" small />
           </button>
           <div role="group" aria-labelledby="acct-sw">
-            <p id="acct-sw">切换身份<em>演示用</em></p>
+            <p id="acct-sw">切换身份</p>
             {ROLES.map((r) => (
               <button key={r} role="menuitemradio" aria-checked={r === role} tabIndex={-1} onClick={() => pick(() => r !== role && setRole(r))}>
-                <Avatar who={r} /><span><b>{MEMBERS[r].name}</b>{turn?.role === r ? <span className="warn-t">轮到了：{turn.text}</span> : <span>{MEMBERS[r].duty}</span>}</span>{r === role && <Icon name="check" small />}
+                <Avatar who={r} /><span><b>{MEMBERS[r].name}</b>{turn?.role === r && <span className="warn-t">轮到了：{turn.text}</span>}</span>{r === role && <Icon name="check" small />}
               </button>
             ))}
           </div>

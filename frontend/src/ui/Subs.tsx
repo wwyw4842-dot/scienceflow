@@ -64,7 +64,7 @@ export function SubChat({ bot, id }: { bot: BotId; id: string }) {
       </div>
       {can ? (
         <form className="composer" onSubmit={(e) => { e.preventDefault(); say() }}>
-          <p className="mut sub-n">{x.state === 'stop' ? '停下了。说完怎么改，它就接着做。' : '不用先打断，也能直接插话。'}这里的话大家都看得到。演示版的结果是录好的，不会跟着变。</p>
+          <p className="mut sub-n">大家都看得到。演示版的结果不会跟着变</p>
           <div className="comp-row">
             <textarea rows={1} aria-label="引导它怎么做" placeholder="引导它怎么做，比如：只看 2015 年以后的文献" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); say() } }} />
             <button className="send" aria-label="发送" disabled={!text.trim()}><Icon name="send" /></button>

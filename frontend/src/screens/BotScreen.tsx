@@ -128,7 +128,7 @@ const intro = (role: Role, turn: boolean) =>
     : `你现在是${MEMBERS[role].name}。${turn ? '有一件事要你决定，在下面。' : '需要你决定的事，我会放在这里，点选项就行。'}也可以问我进度和结果。`
 const hello = (id: BotId, role: Role, any: boolean, view: IdeaView) => {
   const o = BOTS[id].owner
-  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? `你跟我说的话只有你看得到。你现在写的想法，${whoSees(view, role)}` : ''}${any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`}`
+  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? `你跟我说的话只有你看得到。你现在写的想法，${whoSees(view, role)}` : ''}${any ? '' : '我还没有做过事。'}`}`
 }
 
 /** 总管排的先后：谁在做，谁在等，等什么 */
@@ -137,7 +137,6 @@ function Plan() {
   const doing = useLive().length > 0
   return (
     <div className="files">
-      <p className="mut">「结果解读」这一段的安排。前面的做完，总管就接着派下一件，要人批准的会先来问。</p>
       <ol className="plan-l">
         {plan(s, role).map((x) => (doing && x.state === 'now' ? { ...x, note: '正在做' } : x)).map((x, i) => (
           <li key={x.what} className={x.state} aria-current={x.state === 'now' ? 'step' : undefined}>

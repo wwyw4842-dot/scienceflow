@@ -414,10 +414,10 @@ test('张老师的开关：新想法给谁看。之前写的不翻出来，同�
   await pi.goto('/?as=pi#/bot/gate/ideas')
   await pi.getByRole('group', { name: '新写的想法给谁看' }).getByRole('button', { name: '本人和张老师' }).click()
   // 甲这边不用刷新，提示就变了，也收到通知
-  await expect(page.locator('.lock-n')).toContainText('张老师也看得到，乙看不到')
+  await expect(page.locator('.lock-n')).toContainText('你和张老师看得到')
   await page.getByLabel('说一个想法').fill('新的，张老师能看')
   await page.keyboard.press('Enter')
-  await expect(pi.locator('.idea-c', { hasText: '新的，张老师能看' })).toContainText('由甲决定')
+  await expect(pi.locator('.idea-c', { hasText: '新的，张老师能看' })).toContainText('只有甲和你看得到')
   await expect(pi.locator('body')).not.toContainText('旧的，只给自己看')
   await page_(page, /消息/)
   await page.locator('.th', { hasText: '张老师' }).click()
@@ -716,4 +716,18 @@ test('账号和成员：能复制自己的链接；只有张老师能复制别�
   const yi = await context.newPage()
   await yi.goto(link)
   await expect(account(yi)).toHaveAccessibleName('账号：乙')
+})
+
+test('标题下面不放解释小字；谁看得到仍写在输入框旁边', async ({ page }) => {
+  for (const [r, to] of [['jia', 'bot/main'], ['jia', 'bot/stat'], ['pi', 'msg/gate'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/mcp'], ['yi', 'map'], ['pi', 'me']]) {
+    await page.goto(`/?as=${r}#/${to}`)
+    await page.reload()
+    await page.locator('.stage > *:visible').first().waitFor()
+    const name = (await page.getByRole('heading', { level: 1 }).textContent())!
+    // 顶栏里除了标题，只有进度和账号
+    expect(await page.locator('.topbar > *:not(.menu):not(.av):not(.steps):not(.acct)').allTextContents(), to).toEqual([name])
+  }
+  await page.goto('/?as=jia#/bot/write/ideas')
+  await page.reload()
+  await expect(page.locator('.ideas > .lock-n')).toHaveText('只有你看得到')
 })

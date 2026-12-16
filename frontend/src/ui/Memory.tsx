@@ -79,14 +79,13 @@ export function MemoryList({ id }: { id: BotId }) {
           <input aria-label="加一条记忆" maxLength={80} placeholder="加一条，比如：表格都放到附录" value={text} onChange={(e) => setText(e.target.value)} />
           <button className="btn pri" disabled={!text.trim()}>记住</button>
         </form>
-      ) : <p className="lock-n"><Icon name="lock" small />它归{MEMBERS[BOTS[id].owner!].name}管。{MEMBERS[BOTS[id].owner!].name}教它的，只有{MEMBERS[BOTS[id].owner!].name}看得到，这里只列课题的事。</p>}
-      {mayTeach(role, id) && BOTS[id].owner && <p className="lock-n"><Icon name="lock" small />你教它的只有你看得到。</p>}
-      {!BOTS[id].owner && <p className="lock-n eye"><Icon name="eye" small />记在{spaced(BOTS[id].name)}这里的，大家都看得到。</p>}
+      ) : null}
+      {mayTeach(role, id) && BOTS[id].owner && <p className="lock-n"><Icon name="lock" small />只有你看得到</p>}
+      {!BOTS[id].owner && <p className="lock-n eye"><Icon name="eye" small />大家都看得到</p>}
       <h2 tabIndex={-1}>只有它记得的</h2>
       {own.length ? <ul>{own.map(row)}</ul> : <p className="mut">还没有。</p>}
       <h2>全组的 Bot 都记得的</h2>
       <ul>{shared.map(row)}</ul>
-      <p className="mut memo-n"><Icon name="lock" small />带锁的会自动换，不能手动改：锚点只有张老师能改，原话在这一段定稿后停用，结果跟着最新的表走。</p>
       {gone.length > 0 && <details className="memo-g"><summary>不再用的 {gone.length} 条<Icon name="down" small /></summary><ul>{gone.map(row)}</ul></details>}
     </div>
   )
@@ -107,7 +106,7 @@ export function Permissions({ id }: { id: BotId }) {
       <h2>不能做</h2>
       <ul>{r.never.map((x) => <li key={x}>{x}</li>)}</ul>
       <h2>给过的长期许可</h2>
-      {given.length === 0 && <p className="mut">还没有。{can.length > 0 && '批准运行检验时选“以后跑完都直接回传”，就会记在这里。'}</p>}
+      {given.length === 0 && <p className="mut">还没有。</p>}
       {given.map((g) => (
         <div key={g} className="grant"><span>{GRANTS[g].text}<em>{MEMBERS[s.grants[g]!.by].name}，{s.grants[g]!.at} 给的</em></span>
           {(role === GRANTS[g].by || role === 'pi') && <button className="btn sec" onClick={() => act({ type: 'revoke', as: role, id: g }) && notify('收回了，以后会先问')}>收回</button>}

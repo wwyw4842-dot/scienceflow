@@ -50,7 +50,7 @@ function DropZone({ data, onLoad }: { data: Loaded | null; onLoad: (d: Loaded) =
   return (
     <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]) }}>
       <b>把 CSV 拖到这里</b>
-      <p>统计 Bot 会先认字段。文件只在本机读取，不会上传。</p>
+      <p>文件不会上传</p>
       {data?.problem && <p className="warn-t" role="alert">{data.name}：{data.problem}</p>}
       <label className="btn sec">选择文件<input type="file" accept=".csv" className="sr" onChange={(e) => { void take(e.target.files?.[0]); e.target.value = '' }} /></label>
     </div>
@@ -92,7 +92,7 @@ export function Result({ id }: { id: ArtifactId }) {
           <div className="stat"><div className="k">样本中的取值</div><div className="v">{num('t3.xMin')} – {num('t3.xMax')}</div><div className="s">数字经济指数</div></div>
         </div>
       )}
-      <div className="foot"><Icon name="file" small />结果存为{a.name}（{a.hash}）。正文直接引用这里的数字，结果更新后会提醒用到它的人。</div>
+      <div className="foot"><Icon name="file" small />结果存为{a.name}（{a.hash}）</div>
     </>
   )
 }

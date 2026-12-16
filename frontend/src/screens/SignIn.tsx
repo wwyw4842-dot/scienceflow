@@ -14,7 +14,6 @@ export function SignIn() {
         <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div></div>
         <h1 ref={top} tabIndex={-1}>你是谁？</h1>
         {ROLES.map((r) => <button key={r} onClick={() => setRole(r)}><Avatar who={r} size="lg" /><span><b>{MEMBERS[r].name}</b><span>{MEMBERS[r].duty}</span></span></button>)}
-        <p className="mut">演示版直接点就行。接上后端以后，用自己的专属链接打开，不用选，也不用密码。</p>
       </div>
     </main>
   )

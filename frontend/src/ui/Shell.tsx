@@ -148,7 +148,7 @@ function Paused() {
   return a ? <div className="paused" role="status"><Icon name="warn" small />{a.label}改成了 {a.value}，旧结果不能再用，后面的步骤先停下。{role !== 'pi' && '张老师可以改回来。'}</div> : null
 }
 
-export function Shell({ title, sub, icon, extra, children }: { title: string; sub?: string; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
+export function Shell({ title, icon, extra, children }: { title: string; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
   const { s, role, toast, panel } = useStore()
   const [menu, setMenu] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
@@ -168,7 +168,7 @@ export function Shell({ title, sub, icon, extra, children }: { title: string; su
         <header className="topbar">
           <button ref={btn} className="icon-btn menu" aria-label={unread ? `打开菜单，${unread} 条未读` : '打开菜单'} aria-expanded={menu} aria-controls="side" onClick={() => setMenu(true)}><Icon name="menu" />{unread > 0 && <span className="pip" />}</button>
           {icon}
-          <div className="top-t"><h1>{title}</h1>{sub && <span>{sub}</span>}</div>
+          <h1 className="top-t">{title}</h1>
           {extra}
           <AccountMenu />
         </header>

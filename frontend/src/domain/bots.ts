@@ -53,11 +53,11 @@ export const GRANTS: Record<GrantId, { bot: BotId; by: Role; text: string }> = {
 }
 
 export type Category = 'check' | 'norm' | 'method' | 'team'
-export const CATEGORIES: { id: Category; name: string; note: string }[] = [
-  { id: 'check', name: '检查', note: '前三条是红线，有一条没过就不能定稿。原话遵从只是提醒。' },
-  { id: 'norm', name: '写作规范', note: '可用可不用。和成员的原话冲突时，自动让位。' },
-  { id: 'method', name: '统计方法', note: '固定的算法，同样的数据得到同样的结果。' },
-  { id: 'team', name: '协作', note: '记原话、派活、分工、交接，让三个人和五个 Bot 接得上。' },
+export const CATEGORIES: { id: Category; name: string }[] = [
+  { id: 'check', name: '检查' },
+  { id: 'norm', name: '写作规范' },
+  { id: 'method', name: '统计方法' },
+  { id: 'team', name: '协作' },
 ]
 
 /** tools：做的时候用到的工具。工具归哪个 MCP 见 mcp.ts */

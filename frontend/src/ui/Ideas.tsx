@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
-import { REPLY, VIEW, homeOf, ideaOf, ideaWhyNot, ideasFor, toIdea, whoSees } from '../domain/ideas'
+import { REPLY, VIEW, homeOf, ideaOf, ideaWhyNot, ideasFor, seenBy, toIdea, whoSees } from '../domain/ideas'
 import { toRemember } from '../domain/memory'
 import type { BotId, Idea, IdeaView } from '../domain/types'
 import { useStore } from '../store'
@@ -54,12 +54,11 @@ export function IdeaReplies({ i }: { i: Idea }) {
 /** 张老师定：以后新写的想法给谁看。之前写的不变，改了会通知甲和乙 */
 function ViewSwitch() {
   const { s, act, notify } = useStore()
-  const set = (view: IdeaView) => { if (view !== s.ideaView && act({ type: 'ideaView', as: 'pi', view })) notify('改好了，已经告诉甲和乙') }
+  const set = (view: IdeaView) => { if (view !== s.ideaView && act({ type: 'ideaView', as: 'pi', view })) notify('改好了，只管以后新写的，已经告诉甲和乙') }
   return (
     <div className="view-s">
       <b id="view-l">新写的想法给谁看</b>
       <div className="seg" role="group" aria-labelledby="view-l">{(Object.keys(VIEW) as IdeaView[]).map((v) => <button key={v} className={s.ideaView === v ? 'on' : ''} aria-pressed={s.ideaView === v} onClick={() => set(v)}>{VIEW[v].replace(/都?看得到$/, '')}</button>)}</div>
-      <p className="mut">只管以后新写的。已经写下的，照当时说好的来。改了会马上通知甲和乙。</p>
     </div>
   )
 }
@@ -95,7 +94,7 @@ export function Ideas({ at }: { at?: string }) {
   return (
     <div className="files ideas" ref={box}>
       {role === 'pi' && <ViewSwitch />}
-      <p className={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock-n' : 'lock-n eye'}><Icon name={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock' : 'eye'} small />现在写的想法，{whoSees(s.ideaView, role)}</p>
+      <p className={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock-n' : 'lock-n eye'}><Icon name={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock' : 'eye'} small />{seenBy(s.ideaView, role)}</p>
       <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add() }}>
         <input aria-label="说一个想法" placeholder="想到什么写什么，不用想清楚" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
         <button className="btn pri" disabled={!text.trim()}>{s.ideaView === 'all' ? '记下并告诉大家' : '记下'}</button>
@@ -112,7 +111,7 @@ export function Ideas({ at }: { at?: string }) {
         </article>
       ))}
       {shown.length > 0 && <h2>同学写的，还没告诉大家</h2>}
-      {shown.map((i) => <article key={i.id} className="idea-c secret"><div className="idea-h"><Avatar who={i.by} size="sm" />{MEMBERS[i.by].name}的想法<time>{i.at}</time></div><p className="words">{i.text}</p><p className="mut">只有{MEMBERS[i.by].name}和你看得到。要不要告诉大家，由{MEMBERS[i.by].name}决定。</p></article>)}
+      {shown.map((i) => <article key={i.id} className="idea-c secret"><div className="idea-h"><Avatar who={i.by} size="sm" />{MEMBERS[i.by].name}的想法<time>{i.at}</time></div><p className="words">{i.text}</p><p className="mut">只有{MEMBERS[i.by].name}和你看得到</p></article>)}
       <h2>你告诉大家的</h2>
       {told.length === 0 && <p className="mut">还没有。</p>}
       {told.map((i) => <Public key={i.id} i={i} />)}

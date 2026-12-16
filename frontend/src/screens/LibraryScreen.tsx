@@ -52,7 +52,7 @@ function SkillCard({ k, place, onOpen, onBot }: { k: Skill; place: string } & Li
   const ms = mcpsOfSkill(k)
   return (
     <div className="sk">
-      <button type="button" className="sk-m" onClick={() => onOpen({ t: 'skill', id: k.id })}><b>{k.name}</b><span>{k.desc}</span><em>{place}</em></button>
+      <button type="button" className="sk-m" onClick={() => onOpen({ t: 'skill', id: k.id })}><b>{k.name}</b><em>{place}</em></button>
       <div className="lks">{botsOfSkill(k.id).map((b) => <BotChip key={b} b={b} onBot={onBot} tiny />)}{ms.map((m) => <McpChip key={m.id} m={m} onOpen={onOpen} />)}{ms.length === 0 && <span className="mut">不用 MCP</span>}</div>
     </div>
   )
@@ -61,7 +61,7 @@ function McpCard({ m, onOpen, onBot }: { m: Mcp } & Links) {
   const ks = skillsOfMcp(m)
   return (
     <div className="sk">
-      <button type="button" className="sk-m" onClick={() => onOpen({ t: 'mcp', id: m.id })}><b><Icon name="plug" small />{m.name}<i className="on-t">已挂载</i></b><span>{m.desc}</span><em>{m.tools.length} 个工具，{ks.length} 个技能在用</em></button>
+      <button type="button" className="sk-m" onClick={() => onOpen({ t: 'mcp', id: m.id })}><b><Icon name="plug" small />{m.name}<i className="on-t">已挂载</i></b><em>{m.tools.length} 个工具，{ks.length} 个技能在用</em></button>
       <div className="lks">{botsOfMcp(m).map((b) => <BotChip key={b} b={b} onBot={onBot} tiny />)}{ks.slice(0, 3).map((k) => <SkillChip key={k.id} k={k} onOpen={onOpen} />)}{ks.length > 3 && <button type="button" className="lk" onClick={() => onOpen({ t: 'mcp', id: m.id })}>还有 {ks.length - 3} 个</button>}</div>
     </div>
   )
@@ -78,8 +78,8 @@ function Found({ q, ...links }: { q: string } & Links) {
       {cards('技能', r.skills.map((k) => <SkillCard key={k.id} k={k} place={placeText(k)} {...links} />))}
       {cards('MCP', r.mcps.map((m) => <McpCard key={m.id} m={m} {...links} />))}
       {r.bots.length > 0 && <section className="cat"><h2>Bot<span>{r.bots.length} 个</span></h2><div className="lks">{r.bots.map((b) => <BotChip key={b} b={b} onBot={links.onBot} />)}</div></section>}
-      {r.nearMcps.length > 0 && <section className="cat"><h2>相关的 MCP<span>上面的技能用到它们</span></h2><div className="lks">{r.nearMcps.map((m) => <McpChip key={m.id} m={m} onOpen={links.onOpen} />)}</div></section>}
-      {r.nearSkills.length > 0 && <section className="cat"><h2>相关的技能<span>用到了上面的 MCP</span></h2><div className="lks">{r.nearSkills.map((k) => <SkillChip key={k.id} k={k} onOpen={links.onOpen} />)}</div></section>}
+      {r.nearMcps.length > 0 && <section className="cat"><h2>相关的 MCP</h2><div className="lks">{r.nearMcps.map((m) => <McpChip key={m.id} m={m} onOpen={links.onOpen} />)}</div></section>}
+      {r.nearSkills.length > 0 && <section className="cat"><h2>相关的技能</h2><div className="lks">{r.nearSkills.map((k) => <SkillChip key={k.id} k={k} onOpen={links.onOpen} />)}</div></section>}
     </div>
   )
 }
@@ -103,7 +103,7 @@ function BySkill(links: Links) {
         const list = SKILLS.filter((k) => k.cat === c.id && (!f || usedIn(k.id).some((u) => u.flow === f)))
         return list.length > 0 && (
           <section key={c.id} className="cat">
-            <h2>{c.name}<span>{c.note}</span></h2>
+            <h2>{c.name}</h2>
             <div className="grid">{list.map((k) => <SkillCard key={k.id} k={k} place={f ? `第 ${usedIn(k.id).filter((u) => u.flow === f).map((u) => u.n).join('、')} 步` : placeText(k)} {...links} />)}</div>
           </section>
         )
@@ -113,12 +113,7 @@ function BySkill(links: Links) {
 }
 
 function ByMcp(links: Links) {
-  return (
-    <>
-      <p className="lib-n">技能写的是<b>怎么做</b>，MCP 是做的时候<b>用到的工具和数据</b>。现在挂了 {MCPS.length} 个。<span>演示版里调用都是录好的，没有连外面的服务。</span></p>
-      <div className="grid">{MCPS.map((m) => <McpCard key={m.id} m={m} {...links} />)}</div>
-    </>
-  )
+  return <div className="grid">{MCPS.map((m) => <McpCard key={m.id} m={m} {...links} />)}</div>
 }
 
 function ByBot({ id, onOpen }: { id: BotId; onOpen: Links['onOpen'] }) {
@@ -165,7 +160,7 @@ function SkillDialog({ id, onClose, onOpen, onBot }: { id: string; onClose: () =
     <Dialog title={k.name} onClose={onClose}>
       <p>{k.desc}</p>
       <h3>用到的 MCP</h3>
-      {ms.length ? <div className="lks">{ms.map((m) => <McpChip key={m.id} m={m} onOpen={onOpen} />)}</div> : <p className="mut">不用 MCP，Bot 自己就能做。</p>}
+      {ms.length ? <div className="lks">{ms.map((m) => <McpChip key={m.id} m={m} onOpen={onOpen} />)}</div> : <p className="mut">不用 MCP</p>}
       <h3>哪些 Bot 会</h3>
       <div className="lks">{users.map((b) => <BotChip key={b} b={b} onBot={onBot} />)}</div>
       <h3>用在哪里</h3>

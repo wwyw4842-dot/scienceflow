@@ -72,7 +72,7 @@ function Band() {
   return <div className="band" />
 }
 function ZoneLabel({ data }: NodeProps<Node<{ zone: 'explore' | 'verify' }>>) {
-  return <div className={`band-label ${data.zone}`}><b>{ZONE[data.zone].name}</b><span>{ZONE[data.zone].note}</span></div>
+  return <div className={`band-label ${data.zone}`}><b>{ZONE[data.zone]}</b></div>
 }
 function Ghost() {
   return (
@@ -200,7 +200,7 @@ function AnchorInfo({ id, onClose }: { id: Anchor['id']; onClose: () => void }) 
     <Dialog title={`锚点：${a.label}`} onClose={onClose}>
       <div className="anchor-now"><b>{a.value}</b><span>张老师，{a.confirmedAt} 确认</span></div>
       {origin && <Quote by="pi" text={origin.text} meta={`${origin.at}，${origin.where}`} />}
-      <p className="mut">{pending ? `${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。` : role === 'pi' ? '想改的话，跟总管说。确认之前会先列出哪些结果要作废。' : '想改的话，跟总管提议，由张老师批准。'}</p>
+      {pending && <p className="mut">{`${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。`}</p>}
       {(role === 'pi' || !pending) && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>{role === 'pi' ? '去总管那里改' : '去总管那里提议'}</button></div>}
     </Dialog>
   )

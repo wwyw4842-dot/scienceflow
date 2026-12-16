@@ -10,13 +10,6 @@ import { Avatar, Quote } from '../ui/bits'
 import { RunView } from '../ui/blocks'
 import { botOf } from './MapScreen'
 
-const ABOUT: Record<string, string> = {
-  lit: '梳理已有研究，说明这篇论文补的是哪块空白。',
-  baseline: '控制企业和年份，看数字经济和绿色创新的基本关系。',
-  robust: '换变量、换样本、换方法，看结论是否稳定。',
-  utest: '检验有没有倒 U 型关系，给出拐点和它的区间。',
-  interpret: '把统计结果写成论文里的一段话。',
-}
 const RUNS: Record<string, (id: string) => boolean> = {
   lit: (id) => id === 'r-lit', baseline: (id) => id === 'r-base', robust: (id) => id === 'r-robust', utest: (id) => id === 'r-utest', interpret: (id) => /^r-([wc]|rule)-/.test(id),
 }
@@ -32,12 +25,12 @@ export function StepPanel() {
     <aside className="insp" aria-label={n.title}>
       <h2>{n.title}</h2>
       <p className={st.tone === 'warn' ? 'warn-t' : 'mut'}>{st.label}，{st.desc}</p>
-      {!n.task && !idea && <p>{ABOUT[n.id] ?? n.side}</p>}
+      {n.side && <p>{n.side}</p>}
       {s.messages.filter((m) => m.task && m.nodeId === n.id).map((m) => <Quote key={m.id} by={m.from as Role} text={m.text} meta={`${m.at} 派的任务`} />)}
       {idea && (
         <>
           <Quote by={idea.by} text={idea.text} meta={idea.at} />
-          <p className="mut">{idea.tried ? `${MEMBERS[idea.by].name}的想法，张老师 ${idea.tried.at} 说试试看，变成了正式的一步。` : '还是想法，不查红线，也不用证据。'}</p>
+          {idea.tried && <p className="mut">张老师 {idea.tried.at} 说试试看</p>}
           {idea.replies.length > 0 && <><h3>大家的回应</h3><IdeaReplies i={idea} /></>}
           {idea.by !== role && <button className="btn sec" onClick={() => go(`bot/${homeOf(role)}/ideas-${idea.id}`)}>去回一句</button>}
         </>

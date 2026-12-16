@@ -19,17 +19,15 @@ export function AccountScreen() {
           <div className="acct-card">
             <div className="acct-row"><Avatar who={role} size="lg" /><div><b>{MEMBERS[role].name}</b><span>{MEMBERS[role].duty}</span></div></div>
             <dl>
-              <div><dt>我的 Bot</dt><dd><a className="link" href={`#/bot/${home}`}>{BOTS[home].name}</a><span>你们私下说的话，只有你看得到</span></dd></div>
-              <div><dt>新写的想法</dt><dd>{VIEW[s.ideaView]}{role === 'pi' ? <a className="link" href="#/bot/gate/ideas">去改</a> : <span>张老师定的</span>}</dd></div>
+              <div><dt>我的 Bot</dt><dd><a className="link" href={`#/bot/${home}`}>{BOTS[home].name}</a></dd></div>
+              <div><dt>新写的想法</dt><dd>{VIEW[s.ideaView]}{role === 'pi' && <a className="link" href="#/bot/gate/ideas">去改</a>}</dd></div>
             </dl>
           </div>
         </section>
         <section aria-labelledby="link-h">
           <h2 id="link-h">我的链接</h2>
           <div className="acct-card">
-            <p>用这条链接打开，就是你的账号，不用密码。</p>
             <div className="acct-link"><input readOnly aria-label="我的链接" value={linkOf(role, location.href)} onFocus={(e) => e.target.select()} /><button className="btn sec" onClick={() => copy(role)}>复制</button></div>
-            <p className="mut">演示版的链接没有口令，谁拿到都能打开。接上后端以后，每人一条带口令的链接，泄露了可以换一条。</p>
           </div>
         </section>
         <section aria-labelledby="all-h">

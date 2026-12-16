@@ -91,7 +91,7 @@ function mainAsk(s: AppState, role: Role): Ask {
       const say = (text: string, slots: Slot[]): Option => ({ label: '发送', job: '写作 Bot 正在写（播放录好的示例）', run: () => [{ type: 'say', as: 'jia', text, slots }] })
       return {
         id: 'say', from: 'main', main: true, q: s.phase === 'empty' ? '「结果解读」这一段，你想怎么写？' : '换一句试试？',
-        more: s.phase === 'unrecorded' ? '上一句记下了，但没有录制过，写不出正文。用下面这句可以往下走。' : s.cards.some((c) => c.kind === 'anchor' && c.type === 'conflict' && c.status === 'open') ? '上一句提到的样本，要等张老师决定。你可以先换个说法往下写。' : '这是演示版，只录了下面这一句的结果。你也可以自己说，我会原样记下，但写不出正文。',
+        more: s.phase === 'unrecorded' ? '上一句记下了，但没有录制过，写不出正文。用下面这句可以往下走。' : s.cards.some((c) => c.kind === 'anchor' && c.type === 'conflict' && c.status === 'open') ? '上一句提到的样本，要等张老师决定。你可以先换个说法往下写。' : undefined,
         sample: JIA_WORDS, options: [{ ...say(JIA_WORDS, detectSlots(JIA_WORDS)), label: '用这句试试', rec: true, job: '写作 Bot 派了 3 个子 Agent，正在写（播放录好的示例）' }],
         input: { hint: '也可以用你自己的话说', slots: true, submit: say },
       }
