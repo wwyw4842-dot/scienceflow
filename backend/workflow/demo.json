@@ -1,0 +1,287 @@
+{
+  "seed": {
+    "schema": 3,
+    "epoch": 0,
+    "now": "周三 14:00",
+    "phase": "empty",
+    "anchors": [
+      {
+        "id": "question",
+        "label": "研究问题",
+        "value": "数字经济→绿色创新",
+        "confirmedAt": "12 月 9 日"
+      },
+      {
+        "id": "hypothesis",
+        "label": "核心假说",
+        "value": "H1 倒 U 型关系",
+        "confirmedAt": "12 月 9 日"
+      },
+      {
+        "id": "measure",
+        "label": "核心测度",
+        "value": "数字经济指数",
+        "confirmedAt": "12 月 9 日"
+      },
+      {
+        "id": "sample",
+        "label": "主样本",
+        "value": "2011–2022 制造业",
+        "confirmedAt": "12 月 9 日"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "lit",
+        "title": "文献脉络与研究空白",
+        "zone": "explore",
+        "owner": "jia",
+        "reviewer": "yi",
+        "x": 64,
+        "y": 64
+      },
+      {
+        "id": "idea",
+        "title": "备选机制：融资约束的中介作用",
+        "zone": "explore",
+        "owner": "jia",
+        "reviewer": "yi",
+        "x": 470,
+        "y": 64
+      },
+      {
+        "id": "baseline",
+        "title": "基准面板回归",
+        "zone": "verify",
+        "owner": "yi",
+        "reviewer": "jia",
+        "x": 64,
+        "y": 436
+      },
+      {
+        "id": "robust",
+        "title": "稳健性检验",
+        "zone": "verify",
+        "owner": "yi",
+        "reviewer": "jia",
+        "x": 64,
+        "y": 636
+      },
+      {
+        "id": "interpret",
+        "title": "结果解读与成文",
+        "zone": "verify",
+        "owner": "jia",
+        "reviewer": "yi",
+        "x": 556,
+        "y": 436
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-lit",
+        "source": "lit",
+        "target": "anchors"
+      },
+      {
+        "id": "e-idea",
+        "source": "idea",
+        "target": "anchors"
+      },
+      {
+        "id": "e-base",
+        "source": "anchors",
+        "target": "baseline"
+      },
+      {
+        "id": "e-int",
+        "source": "anchors",
+        "target": "interpret"
+      },
+      {
+        "id": "e-base-int",
+        "source": "baseline",
+        "target": "interpret"
+      },
+      {
+        "id": "e-base-rob",
+        "source": "baseline",
+        "target": "robust"
+      }
+    ],
+    "utterances": [
+      {
+        "id": "u1",
+        "by": "pi",
+        "text": "样本先定 2011–2022 年的上市制造业企业，把主效应做扎实",
+        "at": "12 月 9 日",
+        "where": "锚点确认",
+        "slots": [],
+        "confirmed": true
+      },
+      {
+        "id": "u2",
+        "by": "jia",
+        "relayedBy": "yi",
+        "text": "融资约束可以先放进机制部分讨论",
+        "at": "周一 10:20",
+        "where": "组会",
+        "slots": [],
+        "confirmed": false,
+        "nodeId": "idea"
+      }
+    ],
+    "drafts": [],
+    "adopted": null,
+    "ruleDecisions": null,
+    "hypothesis": false,
+    "utest": "none",
+    "reviewedByPeer": false,
+    "stale": {
+      "lit": "check"
+    },
+    "anchorStale": {},
+    "cards": [
+      {
+        "id": "c-relay",
+        "type": "review",
+        "kind": "relay",
+        "utteranceId": "u2",
+        "from": "yi",
+        "to": "jia",
+        "status": "open",
+        "at": "周一",
+        "title": "确认乙代录的组会发言",
+        "body": "确认后这句话才会作为你的原话生效。"
+      },
+      {
+        "id": "c-stale",
+        "type": "stale",
+        "kind": "stale",
+        "from": "yi",
+        "to": "jia",
+        "status": "open",
+        "at": "周二",
+        "nodeId": "lit",
+        "title": "「文献脉络与研究空白」引用的变量说明已更新",
+        "body": "乙把变量说明更新到 v3。要不要重跑由你决定，系统不会自动覆盖。"
+      },
+      {
+        "id": "c-done",
+        "type": "review",
+        "kind": "relay",
+        "from": "yi",
+        "to": "jia",
+        "status": "done",
+        "at": "周三",
+        "doneAt": "09:40",
+        "title": "复核乙的基准回归解读",
+        "body": "",
+        "result": "已通过，附 1 条批注"
+      }
+    ],
+    "trace": [
+      {
+        "id": "t-l1",
+        "node": "lit",
+        "kind": "write",
+        "branch": "A",
+        "by": "jia",
+        "title": "整理文献与研究空白",
+        "detail": "42 篇，标注 6 个研究空白，采用 v2",
+        "at": "周一 16:30"
+      }
+    ],
+    "seq": 10
+  },
+  "stages": [
+    [],
+    [
+      {
+        "type": "say",
+        "as": "jia",
+        "text": "倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest",
+        "slots": [
+          {
+            "id": "strength",
+            "label": "结论强度",
+            "value": "强"
+          },
+          {
+            "id": "object",
+            "label": "核心对象",
+            "value": "倒 U 型关系"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "type": "draftHandoff",
+        "as": "jia"
+      }
+    ],
+    [
+      {
+        "type": "sendHandoff",
+        "as": "jia"
+      }
+    ],
+    [
+      {
+        "type": "addUTest",
+        "as": "yi"
+      },
+      {
+        "type": "runUTest",
+        "as": "yi"
+      }
+    ],
+    [
+      {
+        "type": "returnHandoff",
+        "as": "yi"
+      },
+      {
+        "type": "rewrite",
+        "as": "jia"
+      }
+    ],
+    [
+      {
+        "type": "proposeAnchor",
+        "as": "yi",
+        "anchor": "sample",
+        "value": "2015–2022 制造业",
+        "reason": "2015 年前的数字经济指数口径不一致"
+      },
+      {
+        "type": "rejudge",
+        "as": "yi",
+        "snippet": "conservative",
+        "to": "default",
+        "reason": "拐点离样本上界很近，结论稳一点更好"
+      }
+    ],
+    [
+      {
+        "type": "decide",
+        "as": "pi",
+        "choice": "A",
+        "note": "保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来"
+      }
+    ],
+    [
+      {
+        "type": "applyNote",
+        "as": "jia"
+      }
+    ],
+    [
+      {
+        "type": "signoff",
+        "as": "pi"
+      }
+    ]
+  ]
+}
