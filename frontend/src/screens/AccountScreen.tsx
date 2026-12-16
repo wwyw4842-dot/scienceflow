@@ -4,6 +4,7 @@ import { MEMBERS, ROLES } from '../domain/copy'
 import { VIEW, homeOf } from '../domain/ideas'
 import type { Role } from '../domain/types'
 import { useStore } from '../store'
+import { KeyCard } from '../ui/KeyCard'
 import { Avatar } from '../ui/bits'
 
 /** 账号和成员：我是谁、用哪条链接打开、三个人各管什么 */
@@ -30,6 +31,12 @@ export function AccountScreen() {
             <div className="acct-link"><input readOnly aria-label="我的链接" value={linkOf(role, location.href)} onFocus={(e) => e.target.select()} /><button className="btn sec" onClick={() => copy(role)}>复制</button></div>
           </div>
         </section>
+        {role === 'pi' && (
+          <section aria-labelledby="key-h">
+            <h2 id="key-h">全组的 API key</h2>
+            <div className="acct-card"><KeyCard /></div>
+          </section>
+        )}
         <section aria-labelledby="all-h">
           <h2 id="all-h">课题组成员</h2>
           <ul className="acct-card">

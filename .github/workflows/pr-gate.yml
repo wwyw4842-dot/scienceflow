@@ -45,6 +45,9 @@ jobs:
             exit 2
           fi
 
+      - name: Install agent bridge dependencies
+        run: python3 -m pip install -r backend/agents/requirements.txt
+
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
 

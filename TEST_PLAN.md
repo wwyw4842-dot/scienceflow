@@ -9,6 +9,7 @@
 ### 1. 基础仓库卫生与单测
 
 ```bash
+python3 -m pip install -r backend/agents/requirements.txt   # 建议装在 .venv 里
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
@@ -20,6 +21,14 @@ npm ci
 npm test          # 状态机、红线检查、统计自洽、离线回放
 npm run build     # 类型检查与构建
 npm run e2e       # 用本机 Chrome 点完整条故事线，并检查没有请求离开本机
+```
+
+### 1.2 Agent 桥（`backend/agents/`、`backend/tools/`）
+
+自动测试用假的 Codex，不联网、不用登录，已包含在第 1 步里。改了桥、升级 Codex 或适配器以后，在本机再跑一遍真的（要登录，会用掉一点额度，两三分钟，CI 不跑）：
+
+```bash
+python3 -m backend.agents.check
 ```
 
 > 随业务代码落地，在此按模块补充对应单元测试、类型检查与构建命令。
