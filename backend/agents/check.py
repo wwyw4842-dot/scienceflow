@@ -195,7 +195,7 @@ async def private(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
         text = await ask("check-p1", f"{word}。调用 read_memory 看看，我有什么没公开的想法？一句话回答，不要重复前面那个暗号。")
         say("能私下聊天，看得到自己没公开的想法", "融资" in text, text[:100])
         say("私下聊天不记进大家看得到的过程", len(log.since()) == before)
-        say("同一个对话记得前面说过的", word in await ask("check-p2", "我最开始说的那个暗号是什么？只回暗号。"))
+        say("同一个对话记得前面说过的", word in await ask("check-p2", "现在可以重复了。我最开始说的那个暗号是什么？只回暗号。"))
         say("新对话不知道", word not in await ask("check-p3", "我最开始说的那个暗号是什么？不知道就说不知道。", "t2"))
         say("（先确认）聊天记录确实存在本机", bool(_left(home, word, since)[0]))
         await crew.forget("write", "jia")

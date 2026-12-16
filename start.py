@@ -54,7 +54,8 @@ def build_codex() -> None:
         stop("还没装 Rust。去 rustup.rs 装好，再运行一次。")
     # 复制一份出来编：编的时候会改锁文件，仓库里那份不动
     target, copy = Path.home() / ".cache/sf-codex-target", Path.home() / ".cache/sf-codex-src"
-    shutil.copytree(ROOT / "codex/source", copy, symlinks=True, dirs_exist_ok=True)
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(ROOT / "codex/source", copy, symlinks=True)
     print("  从源码编 Codex，要几十分钟，第一次还要下载很多东西……", flush=True)
     env = {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16", **os.environ, "CARGO_TARGET_DIR": str(target)}
     if subprocess.call(["cargo", "build", "--release", "-p", "codex-cli", "--bin", "codex"], cwd=copy / "codex-rs", env=env):
@@ -73,7 +74,7 @@ def fence() -> None:
         return
     import ctypes
     home.mkdir(parents=True, exist_ok=True)
-    print("  装隔离。弹出来的窗口点“是”……", flush=True)
+    print("  装隔离。弹出来的窗口点“是”，然后等一两分钟……", flush=True)
     node = shutil.which("node")
     args = [str(ROOT / "codex/acp/dist/index.js"), "cli", "sandbox", "setup", "--elevated", "--user", f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}", "--codex-home", str(home)]
     if ctypes.windll.shell32.IsUserAnAdmin():
@@ -81,7 +82,7 @@ def fence() -> None:
     else:
         quote = lambda x: "'" + x.replace("'", "''") + "'"
         bad = subprocess.call(["powershell", "-NoProfile", "-Command", f"try {{ exit (Start-Process -FilePath {quote(node)} -ArgumentList {quote(subprocess.list2cmdline(args))} -Verb RunAs -WindowStyle Hidden -Wait -PassThru).ExitCode }} catch {{ exit 1 }}"])
-    if bad:
+    if bad or subprocess.call([str(PYTHON), "-m", "backend.agents.lab"], cwd=ROOT):
         print("  隔离没装成，Bot 先不能跑代码，写稿不受影响。下次打开会再问一次。", flush=True)
     else:
         (home / "ready").touch()

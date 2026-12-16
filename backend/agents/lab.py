@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from collections import defaultdict
 from itertools import count, islice
 from pathlib import Path
@@ -23,6 +24,7 @@ from . import lock
 from .bots import ID as OWN
 from .codex import cli
 from .chats import place
+from .events import Log
 from .files import MOST, Files, clean
 
 log_ = logging.getLogger(__name__)
@@ -244,3 +246,21 @@ def _text(got: bytes, folders: list[Path]) -> str:
 def _cut(text: str, most: int) -> str:
     """太长就去掉中间"""
     return text if len(text) <= most else f"{text[:most // 4]}\n……中间省掉了……\n{text[-most * 3 // 4:]}"
+
+
+async def first() -> bool:
+    """Windows 第一次装好隔离，后台还要一两分钟才给所有文件夹开好权限，没开好就跑会被挡。等到真的能跑"""
+    log = Log()
+    lab, until = Lab(Tools(log), Files(log)), time.monotonic() + 300
+    folder = lab.path / "work/first"
+    folder.mkdir(parents=True, exist_ok=True, mode=MODE)
+    logging.disable()
+    while not (await lab._go("first", [folder.resolve()], "import pandas, matplotlib.pyplot"))[1]:
+        if time.monotonic() > until:
+            return False
+        await asyncio.sleep(5)
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(not asyncio.run(first()))
