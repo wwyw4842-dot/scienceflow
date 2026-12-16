@@ -3,13 +3,13 @@
  * 新写的给谁看，张老师可以改；只管改了以后写的，之前写的照当时说好的来。
  * 原话、名字和时间一记下就不能改。Bot 只记，不评价好不好。
  */
-import { BOTS, BOT_IDS, spaced } from './bots'
+import { botOf, BOT_IDS, spaced } from './bots'
 import { MEMBERS } from './copy'
 import { freeSpot, shortTitle, type Action } from './state'
 import type { AppState, BotId, Idea, IdeaView, Role } from './types'
 
 /** 自己的 Bot：想法记在这里，别人进不来 */
-export const homeOf = (r: Role): BotId => BOT_IDS.find((b) => BOTS[b].owner === r)!
+export const homeOf = (r: Role): BotId => BOT_IDS.find((b) => botOf(b).owner === r)!
 export const ideaOf = (s: AppState, id?: string) => s.ideas.find((i) => i.id === id)
 /** 这个人看得到的想法。没公开的只有本人；写下时说好给张老师看的，张老师也看得到 */
 export const ideasFor = (s: AppState, me: Role) => s.ideas.filter((i) => i.open || i.by === me || (me === 'pi' && i.pi && !i.dropped))
@@ -113,4 +113,4 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
 }
 /** 记下以后 Bot 怎么回。不评价好不好 */
 export const ideaNoted = (as: Role, view: IdeaView) =>
-  `记下了，原话、名字和时间都留着。${view === 'all' ? `按${as === 'pi' ? '你' : '张老师'}的设置，已经告诉大家了。` : `${view === 'pi' && as !== 'pi' ? '按张老师的设置，现在你和张老师看得到。' : '现在只有你看得到。'}想好了，在${spaced(BOTS[homeOf(as)].name)}的“想法”里点“告诉大家”。`}好不好由你们定，我不评价。`
+  `记下了，原话、名字和时间都留着。${view === 'all' ? `按${as === 'pi' ? '你' : '张老师'}的设置，已经告诉大家了。` : `${view === 'pi' && as !== 'pi' ? '按张老师的设置，现在你和张老师看得到。' : '现在只有你看得到。'}想好了，在${spaced(botOf(homeOf(as)).name)}的“想法”里点“告诉大家”。`}好不好由你们定，我不评价。`

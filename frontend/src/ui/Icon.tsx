@@ -14,6 +14,7 @@ const PATHS = {
   code: 'm7 6-4 4 4 4M13 6l4 4-4 4',
   right: 'm8 5 5 5-5 5',
   file: 'M5 2.5h7l3 3v12H5zM12 2.5v3h3',
+  folder: 'M2.5 5h5l1.6 2h8.4v8.5h-15z',
   scale: 'M10 3v14M6 17h8M4 6h12M4 6l-2 5h4zM16 6l-2 5h4z',
   quote: 'M4 5h12v8H9l-4 3v-3H4zM7 8h6M7 10.5h4',
   menu: 'M3.5 6h13M3.5 10h13M3.5 14h13',
@@ -24,13 +25,16 @@ const PATHS = {
   book: 'M4 4h5a2 2 0 0 1 1 1.7A2 2 0 0 1 11 4h5v11h-5a1.5 1.5 0 0 0-1 .6 1.5 1.5 0 0 0-1-.6H4zM10 5.7v9.9',
   home: 'M3.5 9 10 3.5 16.5 9v7.5H12v-5H8v5H3.5z',
   close: 'M5 5l10 10M15 5 5 15',
+  pen: 'M4 16l.8-3.4L13 4.4a1.6 1.6 0 0 1 2.3 0l.3.3a1.6 1.6 0 0 1 0 2.3l-8.2 8.2zM11.6 5.8l2.6 2.6',
+  plus: 'M10 4.5v11M4.5 10h11',
+  more: 'M5 10v.1M10 10v.1M15 10v.1',
   plug: 'M7 2.5V7M13 2.5V7M4.5 7h11v2.5a5.5 5.5 0 0 1-11 0zM10 15v3',
 } as const
 export type IconName = keyof typeof PATHS
 
-export function Icon({ name, small }: { name: IconName; small?: boolean }) {
+export function Icon({ name, small, go }: { name: IconName; small?: boolean; /** 刚发出去，飞一下 */ go?: boolean }) {
   return (
-    <svg className={small ? 'ic ic-s' : 'ic'} viewBox="0 0 20 20" aria-hidden="true">
+    <svg className={`ic${small ? ' ic-s' : ''}${go ? ' go' : ''}`} viewBox="0 0 20 20" aria-hidden="true">
       <path d={PATHS[name]} />
     </svg>
   )

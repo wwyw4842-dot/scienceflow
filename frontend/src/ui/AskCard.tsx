@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ask, Option } from '../domain/asks'
-import { BOTS, spaced } from '../domain/bots'
+import { botOf, spaced } from '../domain/bots'
 import { noteFits } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from './Icon'
@@ -17,7 +17,7 @@ export function useOption() {
       if (o.done) notify(o.done)
       then?.()
       // 没录过的批注，接了 Codex 就真的去改
-      for (const a of list) if (a.type === 'note' && agent === 'codex' && !noteFits(s, a.text)) tell('main', `张老师写了批注，照着把「结果解读」写出新的一稿：${a.text}`)
+      for (const a of list) if (a.type === 'note' && agent === 'codex' && !noteFits(s, a.text)) void tell('main', `张老师写了批注，照着把「结果解读」写出新的一稿：${a.text}`)
     }
     if (o.job) play(o.job, list, after)
     else if (list.every((a) => act(a))) after()
@@ -56,12 +56,11 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
   const quotes = ask.quotes?.filter((x) => x.text !== skip) ?? []
   return (
     <div className={`ask${inBubble ? ' in' : ''}${ask.permit ? ' ok-card' : ''}`} ref={box} tabIndex={small ? -1 : undefined}>
-      {ask.permit && <div className="permit-h"><span className="permit-t">要你批准</span><Avatar who={ask.permit.bot} size="sm" />{spaced(BOTS[ask.permit.bot].name)}想做一件事</div>}
+      {ask.permit && <div className="permit-h"><span className="permit-t">要你批准</span><Avatar who={ask.permit.bot} size="sm" />{spaced(botOf(ask.permit.bot).name)}想做一件事</div>}
       {!inBubble && <h2>{ask.q}</h2>}
       {ask.more && <p className="ask-more words">{ask.more}</p>}
       {quotes.map((x) => <Quote key={x.by + x.text} by={x.by} text={x.text} />)}
-      {ask.sample && <blockquote className="quote sample"><span className="q-by">示例</span><p className="words">“{ask.sample}”</p></blockquote>}
-      {ask.show && <OutputView out={ask.show} bare={inBubble} />}
+      {ask.show && <OutputView out={ask.show} bare={inBubble} brief={!inBubble} />}
       {ask.tip && <p className="tip"><Avatar who="check" size="sm" /><span><b>检查 Bot 建议：</b>{ask.tip}</span></p>}
       {ask.lacks && <Lacks list={ask.lacks} />}
       {ask.permit && (

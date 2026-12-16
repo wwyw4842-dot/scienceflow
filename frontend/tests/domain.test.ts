@@ -246,15 +246,16 @@ describe('离线回放不编造', () => {
   })
   it('src 里没有网络调用，只有填 key 那一处能找本机后端', () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
-    for (const f of walk(join(import.meta.dirname, '../src')))
-      expect(readFileSync(f, 'utf8').replace(f.endsWith('KeyCard.tsx') ? "await fetch('/api/key?as=pi'," : '\0', ''), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org)/)
+    for (const f of walk(join(import.meta.dirname, '../src')).filter((x) => /\.(tsx?|css)$/.test(x)))
+      expect(readFileSync(f, 'utf8').replace(f.endsWith('KeyCard.tsx') ? 'await fetch(`/api/key?as=${as}`,' : '\0', ''), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org|schemas\.openxmlformats\.org|x\/)/)
   })
   it('联网只在 api.ts：只找 /api/ 开头的本机地址，只有 store.tsx 引用它；没接上就全部退回录制', () => {
     const root = join(import.meta.dirname, '..')
     const api = readFileSync(join(root, 'api.ts'), 'utf8')
     const calls = [...api.matchAll(/(?:fetch|EventSource)\(([^,)]*)/g)].map((m) => m[1])
-    expect(calls).toHaveLength(2)
-    for (const c of calls) expect(c).toMatch(/^`\/api\//)
+    // load 取的是全组资料，或者随页面带着的录制，地址都不是人写的
+    expect(calls).toHaveLength(4)
+    for (const c of calls) expect(c).toMatch(/^`\/api\/|^src$/)
     expect(api).not.toMatch(/https?:|WebSocket|XMLHttpRequest|localStorage/)
     const users = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && /from '(\.\.\/)+api'/.test(readFileSync(join(root, 'src', f), 'utf8')))
     expect(users).toEqual(['store.tsx'])

@@ -1,0 +1,94 @@
+/* 动效。原则：动是为了说清楚“谁在干活、东西从哪来到哪去”，常点的地方只快快地动一下。
+   进来慢、离开快；只动位置、透明度和裁切，高度只在展开收起时动。 */
+:root {
+  --ease: cubic-bezier(.22, 1, .36, 1); --move: cubic-bezier(.4, 0, .1, 1);
+  --spring: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1);
+}
+@property --turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+/* ---------- 选中的底色会滑 ---------- */
+.glide { position: absolute; left: 0; top: 0; z-index: -1; border-radius: 10px; background: #e2e2e9; opacity: 0; pointer-events: none; transition: transform .34s var(--ease), width .34s var(--ease), height .34s var(--ease), opacity .15s; }
+.side:not(.open), .side { isolation: isolate; } .side:not(.open) { position: relative; }
+.side .bot-row.on, .side .nav a.on { background: none; }
+.tabs { position: relative; isolation: isolate; } .tabs > button.on { border-color: transparent; } .glide.line { z-index: 0; background: none; border-radius: 0; box-shadow: inset 0 -2px var(--ink); }
+.secs { position: relative; isolation: isolate; } .secs button { transition: color .2s; } .secs button.on { background: none; } .secs .glide { background: var(--blue-soft); border-radius: 9px; }
+.v-list { position: relative; isolation: isolate; } .v-tab.on { background: none; } .v-list .glide { background: #fff; border-radius: 10px 10px 0 0; }
+
+/* ---------- 展开收起 ---------- */
+.fold-w { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .26s var(--ease), opacity .2s ease-out; } .fold-w > div { min-height: 0; min-width: 0; overflow: hidden; } .fold-w.shut { grid-template-rows: 0fr; opacity: 0; }
+.desk { overflow: clip; } .desk-p { transition: margin-right .38s var(--ease); } .desk-p.shut { margin-right: calc(-1 * var(--paper)); }
+
+/* ---------- 按下去有反应 ---------- */
+:is(.btn, .icon-btn, .chip, .send, .starts button, .tpl button, .doc, .op, .new-t, .v-x, .signin button, .acct-b) { transition: scale .15s ease-out, background-color .15s, border-color .15s, color .15s, box-shadow .2s; }
+:is(.btn, .icon-btn, .chip, .send, .starts button, .tpl button, .doc, .op, .new-t, .v-x, .signin button, .acct-b):not(:disabled):active { scale: .96; }
+.comp-row { transition: border-color .2s, box-shadow .25s; } .comp-row:focus-within { box-shadow: 0 0 0 4px rgba(0,104,209,.1); } .blank .comp-row:focus-within { box-shadow: 0 0 0 4px rgba(0,104,209,.1), 0 10px 34px rgba(20,40,90,.12); }
+.bot-row, .nav a, .subs li > a, .menu-p button, .acct-m button { transition: background-color .12s; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---------- 正在做：一道光从字上扫过去 ---------- */
+  .typing > span[role=status], .hand.run .hand-n, .bot-row.busy .bot-b > span, .sheet .ghost p > span:last-child, .para-a > span:last-child, .lab.run-now .lab-s {
+    --lo: #63636a; --hi: #b9d8fb; background: linear-gradient(100deg, var(--lo) 38%, var(--hi) 50%, var(--lo) 62%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: glint 2s linear infinite;
+  }
+  .hand.run .hand-n, .sheet .ghost p > span:last-child, .para-a > span:last-child, .lab.run-now .lab-s { --lo: #0056ae; --hi: #9fd0ff; }
+  @keyframes glint { to { background-position: 0 0; } }
+
+  /* 左栏里正在干活的 Bot，外圈一圈圈散开 */
+  .bot-row.busy .av.face::after { content: ""; position: absolute; inset: -2px; border-radius: 14px; box-shadow: 0 0 0 2px var(--c); animation: ring 1.8s ease-out infinite; }
+  @keyframes ring { from { opacity: .75; scale: 1; } 70%, to { opacity: 0; scale: 1.28; } }
+
+  /* 正在跑的卡片，边上有一道光在走 */
+  .work.live .team-c, .lab.run-now { position: relative; }
+  .work.live .team-c::before, .lab.run-now::before { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; padding: 1.5px; pointer-events: none; background: conic-gradient(from var(--turn), transparent 0 62%, #8cc4ff 78%, var(--blue) 88%, transparent 92%); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 3.2s linear infinite; }
+  @keyframes turn { to { --turn: 360deg; } }
+
+  /* ---------- 第一眼 ---------- */
+  .hero > :first-child { animation: land .7s var(--spring) both; } .hero h2 { animation: rise .45s var(--ease) .1s both; } .blank .starts button { animation: rise .4s var(--ease) both; animation-delay: calc(.2s + var(--i, 0) * .06s); }
+  @keyframes land { from { opacity: 0; transform: translateY(14px) scale(.8); } 45% { opacity: 1; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+  .log { animation: show .2s ease-out; } @keyframes show { from { opacity: 0; } }
+  .stage > :is(.page, .msgs) { animation: page .26s var(--ease); } .stage > .canvas { animation: show .3s ease-out; } @keyframes page { from { opacity: 0; transform: translateY(8px); } }
+  .signin-in > * { animation: rise .45s var(--ease) both; } .signin-in > :nth-child(2) { animation-delay: .07s; } .signin-in > :nth-child(3) { animation-delay: .14s; } .signin-in > :nth-child(4) { animation-delay: .2s; } .signin-in > :nth-child(5) { animation-delay: .26s; }
+  .av.face img { animation: mood .34s var(--ease); } @keyframes mood { from { opacity: .2; transform: scale(.86); } }
+
+  /* ---------- 说一句话 ---------- */
+  .mine.new { animation: sent .42s var(--ease) both; transform-origin: 100% 100%; } @keyframes sent { from { opacity: 0; transform: translateY(46px) scale(.96); } }
+  .send .ic.go { animation: launch .5s var(--move); } @keyframes launch { 45% { transform: translate(17px, -17px); opacity: 0; } 46% { transform: translate(-17px, 17px); opacity: 0; } }
+  :is(.said, .did, .work, .typing.in, .ask, .out, .idle).new, .log-in > .typing.in { animation: rise .38s var(--ease) both; }
+
+  /* ---------- 派活：一个个走出来，中间有线连着 ---------- */
+  .hand { animation: none; } .new .hand { animation: hire .46s var(--ease) both; animation-delay: calc(var(--i, 0) * .09s); } .new .hand .av { animation: land .6s var(--spring) both; animation-delay: calc(.08s + var(--i, 0) * .09s); }
+  @keyframes hire { from { opacity: 0; transform: translate(-14px, -6px); } }
+  .work.live .hands { position: relative; } .hands .av { position: relative; z-index: 1; opacity: 1; }
+  .work.live .hands::before { content: ""; position: absolute; left: 25px; top: 24px; bottom: 24px; width: 2px; border-radius: 2px; background: linear-gradient(transparent, var(--blue) 50%, transparent) 0 -60px / 2px 60px no-repeat, #dbe7f6; animation: wire 1.5s cubic-bezier(.5, 0, .5, 1) infinite; }
+  @keyframes wire { to { background-position: 0 calc(100% + 60px), 0 0; } }
+  .new .mk.done { animation: land .5s var(--spring) both; } .mk .ic { width: 12px; height: 12px; stroke-width: 2.6; } .new .mk.done .ic path { stroke-dasharray: 18; animation: draw .34s ease-out .12s both; } @keyframes draw { from { stroke-dashoffset: 18; } to { stroke-dashoffset: 0; } }
+  .new .docs .doc { animation: land .55s var(--spring) both; }
+
+  /* ---------- 跑代码：代码一行行出来，图从左往右画出来，表一行行落下 ---------- */
+  .lab { animation: none; } .lab.new { animation: rise .4s var(--ease) both; }
+  .lab.new.run-now .lab-c span { display: block; animation: type .34s steps(22) both; animation-delay: calc(.12s + var(--i) * .07s); } @keyframes type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  .new .lab-o { animation: rise .3s var(--ease) both; } .new .lab-f { animation: rise .42s var(--ease) .08s both; } .new .lab-i img { animation: wipe .95s var(--move) .2s both; } @keyframes wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  .new .lab-t tbody tr { animation: rise .32s var(--ease) both; animation-delay: calc(.16s + var(--i, 0) * .045s); }
+
+  /* ---------- 稿子 ---------- */
+  .para.aim { background: linear-gradient(100deg, #e8f1fc 40%, #f7fbff 50%, #e8f1fc 60%) 100% 0 / 260% 100%; animation: glint 2.2s linear infinite; }
+  .para-old { animation: melt .5s ease-out both; } @keyframes melt { to { opacity: 0; filter: blur(5px); transform: translateY(-6px); } }
+  .sheet { animation: show .3s ease-out; } .v-body > * { animation: open .34s var(--ease) both; } @keyframes open { from { opacity: 0; transform: scale(.985) translateY(8px); } }
+  .v-tab.new { animation: tab .34s var(--ease) both; } @keyframes tab { from { max-width: 0; opacity: 0; } } .v-drop { animation: drop .2s var(--ease); } @keyframes drop { from { opacity: 0; scale: 1.02; } }
+
+  /* ---------- 弹出来的 ---------- */
+  .menu-p { transform-origin: 0 0; animation: grow .15s var(--ease); } .acct-m, .vers ol { transform-origin: 100% 0; animation: grow .2s var(--ease); } .pop { animation: grow .18s var(--ease); } @keyframes grow { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
+  .dialog { animation: dialog .34s var(--ease); } .dialog::backdrop, .drawer::backdrop { animation: show .25s ease-out; } @keyframes dialog { from { opacity: 0; transform: translateY(14px) scale(.98); } } .drawer { animation: drawer .4s var(--ease); } @keyframes drawer { from { transform: translateX(60%); opacity: .3; } }
+  .new-b .tpl button { animation: rise .36s var(--ease) both; animation-delay: calc(.08s + var(--i, 0) * .045s); }
+  .toast { transition: opacity .18s, transform .18s; animation: toast .4s var(--ease); } .toast.shut { opacity: 0; transform: translateY(-10px); } @keyframes toast { from { opacity: 0; transform: translateY(-22px) scale(.96); } }
+  .live-bar { animation: toast .4s var(--ease); } .nav .n { animation: land .5s var(--spring); }
+
+  /* ---------- 新来的 Bot ---------- */
+  .bot-w.new { animation: join .5s var(--ease) both; } .bot-w.new .av.face { animation: land .7s var(--spring) .12s both; } @keyframes join { from { opacity: 0; transform: translateX(-22px); } }
+  .subs { animation: show .2s ease-out; } .subs li { animation: none; }
+}
+/* 系统开了“减少动态效果”：只留转圈和光标 */
+@media (prefers-reduced-motion: reduce) { .lab, .hand, .subs li, .fresh-q { animation: none; } .fold-w, .glide, .desk-p { transition: none !important; } }
+.para-old { position: absolute; inset: 6px 14px auto; pointer-events: none; color: var(--mut); } .mk .ic { width: 12px; height: 12px; stroke-width: 2.6; } .ink-t { color: var(--ink); }
+/* 还没轮到的淡一点，但头像不透明，不然后面那根线会透出来 */
+.hand-h:disabled { opacity: 1; cursor: default; } .hands .hand.wait { opacity: 1; } .hand.wait :is(b, .hand-n, .mk) { opacity: .5; } .hands .hand .av { opacity: 1; transition: background-color .3s; } .hand.wait .av { background: color-mix(in srgb, var(--c) 45%, #fff); }

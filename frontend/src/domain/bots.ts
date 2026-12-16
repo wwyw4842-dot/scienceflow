@@ -2,11 +2,12 @@
  * Bot、技能和流程配方。
  * 每个技能都归进至少一条配方的某一步；配方的每一步都写明由哪个 Bot 做。
  */
-import { REDLINES, SNIPPETS } from './copy'
-import type { BotId, Role, SnippetId } from './types'
+import { MEMBERS, REDLINES, SNIPPETS } from './copy'
+import type { BotId, CoreBot, OwnBot, Party, Role, SnippetId } from './types'
 
-export const BOT_IDS: BotId[] = ['main', 'write', 'stat', 'check', 'gate']
-export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string; mine?: string }> = {
+export interface Bot { name: string; mark: string; owner: Role | null; job: string; mine?: string; color?: string }
+export const BOT_IDS: CoreBot[] = ['main', 'write', 'stat', 'check', 'gate']
+export const BOTS: Record<CoreBot, Bot> = {
   main: { name: '总管', mark: '总', owner: null, job: '听你说怎么写，派活，告诉你结果' },
   write: { name: '写作 Bot', mark: '写', owner: 'jia', job: '照甲的原话写正文', mine: '照你的原话写正文' },
   stat: { name: '统计 Bot', mark: '统', owner: 'yi', job: '跑回归和检验，再算一遍核对' },
@@ -15,12 +16,45 @@ export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | nul
 }
 /** 名字以英文结尾时，和后面的汉字之间留一个空格 */
 export const spaced = (name: string) => (/[A-Za-z]$/.test(name) ? `${name} ` : name)
+export const isCore = (b: string): b is CoreBot => b in BOTS
+/** 不是人，就是 Bot */
+export const isBot = (p: Party): p is BotId => !(p in MEMBERS)
+
+/* ---------- 自己建的 ---------- */
+
+/** 做新 Bot 时能直接用的。tries：建好以后，聊天页上可点的开头 */
+export const TEMPLATES: { name: string; job: string; color: string; tries: string[] }[] = [
+  { name: '引言写手', job: '帮我写论文引言', color: '#c0394f', tries: ['写一段数字经济和绿色创新的引言', '先给三个切入点', '看看引言哪里太平'] },
+  { name: '数据分析', job: '帮我分析数据，出表和图', color: '#2f6db3', tries: ['分析混凝土强度数据，看哪个因素最要紧', '先看看数据干不干净', '画一张预测和实测的对比图'] },
+  { name: '文献综述', job: '帮我梳理已有研究，写成综述', color: '#0f7c8a', tries: ['数字经济和绿色创新有哪些研究', '列一个综述提纲', '写综述的第一段'] },
+  { name: '润色改写', job: '帮我把句子改顺，意思不变', color: '#7a5bd0', tries: ['把第一段改顺一点', '找出太长的句子', '看看稿子哪里太平'] },
+  { name: '审稿人', job: '帮我挑毛病，指出哪里站不住', color: '#5b6b2f', tries: ['挑出最站不住的三处', '第一段说服力够吗', '审稿人会怎么问'] },
+]
+export const COLORS = [...TEMPLATES.map((t) => t.color), '#b3541e', '#2f6db3']
+export const triesOf = (b: Bot) => TEMPLATES.find((t) => t.name === b.name)?.tries ?? ['先列个提纲', '写一段给我看看', '看看稿子哪里太平']
+let own = new Map<string, Bot>()
+/** 名单由 store 给：开了后端听后端的，没开就是存在浏览器里的 */
+export const setOwnBots = (list: OwnBot[]) => {
+  own = new Map(list.map((b) => [b.id, { name: b.name, mark: [...b.name][0]?.toUpperCase() ?? 'B', owner: b.who, job: b.job, color: /^#[0-9a-f]{6}$/i.test(b.color ?? '') ? b.color : (TEMPLATES.find((t) => t.name === b.name)?.color ?? COLORS[[...b.id].reduce((n, c) => n + c.charCodeAt(0), 0) % COLORS.length]) }]))
+}
+/** 任何一个 Bot 的名字、主人、做什么。删掉了的、还没拿到名单的，给个空壳 */
+export const botOf = (b: BotId): Bot => (isCore(b) ? BOTS[b] : own.get(b)) ?? { name: 'Bot', mark: 'B', owner: null, job: '' }
 /** 对主人说话用“你” */
-export const jobOf = (b: BotId, me: Role) => (BOTS[b].owner === me && BOTS[b].mine) || BOTS[b].job
-export const isBot = (p: string): p is BotId => p in BOTS
+export const jobOf = (b: BotId, me: Role) => (botOf(b).owner === me && botOf(b).mine) || (isCore(b) ? BOTS[b].job : botOf(b).job.replace(/^帮我/, '帮你'))
+/** 名字能不能用。能用返回空 */
+export const nameWhyNot = (name: string, list: OwnBot[], except?: string) => {
+  const n = name.trim()
+  return !n ? '起个名字' : [...n].length > 20 ? '名字最多 20 个字' : list.some((b) => !b.off && b.id !== except && b.name === n) || BOT_IDS.some((b) => BOTS[b].name === n) ? '已经有叫这个名字的了' : ''
+}
+/** “帮我建一个专门写引言的 Bot”。返回要它干什么；没说干什么返回空字；不是这个意思返回 null */
+export const toMake = (t: string): string | null => t.trim().match(/^(?:请|麻烦)?(?:帮我|给我)?(?:新?建|做|加|来)一?个(?:专门|专管)?(.*?)的?\s*bot[。！!]?$/i)?.[1].trim() ?? null
 
 /** 每个 Bot 能做什么、不做什么。做之前要问一句的只有 STOPS 那四种 */
-export const RIGHTS: Record<BotId, { free: string[]; never: string[] }> = {
+export const OWN_RIGHTS = {
+  free: ['写稿、改稿，旧的一稿都留着', '查规范、查文献、取表里的数字', '派几个子 Agent 分头做', '缺技能自己做，缺工具自己接'],
+  never: ['自己编数字、编文献', '把你说的话告诉别人'],
+}
+export const RIGHTS: Record<CoreBot, { free: string[]; never: string[] }> = {
   main: {
     free: ['记下原话，核对锚点', '直接给别的 Bot 派活，同时派几件也行', '你说了“让乙补一下”，就把你的原话发过去', '缺技能自己做，缺工具自己接'],
     never: ['改锚点，那只有张老师能改', '删掉或改动原话', '把一个人私下说的话告诉别人'],
@@ -90,7 +124,7 @@ export const SKILLS: Skill[] = [
 ]
 export const skill = (id: string) => SKILLS.find((x) => x.id === id)!
 
-export interface FlowStep { name: string; bot: BotId | null; human?: string; skills: string[] }
+export interface FlowStep { name: string; bot: CoreBot | null; human?: string; skills: string[] }
 export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[] }[] = [
   {
     id: 'interpret', name: '结果解读写作', uses: ['interpret'],

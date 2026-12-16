@@ -7,8 +7,9 @@
 | 部分 | 现状 |
 | --- | --- |
 | 前端 | 做完了，能从头点到尾。演示线的对话和数字都是录好的示例 |
-| 让 Bot 干活 | 框架在 `backend/agents/`，走 Codex。只在本机用，见第 5.1 节 |
-| 存课题、算统计的后端 | 没合进来。[PR #11](https://github.com/wwyw4842-dot/scienceflow/pull/11) 有一版能跑的，但接的是旧前端，要改，见第 6 节 |
+| 让 Bot 干活 | 能用了，`backend/agents/`，走 Codex。能写、能改、能在选的文件夹里跑 Python。只在本机用，见第 5.1 节 |
+| 几台电脑一起用 | 还没做。整体怎么设计见[分布式架构](ScienceFlow_分布式架构.md) |
+| 存课题的后端 | 没合进来。[PR #11](https://github.com/wwyw4842-dot/scienceflow/pull/11) 有一版能跑的，但接的是旧前端，要改，见第 6 节 |
 | MCP | 界面上有 7 个，都只是名字，没有接真的 |
 | 技能 | 界面上有 30 个，只有名字和说明。PR #11 里写好了 8 条写作规范 |
 | 模型 | 走 Codex，要先登录或填 key。没有就放录制 |
@@ -92,23 +93,73 @@ flowchart LR
 
 ### 5.1 前后端接口
 
-**一、让 Bot 干活的。** 在 `backend/agents/page.py`，运行 `SF_AGENT=codex python -m backend.agents.page`，开在本机 8766 端口；不写 `SF_AGENT` 就只放录制。只认本机、同源的请求。
+**一、让 Bot 干活的。** 在 `backend/agents/page.py`，运行 `python3 start.py`，页面和接口一起开在本机 8766 端口，`SF_PORT` 可以换。只想放录制，就写 `SF_AGENT=replay`。只认本机、同源的请求。报错都是 `{"error": 一句能直接给人看的原因}`。
 
 | 接口 | 给它什么 → 还回什么 |
 | --- | --- |
-| `GET /api/hello` | → `{"agent": "codex"}` 真跑，或 `"replay"` 放录制 |
-| `POST /api/say?as=` | `{bot, text, memory?}` → `{"run": 编号, "ahead": 前面还有几趟}`。公开派活，大家看得到 |
-| `POST /api/chat?as=` | `{bot, text}` → `{"text": 回答}`，连不上时是 `null`。私下聊天，只有本人看得到；从这里派出去的活也是 |
+| `GET /api/hello` | → `{"agent": "codex"}` 能真跑；`"login"` 开着真跑但没登录；`"replay"` 只放录制，或 Codex 起不来。每次现查，登录、填 key 以后再问一次就变 |
+| `POST /api/say?as=` | `{bot, text, thread?, draft?, part?, memory?}` → `{"run": 编号, "ahead": 前面还有几趟, "warn"?}`。大家看得到。总管用这个 |
+| `POST /api/chat?as=` | 同上，还回的也一样。**只有本人看得到**：过程、稿子、交给别的 Bot 的都是。总管以外的 Bot 用这个 |
+| `POST /api/thread/drop?as=` | `{bot, thread}` → `{}`。删对话：还在干的停掉，Codex 那边的会话删掉。过程记录留着，页面自己收起来。Codex 没连上返回 409，可以再试 |
+| `GET /api/bots?as=` | → `{"bots": [{id, name, job, who, at, color, soul}]}`，只有自己建的，先建的在前。`color` 是 `#rrggbb` |
+| `POST /api/bots?as=` | `{name, job, color?}` → `{"id": 新的编号, "bots": 最新名单}`。名字 1–20 字、`job` 1–200 字；重名、太长返回 422 |
+| `POST /api/bots/set?as=` | `{id, name?, job?, soul?}` → 同上。`soul` 是整份说明书，第一行就是 `job`，改一个另一个跟着变 |
+| `POST /api/bots/drop?as=` | `{id}` → 同上。收起来，不真删 |
 | `POST /api/steer?as=` | `{run, n, how, words?}` → `{"warn": ""}`，有提醒才不是空的。`n` 是第几个子 Agent，0 是整趟。`how` 是 `stop` 打断、`go` 接着做、`say` 插话。Bot 的主人和派活的人能用 |
 | `GET /api/events?as=&after=` | 实时推送（SSE），一条一个事件，按人过滤。断线后从 `after` 那一号补齐 |
 | `GET /api/library?as=` | → 自己做的技能、接的 MCP、装的插件：名字、什么时候用、谁做的、哪天、开着没有；还有等人点头的条子 |
-| `POST /api/library/switch?as=` | `{what, name, on, only?}`。开、关一个，`what` 是 `skill`、`mcp`、`plugin`。全组的谁都能开关，别人自己的碰不到 |
+| `POST /api/library/switch?as=` | `{what, name, on, only?}`。开、关一个，`what` 是 `skill`、`mcp`、`plugin`，`only` 照名单里的原样带回来。全组的谁都能开关，别人自己的碰不到 |
 | `POST /api/library/allow?as=` | `{id, yes}`。点那张条子，`yes` 是 `false` 就撤掉 |
-| `GET` `PUT` `DELETE /api/key?as=` | 全组的 API key：看状态、填、删。需求第 24 条 |
+| `GET` `PUT` `DELETE /api/key?as=` | 自己的 API key：看状态、填、删。每人一个，需求第 24 条 |
+| `POST /api/login?as=` | 在这台电脑上打开 ChatGPT 的登录页。给自己的 Codex 登录 |
+| `GET` `POST /api/folder?as=` | Bot 在哪几个文件夹里干活，每个对话各记各的，第一个是主的。`how` 是 `ask` 弹出选文件夹的窗口、`drop` 去掉一个；也能直接给 `paths` |
+| `GET` `POST /api/files?as=` | 全组资料：看名单、放一个进去。谁都看得到，写着谁放的 |
+| `POST /api/files/drop?as=` | `{id}`。从名单里去掉 |
+| `GET /api/file/{id}?as=` | 取一个文件 |
+
+- **`bot`**：固定的五个（`main` `write` `stat` `check` `gate`），或自己建的编号，比如 `b3f2a1`。别人建的、删掉的，返回 404。对自己建的 Bot 用 `say`，也只有本人看得到。
+- **说一句就是一趟活。** 它自己判断：只是问一句，就只有“开始”和“结束”，回答在“结束”的 `line` 里；要干活，中间就有安排、派出、写稿。两种页面不用分。
+- **`thread`**：哪个对话，字母、数字、连字符，最长 40。空着就是第一个对话。同一个对话记得前面说过什么，重启后也接得上；不同的对话互不知道，能同时干活。同一个对话里上一趟没做完又 `say`，就排在后面，`ahead` 不是 0；想马上说给正在干的那趟听，用 `steer` 插话。
+- **`draft`**：现在的稿子，`[{n, text, part?}]`。`n` 从 1 开始排，不重复；`part` 是小节名，空着就是“草稿”。最多 40 段、每段 4000 字，超了截断，`warn` 里写明。**`part`**（和 `draft` 并列的那个）是人现在看着哪个小节。
+- **`memory`**：可以不带。`say` 里只能放大家都能看的。
+
+**事件**，每条都是 `{seq, run, kind, at, sub, data, to, thread}`。`sub` 是第几个子 Agent，`null` 是组长；`to` 写了谁就只有谁收得到；`thread` 是哪个对话，空着是第一个。没写在这里的字段不要用。
+
+| `kind` | `data` | 什么时候 |
+| --- | --- | --- |
+| `start` | `bot` `by` `who` `line`，人直接说的还有 `words` 原话全文 | 开始 |
+| `talk` | `text` | 组长边干边说的一句话，比如打算怎么干。第一句最先到，马上能显示 |
+| `plan` | `why` `jobs` | 定下安排，能有多次 |
+| `spawn` | `name` `do` `done` `times`，交给别的 Bot 的还有 `bot` `child` | 派出第 `sub` 个。同一个能派多次 |
+| `use` `step` | `id` `tool` `mcp` `args`；`step` 还有 `ok` `ms` `line` `source`，可能有 `waiting` `warn` | 用工具：开始、用完 |
+| `para` | `n` `how` `part` `segs`，可能有 `after` `warn` | **写了一段稿子**，见下面 |
+| `run` `ran` | `run`：`title` `code` `skill`；`ran`：`ok` `out` `files` | 跑一段 Python：开始、跑完。出来的文件在 `files` 里 |
+| `file` | 名字、大小、谁放的 | 全组资料多了一个、少了一个 |
+| `handin` `failed` | `text` / `why`，交给别的 Bot 的还有 `child` | 子 Agent 交活、没做成 |
+| `accept` | `ok` `why`，可能有 `warn` | 组长说收不收，可以没有 |
+| `stop` `say` `go` | `who`；`say` 还有 `words`，可能有 `warn` | 人打断、插话、接着做 |
+| `end` | `ok` `line` `paras` `missing` `waiting` `warn` | 结束。`paras` 是这趟连同下面的一共写了哪几段，`[{n, part}]`，没写稿就是空的 |
+| `bots` | `what`（`add` `set` `drop`）、`id` | 自己建的 Bot 变了，重新取一次 `/api/bots`。聊天里叫它建的也会来这一条。`run` 是 `bots-谁`，不是一趟活 |
+
+- 放录制时，每条的 `data.recorded` 是 `true`，界面要写明“录好的”。
+- 总管交给别的 Bot 的，另开一趟，编号是 `r2/3.1`：`r2` 里第 3 个，第 1 次。斜杠前面一样的是一家。
+- 总管把大家看得到的活交给你自己建的 Bot 时，`spawn` 里不写是哪个 Bot，别人只看到一个普通的子 Agent；那一趟 `r2/3.1` 只有你收得到。
+
+**稿子只看 `para`**，不管它是哪一趟、哪个 Bot 写的，收到一条放一段：
+
+| `how` | 怎么放 |
+| --- | --- |
+| `add` | 新的一段，编号 `n`。有 `after` 就放在第 `after` 段后面；没有就接在 `part` 这个小节的末尾 |
+| `set` | 换掉第 `n` 段，别的一字不动 |
+| `note` | 正文不变，没有 `segs`，把 `warn` 贴在第 `n` 段旁边 |
+
+- `n` 是说这句话时 `draft` 里的编号；这一家新写的段从最大的编号往后排。**编号不会因为插了一段就变**，所以同一家里后面的 `set`、`note` 也能对上新写的段。下一次说话，页面重新从 1 排。
+- `n` 找不到了（人刚删掉），就当新的一段接在末尾。
+- `segs` 是文字和数字引用交替，比如 `["系数为", {"ref": "t2.b"}]`，一条就是一段，里面没有空行。`warn` 是这一段的提醒，比如“没有出处：3”，只提醒。
 
 `as` 写谁就是谁，只能自己在本机用。等 PR #11 的登录接上再换掉，按人过滤要留着。前端那头只在 `frontend/api.ts` 里联网。
 
-**还缺数据。** 现在 Bot 能聊、能派活、能写、能做技能、能接 MCP，但是读表、跑统计、查文献这些工具还没接，要等 PR #11 的数据。怎么接见 [Agent 桥接方案](ScienceFlow_Agent桥接方案.md)第 8、9 节。
+**还缺的。** 现在 Bot 能聊、能派活、能写、能在选的文件夹里跑 Python、能做技能、能接 MCP。查文献、课题记忆这些工具还没接。怎么接见 [Agent 桥接方案](ScienceFlow_Agent桥接方案.md)第 8、9 节。
 
 **二、存课题的。** PR #11 已经有雏形，沿用路径，补上“认人”和“按人过滤”。
 

@@ -1,0 +1,37 @@
+{
+  "sessionIndex": [
+    "sessionFailure",
+    "diffPatch",
+    "agentFileChangeReport",
+    "customInstructions",
+    "nativeSubagentSessions",
+    "asyncTasks",
+    "recommendedValue",
+    "rawInputRendering",
+    "planContentDelta",
+    "codexHooks",
+    "modelList",
+    "knownModels",
+    "sessionIndex",
+    "sessionBatchGet",
+    "sessionArchive",
+    "sessionRename",
+    "sessionListSubscribe",
+    "sessionWorktrees"
+  ],
+  "airWithoutSessionIndex": [
+    "sessionFailure",
+    "diffPatch",
+    "agentFileChangeReport",
+    "customInstructions",
+    "nativeSubagentSessions",
+    "asyncTasks",
+    "recommendedValue",
+    "rawInputRendering",
+    "planContentDelta",
+    "codexHooks",
+    "modelList",
+    "knownModels"
+  ],
+  "plain": null
+}

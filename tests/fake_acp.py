@@ -4,6 +4,8 @@
     用 dispatch {"why": "…", "jobs": […]}     真的去调我们的工具
     外 lit find_paper {"words": "…"}          用一个外面的 MCP，先问能不能用
     等 2                                      干等两秒，能被打断
+    说 我先想两条思路                         边干边说一句
+只说“记得”两个字，就把这个会话里听过的原样说一遍，重启以后也记得
 """
 import asyncio
 import json
@@ -77,6 +79,11 @@ class Fake(Agent):
 
     async def prompt(self, session_id, prompt, **_):
         words = prompt[0].text
+        notes = Path(os.environ["CODEX_HOME"]) / f"heard-{session_id}"
+        before = notes.read_text() if notes.exists() else ""
+        notes.write_text(before + words + "\n")
+        if words == "记得":
+            words = f"听过 {before}"
         self.stopped[session_id].clear()
         self.busy.add(session_id)
         try:
@@ -85,6 +92,8 @@ class Fake(Agent):
             self.busy.discard(session_id)
 
     async def act(self, sid, words):
+        if words.startswith("听过 "):
+            return await self.say(sid, words)
         if words == "die":
             os._exit(3)
         if "oops" in words:
@@ -107,7 +116,7 @@ class Fake(Agent):
             if self.stopped[sid].is_set():
                 return "cancelled"
             return await self.say(sid, self.steered[sid])
-        if todo := [line for line in words.splitlines() if line.startswith(("用 ", "外 ", "等 "))]:
+        if todo := [line for line in words.splitlines() if line.startswith(("用 ", "外 ", "等 ", "说 "))]:
             for line in todo:
                 doing = asyncio.create_task(self.do(sid, line))
                 stop = asyncio.create_task(self.stopped[sid].wait())
@@ -125,8 +134,14 @@ class Fake(Agent):
         if what == "等":
             await asyncio.sleep(float(rest))
             return "等完了"
+        if what == "说":
+            await self.say(sid, rest)
+            return ""
         if what == "用":
             tool, args = rest.split(" ", 1)
+            self.count += 1
+            await self.conn.session_update(session_id=sid, update=ToolCallStart(
+                session_update="tool_call", tool_call_id=f"our-{self.count}", title=tool, raw_input={"server": "scienceflow", "tool": tool, "arguments": json.loads(args)}))
             return await asyncio.to_thread(self.call, self.setups[sid], tool, json.loads(args))
         server, tool, args = rest.split(" ", 2)
         self.count += 1

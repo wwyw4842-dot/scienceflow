@@ -5,7 +5,7 @@
  * 人加的存在 s.memos。忘掉的只是停用，存在 s.memoOff，随时能恢复。
  */
 import { detectAnchorConflict } from '../replay/fakeAi'
-import { BOTS, spaced } from './bots'
+import { botOf, spaced } from './bots'
 import { plainText } from './checks'
 import { MEMBERS, ROLES } from './copy'
 import { orderOf } from './runs'
@@ -114,12 +114,12 @@ export function publicMemory(s: AppState, bot: BotId): string {
 }
 
 /** 谁能教这个 Bot：只有它的主人，张老师也不行。没有主人的，谁都可以 */
-export const mayTeach = (as: Role, bot: BotId) => BOTS[bot].owner === null || BOTS[bot].owner === as
-const mine = (as: Role, p: Party) => p === as || BOTS[p as BotId]?.owner === as
+export const mayTeach = (as: Role, bot: BotId) => botOf(bot).owner === null || botOf(bot).owner === as
+const mine = (as: Role, p: Party) => p === as || botOf(p as BotId).owner === as
 /** 主人教的、Bot 总结的是私人的：只有主人和写这条的人看得到。别的是课题的事，大家都看得到 */
 export const maySee = (as: Role, m: Memo) => (m.from !== '手动加的' && m.from !== 'Bot 总结的') || mayTeach(as, m.bot as BotId) || mine(as, m.by)
 /** 谁能改、能忘掉：只限手动加的和 Bot 总结的。记它的人和 Bot 的主人；没有主人的 Bot，张老师也可以 */
-export const mayDrop = (as: Role, m: Memo) => !m.off && (m.from === '手动加的' || m.from === 'Bot 总结的') && (mine(as, m.by) || mine(as, m.bot as BotId) || (BOTS[m.bot as BotId].owner === null && as === 'pi'))
+export const mayDrop = (as: Role, m: Memo) => !m.off && (m.from === '手动加的' || m.from === 'Bot 总结的') && (mine(as, m.by) || mine(as, m.bot as BotId) || (botOf(m.bot as BotId).owner === null && as === 'pi'))
 /** 忘掉的才能恢复。张老师让忘掉的，只有张老师能恢复 */
 export const mayRestore = (as: Role, m: Memo) => !!m.off?.undo && (m.off.undo !== 'pi' || as === 'pi') && mayDrop(as, { ...m, off: undefined })
 
@@ -127,7 +127,7 @@ const same = (a: string, b: string) => { const k = (t: string) => t.trim().repla
 /** 这条为什么不能记。能记就返回 null。as 为 null 表示权限已经查过，只看内容。查重只和 me 看得到的比，免得试出别人私下教过什么 */
 export function whyNot(s: AppState, as: Role | null, bot: BotId, text: string, me: Role, except?: string): string | null {
   if (!/[\p{L}\p{N}]/u.test(text)) return '要记住什么？在“记住：”后面写一句。'
-  if (as && !mayTeach(as, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，只有${MEMBERS[BOTS[bot].owner!].name}能教我。你可以发消息说一声。`
+  if (as && !mayTeach(as, bot)) return `我归${MEMBERS[botOf(bot).owner!].name}管，只有${MEMBERS[botOf(bot).owner!].name}能教我。你可以发消息说一声。`
   if (memosOf(s, bot).some((m) => m.id !== except && maySee(me, m) && same(m.text, text))) return '这一条已经记着了。'
   return null
 }
@@ -153,8 +153,8 @@ export const isMemoAction = (a: Action): a is MemoAction => a.type.startsWith('m
 export function applyMemo(s: AppState, a: MemoAction): boolean {
   const push = (bot: BotId, text: string) => s.memos.push({ id: `k${++s.seq}`, bot, text, by: a.as, at: s.now })
   // 私人的事，记录也只给主人和动手的人看
-  const log = (title: string, quote: string, b: BotId) => { const owner = BOTS[b].owner; s.trace.push({ id: `t${++s.seq}`, node: 'memory', kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now, ...(owner && { only: [...new Set([owner, a.as])] }) }) }
-  const name = (b: BotId | 'all') => spaced(BOTS[b as BotId].name)
+  const log = (title: string, quote: string, b: BotId) => { const owner = botOf(b).owner; s.trace.push({ id: `t${++s.seq}`, node: 'memory', kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now, ...(owner && { only: [...new Set([owner, a.as])] }) }) }
+  const name = (b: BotId | 'all') => spaced(botOf(b as BotId).name)
   if (a.type === 'memoAdd') {
     // 在“加一条”里也打了“记住：”，只记后面的话
     const text = toRemember(a.text) ?? a.text.trim()

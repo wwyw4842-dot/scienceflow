@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BOTS, RIGHTS, STOPS, spaced } from '../domain/bots'
+import { botOf, OWN_RIGHTS, RIGHTS, STOPS, isCore, spaced } from '../domain/bots'
 import { partyName } from '../domain/feed'
 import { allMemos, mayDrop, mayRestore, maySee, mayTeach, toRemember, whyNot, type Memo } from '../domain/memory'
 import type { BotId, Role } from '../domain/types'
@@ -76,8 +76,8 @@ export function MemoryList({ id }: { id: BotId }) {
           <button className="btn pri" disabled={!text.trim()}>记住</button>
         </form>
       ) : null}
-      {mayTeach(role, id) && BOTS[id].owner && <p className="lock-n"><Icon name="lock" small />只有你看得到</p>}
-      {!BOTS[id].owner && <p className="lock-n eye"><Icon name="eye" small />大家都看得到</p>}
+      {mayTeach(role, id) && botOf(id).owner && <p className="lock-n"><Icon name="lock" small />只有你看得到</p>}
+      {!botOf(id).owner && <p className="lock-n eye"><Icon name="eye" small />大家都看得到</p>}
       <h2 tabIndex={-1}>只有它记得的</h2>
       {own.length ? <ul>{own.map(row)}</ul> : <p className="mut">还没有。</p>}
       <h2>全组的 Bot 都记得的</h2>
@@ -89,7 +89,7 @@ export function MemoryList({ id }: { id: BotId }) {
 
 /** permissions.md：什么自己做，什么先问一句，什么不做 */
 export function Permissions({ id }: { id: BotId }) {
-  const r = RIGHTS[id]
+  const r = isCore(id) ? RIGHTS[id] : OWN_RIGHTS
   const list = (title: string, x: string[]) => <><h2>{title}</h2><ul>{x.map((t) => <li key={t}>{t}</li>)}</ul></>
   return <div className="md">{list('自己就能做', r.free)}{list('先问你一句', STOPS)}{list('不能做', r.never)}</div>
 }

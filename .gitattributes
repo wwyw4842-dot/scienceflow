@@ -1,0 +1,6 @@
+# 别人的源码，原样放着：不改换行，不算进语言统计，PR 里默认收起
+codex/source/** -text linguist-vendored -diff
+codex/acp/** -text linguist-vendored
+# 双击启动的脚本，换行要对
+*.command text eol=lf
+*.bat text eol=crlf

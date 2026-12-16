@@ -1,6 +1,18 @@
 # ScienceFlow
 
-科研工作流项目（私有仓库）。
+科研工作流项目（私有仓库）。三个人各带几个 Bot 做论文，Bot 背后是 Codex，源码就在 `codex/` 里。
+
+## 打开来用
+
+先装好 [Python](https://www.python.org/downloads/) 3.11 以上和 [Node](https://nodejs.org/) 22 以上，把仓库下载下来，然后：
+
+- Mac：双击 `启动.command`
+- Windows：双击 `启动.bat`（还没在 Windows 上试过）
+- 或者运行 `python3 start.py`
+
+第一次会自动下载要用的东西，要联网，几分钟；以后直接打开。页面开在 <http://127.0.0.1:8766>。点右上角的账号，用 ChatGPT 登录，或者填自己的 API key，Bot 就能真的干活。在输入框下面选一个文件夹，它就在那里面干活。
+
+不登录也能看录好的演示。
 
 ## 分支与协作结构
 
@@ -16,11 +28,13 @@
 - `AGENTS.md`：项目规则与协作总入口（`CLAUDE.md` 单行 `@AGENTS.md` 引用）
 - `REVIEW.md`：合入 `main` 前的异构独立审查规范
 - `TEST_PLAN.md`：分层测试清单（上半区日常自动测试，下半区按需人工验收）
+- `start.py`：一步启动。`codex/`：Codex 和桥的源码，别人写的，不改，见 [codex/README.md](codex/README.md)
 - `orca.yaml`：Orca worktree 初始化配置
 - `.github/workflows/pr-gate.yml`：基础仓库卫生、密钥防泄漏与单元测试检查
 
 ## 设计规格文档
 
+- [ScienceFlow 分布式架构](docs/ScienceFlow_分布式架构.md)：活在各人自己的电脑上干，东西放到共用的服务器上；哪些做好了，哪些还没做
 - [ScienceFlow UI 功能设计说明（v3 定稿，供 UI 设计师）](docs/ScienceFlow_UI功能设计说明_v3定稿_供UI设计师.md)
 - [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
 - [ScienceFlow 架构与交接](docs/ScienceFlow_架构与交接.md)：先看这份。整体怎么搭、研究地图是什么、要接哪些接口、MCP 和技能怎么找
@@ -29,7 +43,9 @@
 
 ## 前端
 
-`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。不开后端时只回放录好的示例；开了本机后端、登录或填了 key，自己打的话就真的派活。统计还没接真的。
+`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。不开后端时只回放录好的示例；开了本机后端、登录或填了 key，自己打的话就真的派活；数据分析是真的跑 Python。
+
+只改页面时，可以单独开：
 
 ```bash
 cd frontend && npm ci && npm run dev

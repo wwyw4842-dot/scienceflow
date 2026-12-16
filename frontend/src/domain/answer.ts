@@ -1,6 +1,6 @@
 /** 离线版的问答：只按关键词回答已经发生的事，答不上来就直说。 */
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
-import { BOTS, BOT_IDS, spaced } from './bots'
+import { botOf, BOT_IDS, spaced } from './bots'
 import { crewOf, digest, planOf, runs } from './runs'
 import { OLD, changedAnchor, comparePair, currentDraft, draftName, interpretStatus, lacksOf } from './state'
 import { num } from './stats'
@@ -27,15 +27,15 @@ export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 
 export function answer(bot: BotId, text: string, s: AppState, role: Role): string {
   const keep = toRemember(text)
-  if (keep !== null) return whyNot(s, role, bot, keep, role) ?? `记住了，新增一条：“${keep}”。${BOTS[bot].owner ? '只有你看得到。' : '记在我这里的，大家都看得到。'}想改或忘掉，在我的档案 memory.md 里。${offAnchor(s, keep)}离线版只记下来，不会改变录好的正文。`
+  if (keep !== null) return whyNot(s, role, bot, keep, role) ?? `记住了，新增一条：“${keep}”。${botOf(bot).owner ? '只有你看得到。' : '记在我这里的，大家都看得到。'}想改或忘掉，在我的档案 memory.md 里。${offAnchor(s, keep)}离线版只记下来，不会改变录好的正文。`
   const idea = toIdea(text)
   if (idea !== null) {
-    if (bot !== 'main' && bot !== homeOf(role)) return `想法先跟你自己的${spaced(BOTS[homeOf(role)].name)}说，我这里没有记。`
+    if (bot !== 'main' && bot !== homeOf(role)) return `想法先跟你自己的${spaced(botOf(homeOf(role)).name)}说，我这里没有记。`
     return ideaWhyNot(s, role, idea) ?? ideaNoted(role, s.ideaView)
   }
   if (BUSY.test(text)) {
     const say = (b: BotId) => { const q = queueOf(s, b); return q.length ? q.map((x) => `${x.what}（${SLOT[x.state]}，${x.note}）`).join('；') : '手上没有活' }
-    return bot === 'main' ? `${BOT_IDS.filter((b) => b !== 'main').map((b) => `${BOTS[b].name}：${say(b)}`).join('。')}。` : `${say(bot)}。`
+    return bot === 'main' ? `${BOT_IDS.filter((b) => b !== 'main').map((b) => `${botOf(b).name}：${say(b)}`).join('。')}。` : `${say(bot)}。`
   }
   const hit = (re: RegExp, ...who: BotId[]) => re.test(text) && (bot === 'main' || who.includes(bot))
   const d = currentDraft(s)
@@ -44,7 +44,7 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
   if (TEAM.test(text)) {
     const list = runs(s)
     // 总管说全组的情况，别的 Bot 说自己最近一趟
-    if (bot === 'main') return `五个 Bot 都是小组长，派不派子 Agent 自己判断。我排好谁先谁后，在“计划”里。到现在：${BOT_IDS.map((b) => { const n = list.filter((r) => r.bot === b).reduce((k, r) => k + crewOf(r), 0); return `${spaced(BOTS[b].name)}${n ? `派过 ${n} 个` : '没派过'}` }).join('，')}。`
+    if (bot === 'main') return `五个 Bot 都是小组长，派不派子 Agent 自己判断。我排好谁先谁后，在“计划”里。到现在：${BOT_IDS.map((b) => { const n = list.filter((r) => r.bot === b).reduce((k, r) => k + crewOf(r), 0); return `${spaced(botOf(b).name)}${n ? `派过 ${n} 个` : '没派过'}` }).join('，')}。`
     const r = list.findLast((x) => x.bot === bot)
     return r ? `最近一趟活是${r.task}。${planOf(r)}` : '我还没有干过活。活来了，我自己判断是自己做，还是派子 Agent。'
   }

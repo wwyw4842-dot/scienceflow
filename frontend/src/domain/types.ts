@@ -55,6 +55,8 @@ export interface Draft {
   checks: Check[]
   adherence: 'ok' | 'drift' | 'rejudged'
   at: string
+  /** 写出来时，后端的事件收到第几号。写作台靠它排先后 */
+  after?: number
 }
 
 export interface Utterance {
@@ -133,7 +135,12 @@ export interface TraceEvent {
 /** 这一段走到哪了。从稿子推出来，只用来显示，不用来拦人 */
 export type Phase = 'empty' | 'untested' | 'ready' | 'forked' | 'chosen' | 'final'
 
-export type BotId = 'main' | 'write' | 'stat' | 'check' | 'gate'
+/** 固定的五个，大家都有 */
+export type CoreBot = 'main' | 'write' | 'stat' | 'check' | 'gate'
+/** 自己建的，编号由后端给。只有建它的人看得到 */
+export type OwnId = string & { readonly own: true }
+export type BotId = CoreBot | OwnId
+export interface OwnBot { id: OwnId; name: string; job: string; who: Role; at: string; color?: string; soul?: string; off?: boolean }
 /** 能发消息的一方：人或 Bot */
 export type Party = Role | BotId
 
@@ -149,7 +156,20 @@ export interface Message {
   nodeId?: string
   /** 说这句话时，后端的事件收到第几号。后来开工的排在它后面 */
   after?: number
+  /** 在哪个对话里说的。没有就是第一个 */
+  thread?: string
+  /** 说了这句，后端开的是哪趟活 */
+  run?: string
+  /** 说这句话时带上的稿子，按段号排。Bot 说“第 2 段”，就是这里的第 2 个 */
+  paras?: string[]
 }
+
+/** 跟一个 Bot 的一个对话。id 空着是第一个。没开过口的不存 */
+export interface Chat { id: string; bot: BotId; by: Role; name?: string; order: number; off?: boolean; /** 第一个对话删不掉，只把这之前的收起来 */ cut?: { seq: number; t: number } }
+/** 人动过稿子：改了一段，或者用回旧的一稿 */
+export interface Pen { id: string; by: Role; part: string; at: string; after: number; slot?: string; text?: string; back?: string; /** 只有本人看得到的段落，改了也只有本人看得到 */ only?: Role }
+/** 放过的录制。没接 Codex 时用。t：哪一刻开始放的 */
+export interface Show { id: string; by: Role; bot: BotId; thread?: string; what: 'write' | 'edit' | 'lab'; say: string; t: number; after: number; at: string; paras: string[] }
 
 /** warn：照做了，附一句提醒，比如和锚点对不上 */
 export interface Steer { by: Role; kind: 'stop' | 'say' | 'go'; text: string; at: string; warn?: string }
@@ -200,6 +220,9 @@ export interface AppState {
   cards: Card[]
   trace: TraceEvent[]
   messages: Message[]
+  chats: Chat[]
+  pens: Pen[]
+  shows: Show[]
   ideas: Idea[]
   ideaView: IdeaView
   /** 人对子 Agent 说过的话：打断、引导、接着做。键是副聊天的编号 */
@@ -212,3 +235,6 @@ export interface AppState {
   seen: Record<Role, Record<string, number>>
   seq: number
 }
+
+/** 全组的一份资料。bot 空着就是人传的；v：同名的第几版 */
+export interface TeamFile { id: string; name: string; who: Role; bot: BotId | ''; size: number; v: number; at: string; src: string }

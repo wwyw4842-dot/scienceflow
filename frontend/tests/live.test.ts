@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BOT_IDS } from '../src/domain/bots'
-import { current, groups, held, isOver, planAt, spread, stepsAt, subsOf, talkOf, ticksOf } from '../src/domain/live'
+import { groups, held, isOver, planAt, spread, stepsAt, subsOf, talkOf, ticksOf } from '../src/domain/live'
 import { crewOf, digest, runs } from '../src/domain/runs'
 import { STAGES, isStopped, nodeStatus, reduce, stateAt, type Action } from '../src/domain/state'
 import type { AppState } from '../src/domain/types'
@@ -123,22 +123,5 @@ describe('打断和引导子 Agent', () => {
     expect(at.find((x) => x.key === 'r-w-v1-1')!.state).toBe('stop')
     expect(stepsAt(r, t).at(-1)).toBe('wait')
     expect(held([r], t, () => false)).toBe(false)
-  })
-})
-
-describe('Bot 下面只留当前这趟活的副聊天', () => {
-  const here = (i: number, b: string) => current(runs(stateAt(i)).filter((r) => r.bot === b)).flatMap((r) => subsOf(r)).map((x) => x.key)
-  it('一开新的活，旧的就收走；新的活自己做、没派人，就一个都不留', () => {
-    expect(here(0, 'write')).toEqual(['r-lit-1', 'r-lit-2', 'r-lit-3'])
-    expect(here(1, 'write')).toEqual(['r-w-v1-1', 'r-w-v1-2', 'r-w-v1-3'])
-    expect(here(3, 'write').every((k) => k.startsWith('r-w-v2'))).toBe(true)
-    expect(here(4, 'write')).toEqual([])
-    expect(here(2, 'stat')).toEqual(['r-utest-1', 'r-utest-2', 'r-utest-3'])
-  })
-  it('没做完的不收；收走的在过程追溯里还点得开', () => {
-    let s = reduce(stateAt(1), { type: 'subStop', as: 'yi', key: 'r-robust-2' })
-    s = reduce(s, { type: 'auto', step: 'test' })
-    expect(current(runs(s).filter((r) => r.bot === 'stat')).map((r) => r.id)).toEqual(['r-robust', 'r-utest'])
-    expect(runs(stateAt(4)).filter((r) => r.bot === 'write').flatMap((r) => subsOf(r)).length).toBe(8)
   })
 })

@@ -1,0 +1,19 @@
+{
+  "updates": [
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "Codex is temporarily overloaded.\n\n"
+      }
+    }
+  ],
+  "response": {
+    "code": -32603,
+    "data": {
+      "message": "Codex turn failed.",
+      "codexErrorInfo": "serverOverloaded"
+    },
+    "name": "RequestError"
+  }
+}

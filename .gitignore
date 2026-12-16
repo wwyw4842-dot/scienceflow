@@ -44,3 +44,13 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# codex/ 里是别人的源码，上面那些规则不管它。只有装出来的、打包出来的不进仓库
+!codex/source/**
+!codex/acp/**
+codex/acp/node_modules/
+codex/acp/dist/
+codex/source/**/target/
+codex/source/**/node_modules/
+.DS_Store
+*.pem

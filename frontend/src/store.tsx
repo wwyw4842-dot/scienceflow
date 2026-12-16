@@ -1,17 +1,21 @@
 import * as api from '../api'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { whoIn } from './domain/account'
-import { answer } from './domain/answer'
+import { setOwnBots } from './domain/bots'
 import { MEMBERS } from './domain/copy'
-import { fold, type Ev } from './domain/fold'
-import { homeOf } from './domain/ideas'
+import { fold, when, type Ev } from './domain/fold'
 import { publicMemory } from './domain/memory'
+import { homeOf } from './domain/ideas'
 import { held, spread, ticksOf } from './domain/live'
+import { RESULT, carry, nowOf, paperOf, type Part } from './domain/paper'
 import { orderOf, runs, type Run } from './domain/runs'
 import { AUTO, SCHEMA, autoStep, isStopped, initialState, reduce, stateAt, type Action, type AutoStep } from './domain/state'
-import type { AppState, ArtifactId, BotId, NumRef, Role } from './domain/types'
+import type { AppState, ArtifactId, BotId, NumRef, OwnBot, OwnId, Role, Show, TeamFile } from './domain/types'
+import { gap, lengthOf, reel } from './replay/reel'
 
 const KEY = 'scienceflow-prototype'
+/** 没开后端时，自己建的 Bot 存在这里 */
+const BOTS_KEY = 'scienceflow-bots'
 
 /** after：做完以后的状态，只在本机内存里；ids：这次会干的几趟活；tick：放到第几拍。ids 为空就只显示一句话。auto：总管自己接着做的，没人点 */
 export interface Job { title: string; after: AppState | null; ids: string[]; tick: number; auto?: AutoStep }
@@ -40,10 +44,27 @@ interface Store {
   agent: api.Agent
   /** 后端推来的事件，只在内存里，换人就清空。别人私下的活后端不会推过来 */
   events: Ev[]
-  /** 正在等哪个 Bot 回话 */
-  asking: BotId | null
-  /** 把自己打的话交给 Codex。跟总管说的大家看得到，跟别的 Bot 说的只有自己看得到 */
-  tell: (bot: BotId, text: string) => void
+  /** 录好的引言，放过的，和放到一半的 */
+  reels: { show: Show; events: Ev[] }[]
+  playing: string | null
+  playReel: (bot: BotId, what: Show['what'], thread: string, say: string) => void
+  /** 现在这份稿子 */
+  paper: Part[]
+  /** 右边正看着哪个小节、哪一稿。没写 ver 就是最新的 */
+  view: View
+  look: (part: string, ver?: string) => void
+  /** 自己建的 Bot，没删的。known：名单拿到了没有 */
+  mine: OwnBot[]
+  known: boolean
+  /** 建一个，还回编号；不行就还回原因 */
+  makeBot: (x: { name: string; job: string; color?: string }) => Promise<{ id: OwnId } | { error: string }>
+  setBot: (x: { id: OwnId; name?: string; job?: string; soul?: string }) => Promise<boolean>
+  dropBot: (id: OwnId) => void
+  /** 正在往后端送的话，还没开工 */
+  asking: { key: string; text: string }[]
+  /** 把自己打的话交给 Codex。跟总管说的大家看得到，跟别的 Bot 说的只有自己看得到。没送到就是 false */
+  tell: (bot: BotId, text: string, thread?: string) => Promise<boolean>
+  dropChat: (bot: BotId, id: string) => void
   /** 张老师派的任务：让自己的 Bot 开工。没接 Codex 就只在地图上排着 */
   begin: (id: string, text: string) => void
   /** 打断、插话、让它接着做。真跑的找后端，录好的记在状态里 */
@@ -52,6 +73,14 @@ interface Store {
   lib: api.Library | null
   flip: (what: string, x: api.Made) => void
   allow: (id: string, yes: boolean) => void
+  /** 全组的资料，新的在前。人传的、Bot 跑出来的都在，存在后端 */
+  files: TeamFile[]
+  share: (list: File[]) => void
+  dropFile: (id: string) => void
+  load: (src: string, name: string) => Promise<File | null>
+  /** 这个对话在哪几个文件夹里干活。ask 弹出选择窗口 */
+  folders: (bot: BotId, thread: string, x?: { how: 'ask' } | { how: 'drop'; path: string }) => Promise<string[] | null>
+  login: () => void
   go: (to: string) => void
   /** 地址里写了是谁。没写就先选身份，这时 role 不算数 */
   signedIn: boolean
@@ -61,6 +90,11 @@ interface Store {
   notify: (text: string) => void
   showSource: (v: Store['source']) => void
 }
+
+export interface View { part?: string; ver?: string }
+export const talkKey = (bot: BotId, thread = '') => `${bot}/${thread}`
+/** 现在几点，和别处的时间一个写法 */
+export const clock = () => when(Date.now())
 
 const Ctx = createContext<Store | null>(null)
 export const useStore = () => useContext(Ctx)!
@@ -78,20 +112,24 @@ export function useLive(): { r: Run; t: number }[] {
 
 /** 全部记录：录好的，加上真跑的。正在放的时候，手上那趟已经收尾的，先按收尾后的样子显示，免得看着像两趟一起做 */
 export function useRuns(): Run[] {
-  const { s, job, events, agent } = useStore()
-  const real = useMemo(() => fold(events), [events])
+  const { s, job, events, agent, reels, mine } = useStore()
+  // mine 变了也重来一遍：名字要跟着换
+  const real = useMemo(() => fold(events), [events, mine])
+  const tapes = useMemo(() => reels.flatMap((x) => fold(x.events).map((r) => ({ ...r, order: orderOf(x.show.id) + 0.3 }))), [reels, mine])
   return useMemo(() => {
     const then = job?.after ? runs(job.after) : []
     const now = runs(s).map((r) => (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r)
     const told = s.messages.filter((m) => m.after !== undefined)
-    return [...now, ...real.filter((r) => r.began! >= s.epoch).map((r) => {
-      // 排在它开工前说的最后一句话后面；比哪句都早的，排在第一句前面。交给别的 Bot 的，跟着总管那趟走
-      const { order } = real.find((x) => x.id === r.id.split('/')[0]) ?? r
-      const before = told.findLast((m) => m.after! < order - 1e6)
+    return [...now, ...tapes, ...real.filter((r) => r.began! >= s.epoch).map((r) => {
+      // 跟着说的那句话走。别人说的，排在它开工前说的最后一句后面；比哪句都早的，排在第一句前面。交给别的 Bot 的，跟着总管那趟走
+      const root = r.id.split('/')[0]
+      const { order } = real.find((x) => x.id === root) ?? r
+      const mine = s.messages.find((m) => m.run === root)
+      const before = mine ?? told.findLast((m) => m.after! < order - 1e6)
       const at = before ? orderOf(before.id) + 0.3 : told.length ? orderOf(told[0].id) - 0.5 : 0
-      return { ...r, ...(at && { order: at + (r.order - 1e6) * 1e-6 }), ...(agent !== 'codex' && r.status === 'run' && { status: 'warn' as const, line: `断开了，没等到结果：${r.task}` }) }
+      return { ...r, ...(at && { order: at + (r.order - 1e6) * 1e-6 }), ...(agent === 'off' && r.status === 'run' && { status: 'warn' as const, line: `断开了，没等到结果：${r.task}` }) }
     })].sort((a, b) => a.order - b.order)
-  }, [s, job?.after, real, agent])
+  }, [s, job?.after, real, tapes, agent])
 }
 
 function read(): AppState | null {
@@ -111,6 +149,14 @@ function save(s: AppState) {
     /* 无痕模式下不能存，原型仍可用 */
   }
 }
+function readBots(): OwnBot[] {
+  try {
+    const x = JSON.parse(localStorage.getItem(BOTS_KEY) ?? '[]')
+    return Array.isArray(x) ? x : []
+  } catch {
+    return []
+  }
+}
 const readRoute = (): Route => {
   const [page, id, ...rest] = location.hash.replace(/^#\/?/, '').split('/')
   const sub = rest.length ? rest.join('/') : undefined
@@ -126,6 +172,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<string | null>(null)
   const [source, showSource] = useState<Store['source']>(null)
   const [panel, setPanel] = useState<Panel>(null)
+  const [local, setLocal] = useState(readBots)
   const live = useRef(s)
   const me = useRef(who)
   const timer = useRef(0)
@@ -151,6 +198,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     // 同一浏览器开三个窗口时，状态互相同步
     const onStorage = (e: StorageEvent) => {
+      if (e.key === BOTS_KEY) setLocal(readBots())
       if (e.key !== KEY) return
       const next = load()
       live.current = next
@@ -178,6 +226,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 以存档为准：别的窗口可能刚写过，而同步事件还没到
     const now = read() ?? live.current
     const next = reduce(now, a)
+    // 新写的一稿记下后端的事件收到第几号，写作台靠它排先后
+    if (next !== now) for (const d of next.drafts) if (!now.drafts.some((x) => x.id === d.id)) d.after = last.current
     if (next === now) {
       commit(now)
       if (!quiet) notify('没有变化，可能已经在别的窗口处理过')
@@ -223,18 +273,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     else if (!job && next && who) start(AUTO[next], [{ type: 'auto', step: next }], undefined, next)
   }, [job, next, who, s.epoch, start])
   /* ---------- 真跑：接本机的 Codex ---------- */
-  const [agent, setAgent] = useState<api.Agent>('off')
+  const [agent, setAgent] = useState<api.Agent | null>(null)
   // 写明是推给谁的：换人的那一下，也不会露出上一个人私下的活
-  const [got, setGot] = useState<{ who: Role | null; events: Ev[]; lib: api.Library | null }>({ who, events: [], lib: null })
-  const mine = got.who === who
-  const events = useMemo(() => (mine ? got.events : []), [mine, got.events])
-  const lib = mine ? got.lib : null
-  const [waiting, setWaiting] = useState<{ who: Role; bot: BotId } | null>(null)
-  const asking = waiting?.who === who ? waiting!.bot : null
+  const [got, setGot] = useState<{ who: Role | null; events: Ev[]; lib: api.Library | null; bots: OwnBot[] | null }>({ who, events: [], lib: null, bots: null })
+  const fresh = got.who === who
+  const events = useMemo(() => (fresh ? got.events : []), [fresh, got.events])
+  const lib = fresh ? got.lib : null
+  const [asking, setAsking] = useState<{ key: string; text: string }[]>([])
   /** 事件收到第几号 */
   const last = useRef(0)
   useEffect(() => {
-    setGot({ who, events: [], lib: null })
+    setGot({ who, events: [], lib: null, bots: null })
+    setAgent(null)
     if (!who) return
     let stop = () => {}
     let wait = 0
@@ -244,14 +294,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const now = await api.hello(who)
       if (!on) return
       setAgent(now)
-      if (now === 'codex')
+      if (now !== 'off')
         stop = api.follow(who, last.current, (e) => { if (e.seq > last.current) { last.current = e.seq; setGot((x) => (x.who === who ? { ...x, events: [...x.events, e] } : x)) } }, () => { setAgent('off'); wait = window.setTimeout(() => void dial(true), 3000) })
       // 一开始就没开，就不再问；用着用着断了，隔几秒再问，通了从最后一号补齐
       else if (again) wait = window.setTimeout(() => void dial(true), 3000)
     }
     void dial(false)
-    return () => { on = false; stop(); clearTimeout(wait) }
+    // 去别处登录、填 key 回来，再问一次就变
+    const back = () => { if (document.visibilityState === 'visible') void api.hello(who).then((now) => on && setAgent((x) => (x && x !== 'off' && now !== 'off' ? now : x))) }
+    addEventListener('focus', back)
+    addEventListener('hashchange', back)
+    return () => { on = false; stop(); clearTimeout(wait); removeEventListener('focus', back); removeEventListener('hashchange', back) }
   }, [who])
+  const on = !!agent && agent !== 'off'
   // 做完一趟活，工具箱里可能多了东西
   const ended = events.findLast((e) => e.kind === 'end' || (e.kind === 'step' && e.data.mcp === 'toolbox'))?.seq
   const reload = useCallback(async () => {
@@ -259,25 +314,115 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const x = as && (await api.library(as))
     setGot((g) => (g.who === as ? { ...g, lib: x && 'skills' in x ? x : null } : g))
   }, [])
-  useEffect(() => { if (agent !== 'off') void reload() }, [agent, who, ended, reload])
+  useEffect(() => { if (on) void reload() }, [on, who, ended, reload])
   const then = useCallback(async (x: Promise<api.Got<object>>) => { const r = await x; if ('error' in r && r.error) notify(String(r.error)); void reload() }, [notify, reload])
   const flip = useCallback<Store['flip']>((what, x) => void then(api.flip(role, what, x)), [role, then])
   const allow = useCallback<Store['allow']>((id, yes) => void then(api.allow(role, id, yes)), [role, then])
-  const tell = useCallback<Store['tell']>(async (bot, text) => {
-    const after = last.current
-    if (bot === 'main') {
-      const r = await api.say(role, bot, text, publicMemory(live.current, bot))
-      return void act({ type: 'chat', as: role, bot, text, after, ...('run' in r ? { reply: r.ahead ? `收到，前面还有 ${r.ahead} 趟，排上了。` : '' } : { reply: `没发出去：${r.error}` }) })
+
+  /* ---------- 自己建的 Bot ---------- */
+  // 开了后端听后端的；没开就用存在浏览器里的。用着用着断了，名单先留着
+  const bots = useMemo(() => (fresh && got.bots ? got.bots : on || !agent ? [] : local.filter((b) => b.who === who && !b.off)), [fresh, got.bots, on, agent, local, who])
+  const offline = !on && !(fresh && got.bots)
+  const known = !!agent && (!on || !!(fresh && got.bots))
+  // 名字要在画之前就认得出来
+  useMemo(() => setOwnBots(bots), [bots])
+  const listed = events.findLast((e) => e.kind === 'bots')?.seq
+  const takeBots = useCallback((as: Role, x: api.Got<{ bots: OwnBot[] }>) => { if ('bots' in x && Array.isArray(x.bots)) setGot((g) => (g.who === as ? { ...g, bots: x.bots } : g)) }, [])
+  useEffect(() => { if (on && who) void api.bots(who).then((x) => takeBots(who, 'bots' in x ? x : { bots: [] })) }, [on, who, listed, takeBots])
+  const keepBots = useCallback((change: (list: OwnBot[]) => OwnBot[]) => {
+    const next = change(readBots())
+    try { localStorage.setItem(BOTS_KEY, JSON.stringify(next)) } catch { /* 无痕模式下不能存，这次打开还能用 */ }
+    setLocal(next)
+  }, [])
+  const makeBot = useCallback<Store['makeBot']>(async (x) => {
+    if (!offline && !on) return { error: '断开了，等一下再试' }
+    if (offline) {
+      const id = `b${Math.random().toString(16).slice(2, 10)}` as OwnId
+      keepBots((list) => [...list, { ...x, id, who: role, at: new Date().toISOString() }])
+      return { id }
     }
-    act({ type: 'chat', as: role, bot, text, reply: '', after })
-    setWaiting({ who: role, bot })
-    const r = await api.chat(role, bot, text)
-    setWaiting(null)
-    act({ type: 'heard', as: role, bot, after, text: 'error' in r ? `没回上来：${r.error}` : r.text || answer(bot, text, live.current, role) })
+    const r = await api.makeBot(role, x)
+    if ('error' in r) return r
+    takeBots(role, r)
+    return { id: r.id }
+  }, [on, offline, role, keepBots, takeBots])
+  const setBot = useCallback<Store['setBot']>(async (x) => {
+    if (offline) { keepBots((list) => list.map((b) => (b.id === x.id && b.who === role ? { ...b, ...x } : b))); return true }
+    const r = await api.setBot(role, x)
+    if ('error' in r) { notify(r.error); return false }
+    takeBots(role, r)
+    return true
+  }, [offline, role, keepBots, takeBots, notify])
+  const dropBot = useCallback<Store['dropBot']>((id) => {
+    if (offline) return keepBots((list) => list.map((b) => (b.id === id && b.who === role ? { ...b, off: true } : b)))
+    void api.dropBot(role, id).then((r) => ('error' in r ? notify(r.error) : takeBots(role, r)))
+  }, [offline, role, keepBots, takeBots, notify])
+
+  /* ---------- 录好的引言，和右边的稿子 ---------- */
+  const [tape, setTape] = useState<{ id: string; n: number } | null>(null)
+  const reels = useMemo(() => s.shows.filter((x) => x.by === who).map((show) => ({ show, events: reel(show, tape?.id === show.id ? tape.n : undefined) })), [s.shows, who, tape])
+  const what = s.shows.find((x) => x.id === tape?.id)?.what
+  useEffect(() => {
+    if (!tape || !what) return
+    if (tape.n >= lengthOf(what)) return setTape(null)
+    const id = setTimeout(() => setTape({ ...tape, n: tape.n + 1 }), gap(what, tape.n))
+    return () => clearTimeout(id)
+  }, [tape, what])
+  const paper = useMemo(() => (who ? paperOf(s, who, events, reels) : []), [s, who, events, reels])
+  const sheet = useRef(paper)
+  sheet.current = paper
+  const [view, setView] = useState<View>({})
+  useEffect(() => setView({}), [who, s.epoch])
+  const look = useCallback<Store['look']>((part, ver) => setView({ part, ver }), [])
+  // 哪个小节有了新的一稿，右边就翻到那里
+  const heads = paper.map((p) => `${p.name}\n${p.versions.length}`).join('\t')
+  const seen = useRef<{ who: Role | null; heads: string[] }>({ who: null, heads: [] })
+  useEffect(() => {
+    const list = heads ? heads.split('\t') : []
+    const had = seen.current
+    const now = list.find((x) => !had.heads.includes(x))
+    seen.current = { who, heads: list }
+    if (now && had.who === who) setView({ part: now.split('\n')[0] })
+  }, [heads, who])
+  // 「结果解读」有了 Codex 写的新一稿：记进故事线，张老师才能拿它定稿
+  useEffect(() => {
+    for (const v of paper.find((p) => p.name === RESULT)?.versions ?? []) {
+      if (!v.run || v.only || !events.some((e) => e.run === v.run && e.kind === 'end') || live.current.messages.find((m) => m.run === v.run)?.from !== who) continue
+      const segs = v.paras.flatMap((x, i) => (i ? ['\n\n', ...x.segs] : x.segs))
+      if (!live.current.drafts.some((d) => JSON.stringify(d.segs) === JSON.stringify(segs))) act({ type: 'keep', as: role, segs }, true)
+    }
+  }, [paper, events, who, role, act])
+  /** 说话时带上现在的稿子，和人正看着哪个小节 */
+  const now = useRef(view)
+  now.current = view
+  const withPaper = useCallback(() => {
+    const { draft, ids } = carry(sheet.current)
+    return { ids, more: { ...(draft.length && { draft }), part: now.current.part ?? sheet.current.at(-1)?.name ?? '' } }
+  }, [])
+  const playReel = useCallback<Store['playReel']>((bot, kind, thread, say) => {
+    const ids = sheet.current.filter((p) => p.name === '引言').flatMap((p) => nowOf(p).paras.map((x) => x.id))
+    act({ type: 'show', as: role, bot, what: kind, thread, say, t: Date.now(), at: clock(), after: last.current, paras: kind === 'edit' ? ids : [] })
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTape({ id: live.current.shows.at(-1)!.id, n: 1 })
   }, [act, role])
+  const tell = useCallback<Store['tell']>(async (bot, text, thread = '') => {
+    const ask = { key: talkKey(bot, thread), text }
+    const after = last.current
+    const { ids, more } = withPaper()
+    setAsking((x) => [...x, ask])
+    const r = await api.say(role, bot, text, { ...more, ...(thread && { thread }), ...(bot === 'main' && { memory: publicMemory(live.current, bot) }) })
+    setAsking((x) => x.filter((y) => y !== ask))
+    if ('error' in r) { notify(`没发出去：${r.error}`); return false }
+    act({ type: 'chat', as: role, bot, thread, text, after, at: clock(), run: r.run, paras: ids, reply: '' })
+    if (r.warn) notify(r.warn)
+    return true
+  }, [act, notify, role, withPaper])
+  const dropChat = useCallback<Store['dropChat']>((bot, id) => {
+    act({ type: 'chatDrop', as: role, bot, id, t: Date.now() })
+    if (on) void api.dropThread(role, bot, id).then((r) => 'error' in r && r.error && notify(String(r.error)))
+  }, [act, notify, on, role])
   const begin = useCallback<Store['begin']>(async (id, text) => {
     const bot = homeOf(role)
-    const r = agent === 'codex' ? await api.say(role, bot, text, publicMemory(live.current, bot)) : null
+    const r = agent === 'codex' ? await api.say(role, bot, text, { memory: publicMemory(live.current, bot) }, true) : null
     if (r && 'error' in r) return notify(`没派出去：${r.error}`)
     if (act({ type: 'startTask', as: role, id, run: r?.run })) notify('开工了，地图上多了一步')
   }, [act, agent, notify, role])
@@ -287,6 +432,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const r = await api.steer(role, key.slice(0, at), Number(key.slice(at + 1)), how, words)
     if ('error' in r) notify(r.error)
   }, [act, notify, role])
+
+  /* ---------- 资料、文件夹、登录 ---------- */
+  const files = useMemo(() => {
+    const all = new Map<string, TeamFile>()
+    for (const e of events) if (e.kind === 'file') { const d = e.data as unknown as TeamFile & { off?: boolean }; if (d.off) all.delete(d.id); else all.set(d.id, { ...d, at: when(e.at), src: `/api/file/${d.id}` }) }
+    return [...all.values()].reverse()
+  }, [events])
+  const share = useCallback<Store['share']>(async (list) => {
+    if (!on) return
+    for (const f of list) { const r = await api.share(role, f); if ('error' in r) return notify(`${f.name} 没存上：${r.error}`) }
+    notify(`${list.length > 1 ? `${list.length} 个文件` : list[0].name} 存进全组资料了，大家都看得到`)
+  }, [on, role, notify])
+  const dropFile = useCallback<Store['dropFile']>((id) => void api.dropFile(role, id).then((r) => 'error' in r && r.error && notify(String(r.error))), [role, notify])
+  const load_ = useCallback<Store['load']>(async (src, name) => { const f = await api.load(src, name); if (!f) notify('这个文件打不开了'); return f }, [notify])
+  const folders = useCallback<Store['folders']>(async (bot, thread, x) => {
+    const r = await (x ? api.setFolder(role, bot, thread, x) : api.folders(role, bot, thread))
+    if ('folders' in r) return r.folders
+    if (x) notify(r.error)
+    return null
+  }, [role, notify])
+  const login = useCallback(() => void api.login(role).then((r) => notify('error' in r && r.error ? String(r.error) : '登录页在浏览器里打开了')), [role, notify])
 
   const skip = useCallback(() => ending.current?.end(), [])
 
@@ -329,12 +495,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setJob(null)
     showSource(null)
     setPanel(null)
+    setTape(null)
     commit({ ...stateAt(stage), epoch: Date.now() })
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, signedIn: !!who, route, job, toast, source, panel, setPanel, act, play, skip, agent, events, asking, tell, begin, steer, lib, flip, allow, go, setRole, signOut, jump, notify, showSource }),
-    [s, role, who, route, job, toast, source, panel, act, play, skip, agent, events, asking, tell, begin, steer, lib, flip, allow, go, setRole, signOut, jump, notify],
+    () => ({ s, role, signedIn: !!who, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
+    [s, role, who, route, job, toast, source, panel, act, play, skip, agent, events, reels, tape, playReel, paper, view, look, bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

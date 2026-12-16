@@ -20,7 +20,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
-from .catalog import BUILT_IN, COLLECT, DISPATCH, INPUTS, MCP_OF, MERGE, WRITES
+from .catalog import BUILT_IN, INPUTS, MCP_OF, WRITES, inputs
 
 if TYPE_CHECKING:
     from ..agents.events import Log
@@ -33,7 +33,7 @@ class Pass:
     who: str                           # 替谁干活：pi / jia / yi
     tools: frozenset
     sub: int | None = None
-    # 只有本人看得到时才是 True：私下聊天，和从聊天里派出去的活。没公开的想法、私下的话、教 Bot 记的，只有这时能给。
+    # 只有本人看得到时才是 True：他跟自己的 Bot 说的，和从那里派出去的。没公开的想法、私下的话、教 Bot 记的，只有这时能给。
     # 公开的活大家都看得到过程，就算替本人干，也只能给大家都能看的
     private: bool = False
 
@@ -63,6 +63,7 @@ class Tools:
     receivers: dict[str, dict[str, Handler]] = field(default_factory=dict)
     waiting: dict[str, list[str]] = field(default_factory=dict)   # 哪趟活在等谁点头
     heard: dict[str, str] = field(default_factory=dict)           # 哪趟活里，人亲口说过什么。用来核对是不是人点名要的
+    bots: Callable[[str], dict[str, str]] = lambda who: {}        # 谁自己建了哪些 Bot，见 bots.Bots.known
     _passes: dict[str, Pass] = field(default_factory=dict)
     _count: int = 0
 
@@ -76,8 +77,9 @@ class Tools:
             return fn
         return put
 
-    def issue(self, p: Pass) -> str:
-        token = secrets.token_urlsafe(32)
+    def issue(self, p: Pass, token: str = "") -> str:
+        """带上原来的 token，就是同一张通行证换一趟活：会话还是那个会话，不用重新接"""
+        token = token or secrets.token_urlsafe(32)
         self._passes[token] = p
         return token
 
@@ -104,7 +106,7 @@ class Tools:
         """返回给 Agent 的话，和成没成"""
         start = perf_counter()
         self._count += 1
-        show = name not in (DISPATCH, COLLECT, MERGE)          # 派活、收活由 crew 自己记
+        show = name not in BUILT_IN and name != "run_code"     # 派活、收活、写稿由 crew 自己记，跑代码由 lab 记
         # 写进去、发出去的正文不记：教 Bot 记的、还没批准的消息，不能从过程里漏出来
         seen_args = {k: v for k, v in args.items() if k in ("to", "who")} if name in WRITES else args
         about = dict(id=self._count, tool=name, mcp=MCP_OF.get(name, ""), args=seen_args)
@@ -115,7 +117,7 @@ class Tools:
                 raise Refused("这个 Bot 不能用这个工具")
             if not (handler := self._handler(p, name)):
                 raise Refused("这个工具还没接上")
-            if bad := jsonschema.Draft202012Validator(INPUTS[name][1]).iter_errors(args):
+            if bad := jsonschema.Draft202012Validator(inputs(name, self.bots(p.who))[1]).iter_errors(args):
                 for e in bad:
                     raise Refused(f"参数不对，{'.'.join(map(str, e.absolute_path)) or '整体'}：{e.message}")
             if inspect.iscoroutinefunction(handler):
@@ -161,7 +163,8 @@ async def serve(tools: Tools, port: int = 0):
 
     async def list_tools(ctx, _params):
         p = who(ctx)
-        return types.ListToolsResult(tools=[types.Tool(name=t, description=INPUTS[t][0], input_schema=INPUTS[t][1]) for t in tools.visible(p)])
+        mine = tools.bots(p.who)
+        return types.ListToolsResult(tools=[types.Tool(name=t, description=what, input_schema=schema) for t in tools.visible(p) for what, schema in [inputs(t, mine)]])
 
     async def call_tool(ctx, params):
         text, ok = await tools.call(who(ctx), params.name, dict(params.arguments or {}))

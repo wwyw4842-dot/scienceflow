@@ -2,39 +2,36 @@
 
 名字和归属在 catalog.json，和前端是同一份，`frontend/tests/catalog.test.ts` 会核对。
 """
+import copy
 import json
 from pathlib import Path
 
 _DATA = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf8"))
 MCPS: dict = _DATA["mcps"]
-BOTS: dict = _DATA["bots"]
+BOTS: dict = _DATA["bots"]          # 固定的五个。自己建的见 backend/agents/bots.py
 WRITES = frozenset(_DATA["writes"])
 MCP_OF = {t: m for m, x in MCPS.items() for t in x["tools"]}
 PEOPLE = {"pi": "张老师", "jia": "甲", "yi": "乙"}
-OWNER = {"write": "jia", "stat": "yi", "gate": "pi"}     # 哪个 Bot 归谁。总管和检查 Bot 没有主人
+NAMES = {"main": "总管", "write": "写作 Bot", "stat": "统计 Bot", "check": "检查 Bot", "gate": "把关 Bot"}
+OWNER = {"write": "jia", "stat": "yi", "gate": "pi"}     # 哪个 Bot 归谁。总管和检查 Bot 没有主人，自己建的归建它的人
 
-# Bot 自带的，不归哪个 MCP，由 crew 接。开工是聊天用的，其余是组长用的，子 Agent 都用不了
+# Bot 自带的，不归哪个 MCP，由 crew 接。都是组长用的，子 Agent 用不了
 BUILT_IN = frozenset(_DATA["built_in"])
-START, DISPATCH, COLLECT, MERGE, PARAGRAPH = _DATA["built_in"]
+DISPATCH, COLLECT, MERGE, READ, PARAGRAPH, NOTE = _DATA["built_in"]
 
 
 def tools_of(bot: str) -> frozenset:
-    """这个 Bot 挂了的 MCP 里的全部工具"""
-    return frozenset(t for m in BOTS[bot] for t in MCPS[m]["tools"])
+    """这个 Bot 挂了的 MCP 里的全部工具。自己建的和写作 Bot 一样多"""
+    return frozenset(t for m in BOTS.get(bot, BOTS["write"]) for t in MCPS[m]["tools"])
 
 
 def for_lead(bot: str) -> frozenset:
-    return tools_of(bot) | BUILT_IN - {START} - (set() if bot == "write" else {PARAGRAPH})
+    return tools_of(bot) | BUILT_IN
 
 
 def for_sub(bot: str) -> frozenset:
     """子 Agent 只查不写，也不能找人、不能再往下派"""
     return tools_of(bot) - WRITES - frozenset(MCPS["messages"]["tools"])
-
-
-def for_chat(bot: str) -> frozenset:
-    """私下聊天：能查，能开工，能做技能、接 MCP、装插件"""
-    return for_sub(bot) | {START, *MCPS["toolbox"]["tools"]}
 
 
 def _obj(need: str = "", /, **props) -> dict:
@@ -53,7 +50,8 @@ _DRAFT = _s("哪一稿，比如 v1")
 _TEXT = _s("正文")
 _RESULT = _s("哪次计算的编号")
 _REF = _obj("ref", ref=_s("表里的数字，比如 t2.b"))
-_BOT = {"type": "string", "enum": sorted(BOTS)}
+_N = {"type": "integer", "minimum": 1}
+_PART = _s("哪个小节，比如“引言”。说不清就不填")
 _YES = {"type": "boolean"}
 _ASKED = {**_YES, "description": "人点名要的填 true，名字照人说的写。你自己找来的不填"}
 
@@ -91,19 +89,24 @@ INPUTS: dict[str, tuple[str, dict]] = {
     "send_message": ("发一条消息。没有批准记录会先去问人", _obj("to text", to=_s("发给谁"), text=_s("内容"))),
     "ask_person": ("出一张批准卡片，等人决定", _obj(
         "who does affects undo", who=_s("问谁"), does=_s("要做什么"), affects=_s("会影响什么"), undo=_s("能不能撤回"))),
-    START: (_about(START), _obj(
-        "bot line task", bot={**_BOT, "description": "交给谁。拿不准就交给总管 main"}, line=_s("给人看的一句话"),
-        task=_s("要做什么，把需要的材料和对方的原话都写上，单看这一段就能懂"))),
     DISPATCH: (_about(DISPATCH), _obj(
-        "why jobs", why=_s("为什么这样安排，一句话"),
-        jobs=_list(_obj("name do", name=_s("几个字的名字"), do=_s("做什么，给它需要的材料"), done=_s("怎样算做好"),
-                        bot={**_BOT, "description": "交给哪个 Bot 的小组。只有总管能填，不填就是自己的子 Agent"},
+        "why jobs", why=_s("打算怎么干，一句话，人看得到"),
+        jobs=_list(_obj("name do", name=_s("几个字的名字"), do=_s("做什么，一两句话，给它需要的材料"), done=_s("怎样算做好，一句话"),
+                        bot=_s("交给哪个 Bot 的小组。只有总管能填，不填就是自己的子 Agent"),
                         n={"type": "integer", "description": "让第几个接着改。新的活不填"}), "一件一条，互不影响的一起派"))),
     COLLECT: (_about(COLLECT), _obj(wait={"type": "number", "description": "最多等几秒，不填就是 50"})),
     MERGE: (_about(MERGE), _obj(
         "results", results=_list(_obj("n ok", n={"type": "integer", "description": "第几个"}, ok=_YES, why=_s("不能用的原因")), "一份一条"))),
+    READ: (_about(READ), _obj()),
     PARAGRAPH: (_about(PARAGRAPH), _obj(
-        "segs", segs=_list({"anyOf": [{"type": "string"}, _REF]}, "一段一段的，文字和引用交替。数字写 {\"ref\": \"t2.b\"}", minItems=1))),
+        "segs", segs=_list({"anyOf": [{"type": "string"}, _REF]}, "这一段的正文，文字和引用交替。只有表里的数字才写引用 {\"ref\": \"t2.b\"}", minItems=1),
+        n={**_N, "description": "换掉第几段。新写的不填"}, part=_PART)),
+    NOTE: (_about(NOTE), _obj("n text", n={**_N, "description": "第几段"}, text=_s("一句话，只说事，给人看"))),
+    "run_code": (_about("run_code"), _obj(
+        "title code", title={**_s("这一步做什么，几个字，给人看，比如“比三个模型”"), "maxLength": 30}, code=_s("Python 代码。表存成 CSV，图存成 PNG，文件名用中文，一看就懂"),
+        skill={**_s("照哪个技能做的，写技能名。没有就不填"), "maxLength": 40},
+        need=_list(_s("文件名"), "要用全组资料里的哪几个，会放进当前文件夹。当前文件夹里已经有的不用填"))),
+    "list_files": (_about("list_files"), _obj()),
     "save_skill": (_about("save_skill"), _obj(
         "name when body", name=_s("短名字，一看就知道做什么"), when={**_s("什么时候用，一句话"), "maxLength": 500},
         body={**_s("正文：分几步，每步做什么，怎样算做好。只写做法，不写私下的话，不写密钥"), "maxLength": 20000},
@@ -115,4 +118,18 @@ INPUTS: dict[str, tuple[str, dict]] = {
         key=_s("要用密钥的，只写引用名，SF_MCP_ 开头。不写密钥本身"), asked=_ASKED, replace={**_YES, "description": "换掉同名的那个"})),
     "add_plugin": (_about("add_plugin"), _obj(
         "name source why", name=_s("插件名"), source=_s("从哪里装：owner/repo、https 地址，或本机文件夹"), why=_s("装来做什么，一句话"), asked=_ASKED)),
+    "make_bot": (_about("make_bot"), _obj("name job", name=_s("名字，比如“引言写手”，最多 20 个字"), job=_s("一句话，它专门干什么"))),
 }
+
+
+def inputs(tool: str, mine: dict[str, str]) -> tuple[str, dict]:
+    """工具的说明和参数。mine：说话的人自己建的 Bot，编号 → 名字和干什么。能交给哪些 Bot，按人不同"""
+    what, schema = INPUTS[tool]
+    if tool != DISPATCH:
+        return what, schema
+    schema = copy.deepcopy(schema)
+    bot = schema["properties"]["jobs"]["items"]["properties"]["bot"]
+    bot["enum"] = [*BOTS, *mine]
+    if mine:
+        bot["description"] += "。后面这几个是他自己建的，别人不知道，名字不要写进派活的话里：" + "；".join(f"{k} 是{v}" for k, v in mine.items())
+    return what, schema

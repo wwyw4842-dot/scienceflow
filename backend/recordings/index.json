@@ -1,0 +1,4 @@
+[
+  { "file": "intro", "said": ["引言", "数字", "绿色"] },
+  { "file": "intro-second", "said": ["第\\s*[二2]\\s*段"], "draft": ["印染"] }
+]

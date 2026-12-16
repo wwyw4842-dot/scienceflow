@@ -1,15 +1,18 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { BOTS, isBot } from '../domain/bots'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { botOf, isBot } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { num } from '../domain/stats'
 import type { NumRef, Party, Role, Seg } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 
+/** 自己建的 Bot 用自己的颜色 */
+export const tint = (who: Party) => (isBot(who) && botOf(who).color ? ({ '--c': botOf(who).color } as CSSProperties) : undefined)
+
 /** 人是圆的，Bot 是方的 */
-export function Avatar({ who, size }: { who: Party; size?: 'sm' | 'lg' }) {
+export function Avatar({ who, size, mark }: { who: Party; size?: 'sm' | 'lg'; /** 子 Agent：组长的颜色，写它自己名字的第一个字 */ mark?: string }) {
   const bot = isBot(who)
-  return <span className={`av ${bot ? 'bot' : 'man'} a-${who} ${size ?? ''}`} aria-hidden="true">{bot ? BOTS[who].mark : MEMBERS[who].mark}</span>
+  return <span className={`av ${bot ? `bot${mark ? ' sub-av' : ''}` : 'man'} a-${who} ${size ?? ''}`} style={tint(who)} aria-hidden="true">{mark ?? (bot ? botOf(who).mark : MEMBERS[who].mark)}</span>
 }
 
 /** 原话逐字显示：不截断、不改写，也不补标点 */
@@ -122,4 +125,18 @@ export function Markdown({ text, onSkill }: { text: string; onSkill?: (name: str
     i++
   }
   return <div className="md">{out}</div>
+}
+
+const bold = (t: string) => t.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? <b key={i}>{x}</b> : x))
+/** Bot 说的话：分条的排成一条一条，别的照原样换行 */
+export function Words({ text }: { text: string }) {
+  const parts: { li: boolean; lines: string[] }[] = []
+  for (const l of text.split('\n')) {
+    const li = /^\s*(?:[-*•]|\d+[.、])\s+/.test(l)
+    if (!li && !l.trim()) { parts.push({ li: false, lines: [] }); continue }
+    const last = parts.at(-1)
+    if (last && last.li === li && last.lines.length) last.lines.push(l)
+    else parts.push({ li, lines: [l] })
+  }
+  return <div className="words spoke">{parts.filter((x) => x.lines.length).map((x, i) => (x.li ? <ul key={i}>{x.lines.map((l, k) => <li key={k}>{bold(l.replace(/^\s*(?:[-*•])\s+/, ''))}</li>)}</ul> : <p key={i}>{bold(x.lines.join('\n'))}</p>))}</div>
 }

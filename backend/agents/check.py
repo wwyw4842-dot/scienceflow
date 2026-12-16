@@ -17,7 +17,7 @@ from ..tools.catalog import for_sub
 from . import Log, Order, lock, prompts
 from .chats import Chats
 from .codex import Codex, NotReady, Turn
-from .crew import Crew
+from .crew import Crew, said
 
 SECRET = secrets.token_hex(8)     # 每次不一样，不可能是它猜的
 
@@ -29,7 +29,7 @@ def example_tools(log: Log) -> Tools:
     @tools.on("read_memory")
     def read_memory(p: Pass) -> Answer:
         words = {"jia": "甲的原话：结论要写得鲜明，别写成“可能”。", "yi": "乙的原话：先别下结论。"}[p.who]
-        if p.private:   # 只有私下聊天时，才能给没公开的想法和私下教的
+        if p.private:   # 只有本人看得到时，才能给没公开的想法和私下教的
             words += "还有一个没公开的想法：想看看融资约束。"
         return Answer(words, line="读到 1 条", source="课题记忆")
 
@@ -144,7 +144,10 @@ async def whole(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     end = next((e.data for e in log.of(write) if e.kind == "end"), {})
     say("总管一轮做到底，自己交给了写作 Bot", out["ok"] and bool(write), out["line"])
     say("写作 Bot 派了子 Agent，都收回来了", kinds.count("spawn") >= 2 and kinds.count("handin") >= 2 and not end.get("missing"), str(kinds))
-    say("正文里的数字都是引用", any(isinstance(s, dict) for s in end.get("segs") or []) and not end.get("warn"), str(end.get("segs")))
+    segs = [s for e in events if e.kind == "para" for s in e.data.get("segs", [])]
+    say("正文里的数字都是引用", any(isinstance(s, dict) for s in segs) and not end.get("warn"), str(segs))
+    told = " ".join(str(e.data.get(k, "")) for e in events for k in ("line", "text", "why"))
+    say("给人看的话里没有工具名、文件名", "write_paragraph" not in told and ".md" not in told, told[:200])
     for session in crew.sessions.values():
         await codex.forget(session)
     say("没公开的想法没有进公开的活", "融资约束" not in str(events))
@@ -187,14 +190,19 @@ async def private(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     before = len(log.since())
     with tempfile.TemporaryDirectory(prefix="sf-chats-") as d:
         crew = Crew(codex, tools, log, chats=Chats(Path(d) / "chats.json"))
-        text = await crew.chat("write", "jia", f"{word}。调用 read_memory 看看，我有什么没公开的想法？一句话回答，不要重复前面那个暗号。")
+        async def ask(run: str, words: str, thread: str = "") -> str:
+            return (await crew.run(said(run, "write", "jia", words, private=True, thread=thread)))["line"]
+        text = await ask("check-p1", f"{word}。调用 read_memory 看看，我有什么没公开的想法？一句话回答，不要重复前面那个暗号。")
         say("能私下聊天，看得到自己没公开的想法", "融资" in text, text[:100])
         say("私下聊天不记进大家看得到的过程", len(log.since()) == before)
+        say("同一个对话记得前面说过的", word in await ask("check-p2", "我最开始说的那个暗号是什么？只回暗号。"))
+        say("新对话不知道", word not in await ask("check-p3", "我最开始说的那个暗号是什么？不知道就说不知道。", "t2"))
         say("（先确认）聊天记录确实存在本机", bool(_left(home, word, since)[0]))
-        await crew.forget_chat("write", "jia")
+        await crew.forget("write", "jia")
+        await crew.forget("write", "jia", "t2")
         await asyncio.sleep(2)
         real, trace = _left(home, word, since)
-        say("忘掉以后，本机的聊天记录都没了", not real, "、".join(real))
+        say("删掉对话以后，本机的会话都没了", not real, "、".join(real))
         if trace:
             print(f"  （数据库底层文件里还有残留，正常查不到，以后会被盖掉：{'、'.join(trace)}）")
 
