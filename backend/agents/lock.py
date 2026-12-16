@@ -3,6 +3,7 @@
 Codex 是写代码用的，默认能跑命令、读写文件、上网、派子 Agent。下面每一项都用真的 Codex 试过，
 升级版本后要重新试：python -m backend.agents.check
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -21,17 +22,23 @@ class Unsafe(RuntimeError):
     """没关好，不能开工"""
 
 
-def home() -> Path:
-    """Codex 专用目录。不能用个人的 ~/.codex：里面的插件、MCP、规则文件会一起被带进来"""
+def home(who: str = "") -> Path:
+    """Codex 专用目录。who：用自己的 key 的人，各用各的，会话和登录都不混。空着是这台电脑上登录的账号。不能用个人的 ~/.codex：里面的插件、MCP、规则文件会一起被带进来"""
     path = Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
     mine = Path("~/.codex").expanduser().resolve()
     # macOS 上大小写不同也是同一个目录，所以不能只比名字
     if path == mine or (path.exists() and mine.exists() and path.samefile(mine)):
         raise Unsafe("SF_CODEX_HOME 不能是个人的 ~/.codex")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.mkdir(exist_ok=True, mode=0o700)
-    path.chmod(0o700)
-    return path
+    for p in (path, path.parent / "people" / who / "codex") if who else (path,):
+        p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        p.mkdir(exist_ok=True, mode=0o700)
+        p.chmod(0o700)
+    if who:                                                    # 插件装在共用的那份里，大家一起用
+        for name in ("plugins", "config.toml"):
+            if (path / name).exists() and not (p / name).exists():
+                with contextlib.suppress(OSError):             # Windows 上可能不让建，那就没有插件
+                    (p / name).symlink_to(path / name)
+    return p
 
 
 def write(path: Path, text: str) -> None:
@@ -66,7 +73,7 @@ def base(codex_home: Path) -> dict[str, str]:
     """
     own = codex_home.parent / "home"
     own.mkdir(parents=True, exist_ok=True, mode=0o700)
-    keep = {k: os.environ[k] for k in ("PATH", "HTTPS_PROXY", "NO_PROXY") if os.environ.get(k)}
+    keep = {k: os.environ[k] for k in ("PATH", "HTTPS_PROXY", "NO_PROXY", "CODEX_PATH") if os.environ.get(k)}
     # 下载过的适配器还放在原来的地方，不用再下一遍
     return {**keep, "HOME": str(own), "CODEX_HOME": str(codex_home), "npm_config_cache": os.environ.get("npm_config_cache") or str(Path.home() / ".npm")}
 

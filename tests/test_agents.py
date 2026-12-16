@@ -18,11 +18,11 @@ sys.path.insert(0, str(ROOT))
 from backend.agents import Desk, Failed, Log, Order, Threaded, lock, prompts  # noqa: E402
 from backend.agents.chats import Chats  # noqa: E402
 from backend.agents.codex import Codex, Kit, NotReady, Turn  # noqa: E402
-from backend.agents.crew import WAIT, Crew  # noqa: E402
+from backend.agents.crew import WAIT, Crew, said  # noqa: E402
 from backend.agents.replay import Replay  # noqa: E402
 from backend.tools import Answer, Pass, Tools, serve  # noqa: E402
-from backend.tools.catalog import BOTS, BUILT_IN, INPUTS, MCP_OF, WRITES, for_chat, for_lead, for_sub  # noqa: E402
-from backend.tools.paper import no_source  # noqa: E402
+from backend.tools.catalog import BOTS, BUILT_IN, INPUTS, MCP_OF, WRITES, for_lead, for_sub, inputs  # noqa: E402
+from backend.tools.paper import Draft, no_source  # noqa: E402
 
 FAKE = f"{sys.executable} {ROOT / 'tests/fake_acp.py'}"
 
@@ -40,7 +40,7 @@ class Script:
 
     def __init__(self, tools, plan=(), segs=None, subs=None):
         self.tools, self.plan, self.segs, self.subs = tools, list(plan), segs, subs or {}
-        self.who, self.heard, self.stops, self.kits, self.running = {}, [], [], {}, {}
+        self.who, self.heard, self.stops, self.kits, self.running, self.tokens = {}, [], [], {}, {}, {}
         self.steer_ok, self.silent, self.bad_opens, self.most = False, False, 0, 0
         self.free = asyncio.Event()                          # 放行说了 wait 的那些
         self.gone, self.key, self.plugins = asyncio.Event(), None, {}
@@ -51,14 +51,14 @@ class Script:
             self.bad_opens -= 1
             raise NotReady("开不了", broken=False)
         sid = f"s{len(self.who) + 1}"
-        self.who[sid], self.kits[sid] = p, kit
+        self.who[sid], self.kits[sid], self.tokens[sid] = p, kit, token
         return sid
 
     async def resume(self, sid, instructions, token, kit=Kit()):
-        self.who[sid], self.kits[sid] = self.tools.find(f"Bearer {token}"), kit
+        self.who[sid], self.kits[sid], self.tokens[sid] = self.tools.find(f"Bearer {token}"), kit, token
 
-    async def ask(self, sid, words, moved=None):
-        p = self.who[sid]
+    async def ask(self, sid, words, moved=None, tell=lambda text: None):
+        p = self.who[sid] = self.tools.find(f"Bearer {self.tokens[sid]}")     # 同一个会话，这次是哪趟活
         self.heard.append((p.run, p.sub, words))
         if moved and not self.silent:
             moved.set()
@@ -74,9 +74,6 @@ class Script:
             del self.running[sid]
 
     async def act(self, sid, p, words):
-        if p.run.startswith("chat-"):
-            text, _ = await self.tools.call(p, "read_memory", {})
-            return Turn("end_turn", f"{sid}：{text}")
         if p.sub is None:
             return await self.lead(p, words)
         act = self.subs.get(p.sub, "查到了")
@@ -150,7 +147,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         return [e.data for e in self.log.of(run, who) if e.kind == kind]
 
     def crew(self, **more):
-        args = {k: more.pop(k) for k in ("limit", "first", "guard", "check", "at_once", "per_bot", "toolbox", "start") if k in more}
+        args = {k: more.pop(k) for k in ("limit", "first", "guard", "check", "at_once", "per_bot", "toolbox") if k in more}
         self.agent = Script(self.tools, **more)
         return Crew(self.agent, self.tools, self.log, chats=self.chats, **args)
 
@@ -219,13 +216,32 @@ class EventsTest(Base):
         one = Log(path)
         one.only("r7", "jia")
         one.add("r7", "start", line="想看看融资约束")
-        one.add("chat-yi-stat", "use", tool="x")
         two = Log(path)
         self.assertEqual((two.close_open_runs(), two.events[-1].to, two.new_run()), (["r7"], "jia", "r8"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        two.forget("r7")
-        self.assertNotIn("融资约束", path.read_text())
-        self.assertEqual([e.seq for e in Log(path).events], [1, 2, 3], "序号不变")
+
+    def test_remembers_which_talk_it_belongs_to(self):
+        path = self.tmp / "log.jsonl"
+        one = Log(path)
+        one.only("r7", "jia", "t-2")
+        one.add("r7", "start")
+        two = Log(path)
+        two.close_open_runs()
+        self.assertEqual([e.thread for e in two.events], ["t-2", "t-2"])
+
+    def test_recording_leaves_this_computer_out(self):
+        log, me = Log(), Path.home().name
+        log.only("r1", "jia", "t")
+        log.add("r1", "start", line="旧的一次")
+        log.add("r1", "start", line=f"看 /Users/{me}/papers/a.csv，写信给 {me}@example.com", words="密码：hunter2hunter2，~/x/y")
+        log.add("r1/1.1", "para", n=1, segs=["正文。", {"ref": "t2.b"}])
+        log.add("r11", "start", line="别的活")
+        log.save("r1", self.tmp / "x.jsonl", "jia")
+        text = (self.tmp / "x.jsonl").read_text()
+        self.assertEqual([json.loads(x)["run"] for x in text.splitlines()], ["r1", "r1/1.1"], "连下面的一起存，别的不要")
+        for bad in (me, "example.com", "hunter2", "papers", "~/x", "旧的一次", '"to": "jia"'):
+            self.assertNotIn(bad, text)
+        self.assertIn('{"ref": "t2.b"}', text)
 
     def test_unknown_kind(self):
         with self.assertRaises(ValueError):
@@ -244,9 +260,15 @@ class CatalogTest(unittest.TestCase):
             self.assertFalse(for_sub(bot) & (WRITES | BUILT_IN | {"draft_handoff", "send_message", "ask_person"}), bot)
             self.assertLess(for_sub(bot), for_lead(bot))
             self.assertLessEqual({"dispatch", "collect", "merge_results", "save_skill", "add_mcp", "add_plugin"}, for_lead(bot))
-            self.assertNotIn("start_work", for_lead(bot))
-        self.assertIn("write_paragraph", for_lead("write"))
-        self.assertNotIn("write_paragraph", for_lead("stat"))
+            self.assertLessEqual({"read_draft", "write_paragraph", "note_paragraph", "make_bot"}, for_lead(bot), "组长都能写")
+        self.assertEqual(for_lead("b123456"), for_lead("write"), "自己建的和写作 Bot 一样多")
+
+    def test_whom_to_hand_to_depends_on_the_person(self):
+        pick = lambda mine: inputs("dispatch", mine)[1]["properties"]["jobs"]["items"]["properties"]["bot"]  # noqa: E731
+        self.assertEqual(pick({})["enum"], [*BOTS])
+        self.assertEqual(pick({"b123456": "“引言写手”，写引言"})["enum"], [*BOTS, "b123456"])
+        self.assertIn("引言写手", pick({"b123456": "“引言写手”，写引言"})["description"])
+        self.assertNotIn("b123456", str(INPUTS), "不能记到大家共用的那份里")
 
     def test_numbers_without_a_source(self):
         self.assertEqual(no_source(["在 1% 水平上显著，95% 置信区间不含零，系数为", {"ref": "t2.b"}]), "")
@@ -346,7 +368,8 @@ class CrewTest(Base):
     async def test_whole_run_in_one_go(self):
         crew = self.crew(plan=jobs("规范", "文献", "表"), segs=["系数为", {"ref": "t2.b"}])
         out = await crew.run(order())
-        self.assertEqual(out, {"ok": True, "line": "写好了", "segs": ["系数为", {"ref": "t2.b"}], "missing": [], "waiting": "", "warn": ""})
+        self.assertEqual(out, {"ok": True, "line": "写好了", "paras": [{"n": 1, "part": "草稿"}], "missing": [], "waiting": "", "warn": ""})
+        self.assertEqual(self.data("para"), [{"n": 1, "how": "add", "part": "草稿", "segs": ["系数为", {"ref": "t2.b"}]}])
         k = self.kinds()
         self.assertEqual(k[:5], ["start", "plan", "spawn", "spawn", "spawn"])
         self.assertEqual((k.count("handin"), k.count("accept"), k[-1]), (3, 0, "end"))
@@ -448,11 +471,11 @@ class CrewTest(Base):
                 (["系数为", {"ref": "t2.b"}], lambda segs: None, "")):
             run = f"r{len(self.log.events)}"
             out = await self.crew(segs=segs, **({"check": check} if check else {})).run(order(run))
-            self.assertEqual((out["ok"], out["segs"], out["warn"]), (True, segs, warn))
-            self.assertEqual((self.data("step", run)[0]["ok"], self.data("step", run)[0].get("warn", "")), (True, warn))
+            self.assertEqual((out["ok"], self.data("para", run)[0]["segs"], out["warn"]), (True, segs, warn))
+            self.assertEqual(self.data("para", run)[0].get("warn", ""), warn)
             self.assertIn(warn, self.agent.said)
 
-    async def test_every_draft_is_kept(self):
+    async def test_what_was_written_is_kept(self):
         crew = self.crew()
 
         async def lead(p, words):
@@ -461,8 +484,8 @@ class CrewTest(Base):
             return Turn("max_tokens", "")
         self.agent.lead = lead
         out = await crew.run(order())
-        self.assertEqual((out["ok"], out["segs"]), (False, ["第二稿"]), "后面没做完，写好的也不丢")
-        self.assertEqual([d["args"]["segs"] for d in self.data("use")], [["第一稿"], ["第二稿"]])
+        self.assertEqual((out["ok"], [p["n"] for p in out["paras"]]), (False, [1, 2]), "后面没做完，写好的也不丢")
+        self.assertEqual([d["segs"] for d in self.data("para")], [["第一稿"], ["第二稿"]])
 
     async def test_slow_is_fine_silent_is_not(self):
         slow = self.crew(first=0.03)
@@ -695,7 +718,8 @@ class BossTest(Base):
         self.assertLess(order_.index(("r1/1.1", "end")), order_.index(("r1/4.1", "start")), "看完结果才派第三个")
         self.assertIn("run_regression", seen["r1/1.1", None][1], "统计 Bot 用的是它自己的工具")
         self.assertNotIn("run_regression", seen["r1", 3][1])
-        self.assertEqual(self.agent.batches[1][0]["交的"], {"line": "write 做完了", "segs": ["系数为", {"ref": "t3.b1"}]})
+        self.assertEqual(self.agent.batches[1][0]["交的"], {"line": "write 做完了", "paras": [{"n": 1, "part": "草稿"}]})
+        self.assertEqual((out["paras"], self.data("para", "r1/4.1")[0]["segs"]), ([{"n": 1, "part": "草稿"}], ["系数为", {"ref": "t3.b1"}]), "总管那一趟也写明写了哪几段")
         self.assertEqual(next(d for d in self.data("handin") if d.get("child") == "r1/4.1")["text"], "write 做完了")
         self.assertEqual((self.tools._passes, self.tools.receivers, self.tools.heard), ({}, {}, {}))
 
@@ -716,7 +740,8 @@ class BossTest(Base):
         crew = self.boss(jobs("写一段", bot="write"), [{"name": "写一段", "do": "短一点", "n": 1}])
         await crew.run(order(bot="main"))
         self.assertEqual([d["child"] for d in self.data("spawn")], ["r1/1.1", "r1/1.2"])
-        self.assertIn("t3.b1", next(w for run, _, w in self.agent.heard if run == "r1/1.2"), "看得到上次写的")
+        self.assertIn("write 做完了", next(w for run, _, w in self.agent.heard if run == "r1/1.2"), "看得到上次交的")
+        self.assertEqual([self.data("para", f"r1/1.{i}")[0]["n"] for i in (1, 2)], [1, 2], "稿子是同一份，段号接着排")
 
     async def test_stopping_one_stops_the_whole_run_below_it(self):
         crew = self.boss(jobs("补检验", bot="stat"), subs={1: ["wait", "换了样本"]})
@@ -767,70 +792,178 @@ class BossTest(Base):
         crew = self.crew(plan=jobs("规范"), subs={1: "wait"}, per_bot=2)
         runs = [asyncio.create_task(crew.run(order(f"m{i}", "main"))) for i in range(5)]
         await until(lambda: len(self.subs_running()) == 5)
-        self.assertEqual(crew.ahead("main"), 0)
+        self.assertEqual(crew.ahead(order(bot="main")), 0)
         ahead = []
         for i in range(4):
-            ahead.append(crew.ahead("write"))
+            ahead.append(crew.ahead(order()))
             runs.append(asyncio.create_task(crew.run(order(f"w{i}"))))
             await asyncio.sleep(0.01)
         self.assertEqual((ahead, [len(self.kinds(f"w{i}")) > 0 for i in range(4)]), ([0, 0, 1, 2], [True, True, False, False]))
         self.agent.free.set()
         await asyncio.wait_for(asyncio.gather(*runs), 1)
-        self.assertEqual((self.kinds("w3")[-1], crew.ahead("write")), ("end", 0))
+        self.assertEqual((self.kinds("w3")[-1], crew.ahead(order())), ("end", 0))
+
+
+class DraftTest(Base):
+    """稿子：一段一段交，改哪段只动哪段"""
+
+    def draft(self, *texts, part="引言"):
+        return Draft.of([{"n": i + 1, "text": t, "part": part} for i, t in enumerate(texts)], part)
+
+    async def write(self, draft, *calls, **more):
+        """组长照着调几次工具，返回页面收到的"""
+        crew, self.got = self.crew(**more), []
+
+        async def lead(p, words):
+            for tool, args in calls:
+                self.got.append(await self.tools.call(p, tool, args))
+            return Turn("end_turn", "好")
+        self.agent.lead = lead
+        self.out = await crew.run(order(draft=draft))
+        return self.data("para")
+
+    async def test_change_one_leave_the_rest(self):
+        d = self.draft("一", "二", "三")
+        got = await self.write(d, ("read_draft", {}), ("write_paragraph", {"segs": ["新的二"], "n": 2}), ("read_draft", {}))
+        self.assertEqual(got, [{"n": 2, "how": "set", "part": "引言", "segs": ["新的二"]}])
+        self.assertEqual([[x["正文"] for x in json.loads(self.got[i][0])["稿子"]] for i in (0, 2)], [["一", "二", "三"], ["一", "新的二", "三"]])
+        self.assertEqual((self.out["paras"], self.kinds()), ([{"n": 2, "part": "引言"}], ["start", "para", "end"]))
+
+    async def test_blank_lines_make_paragraphs_and_numbers_stay(self):
+        d = self.draft("一", "二", "三")
+        got = await self.write(d, ("write_paragraph", {"segs": ["新二\n\n系数为", {"ref": "t2.b"}, "。\n \n尾巴"], "n": 2}), ("write_paragraph", {"segs": ["再改三"], "n": 3}),
+                               ("write_paragraph", {"segs": ["四"]}), ("write_paragraph", {"segs": ["再改新写的"], "n": 4}))
+        self.assertEqual([(x["n"], x["how"], x.get("after"), x["segs"]) for x in got], [
+            (2, "set", None, ["新二"]), (4, "add", 2, ["系数为", {"ref": "t2.b"}, "。"]), (5, "add", 4, ["尾巴"]),
+            (3, "set", None, ["再改三"]), (6, "add", None, ["四"]), (4, "set", None, ["再改新写的"])])
+        self.assertEqual([x["n"] for x in d.rows], [1, 2, 4, 5, 3, 6])
+
+    async def test_always_taken_unless_empty(self):
+        got = await self.write(Draft(), ("write_paragraph", {"segs": ["有 3 家"], "n": 9}), ("write_paragraph", {"segs": ["  "]}), ("write_paragraph", {"segs": ["结尾"], "part": "结论"}))
+        self.assertEqual([(x["n"], x["how"], x["part"], x.get("warn")) for x in got], [(1, "add", "草稿", "没有出处：3"), (2, "add", "结论", None)])
+        self.assertEqual([ok for _, ok in self.got], [True, False, True])
+
+    async def test_a_word_beside_a_paragraph(self):
+        got = await self.write(self.draft("一", "二"), ("note_paragraph", {"n": 2, "text": "这句没有出处"}), ("note_paragraph", {"n": 5, "text": "x"}))
+        self.assertEqual((got, self.got[1]), ([{"n": 2, "how": "note", "part": "引言", "warn": "这句没有出处"}], ("稿子里没有第 5 段", False)))
+        self.assertEqual(self.out["paras"], [], "只贴一句，不算写了稿")
+
+    def test_too_long_is_cut_and_said(self):
+        d = Draft.of([{"n": i + 1, "text": "长" * 4001 if i == 2 else "短"} for i in range(45)])
+        seen = d.read()
+        self.assertEqual((len(seen["稿子"]), len(seen["稿子"][2]["正文"]), seen["注意"]), (40, 4000, "稿子太长，只带了前 40 段，一共 45 段；第 3 段太长，只带了前 4000 字"))
+        self.assertEqual(d.write(["新的"])[0]["n"], 46, "没带上的那几段，编号也不能占")
+        for bad in ([{"n": 1}], [{"n": "1", "text": "x"}], [{"n": 0, "text": "x"}], [{"n": 1, "text": "x"}] * 2, ["x"]):
+            with self.assertRaises(ValueError, msg=bad):
+                Draft.of(bad)
+
+    def test_second_means_second_in_that_part(self):
+        d = Draft.of([{"n": 1, "text": "一", "part": "引言"}, {"n": 2, "text": "二", "part": "结果"}, {"n": 3, "text": "三", "part": "结果"}], "结果")
+        self.assertEqual([(x["n"], x["小节"], x["小节里第几段"]) for x in d.read()["稿子"]], [(1, "引言", 1), (2, "结果", 1), (3, "结果", 2)])
+        self.assertEqual(d.read()["人现在看着"], "结果")
+
+
+class PlainTest(unittest.TestCase):
+    """给人看的话里，不能有工具名、文件名和内部规矩"""
+
+    def test_what_leaked_in_the_first_real_run(self):
+        for bad in ("已通过 `write_paragraph` 另存新稿，尚未复核。", "已通过write_paragraph另存。", "若能读取 memory.md 和四个锚点，附相关原文。", "只向总管交，不转派。", "用 `collect` 收了。"):
+            self.assertEqual(prompts.plain(f"引言写好了。{bad}还缺出处。"), "引言写好了。还缺出处。", bad)
+        self.assertEqual(prompts.plain("引言写好了。\n\n---\n\n已通过 `write_paragraph` 另存。"), "引言写好了。")
+
+    def test_ordinary_words_are_left_alone(self):
+        for fine in ("We collect data from 3,400 firms.", "用 Stata 跑的，见 https://example.com/a。", "向总管说一声。", "第一行\n\n- 第二行；第三行"):
+            self.assertEqual(prompts.plain(fine), fine)
+
+    def test_the_rules_say_so(self):
+        for bot in BOTS:
+            told = prompts.lead(bot, "jia", talk=True)
+            for word in ("不自动返工", "鲜明就写鲜明", "不编文献，不编数字", "一分钟左右", "一句话说打算怎么干"):
+                self.assertIn(word, told.replace("不因为检查的话自动返工", "不自动返工"), bot)
 
 
 class ChatTest(Base):
+    """人跟 Bot 说话：同一个对话接着聊，不同的对话互不知道"""
+
+    def setUp(self):
+        super().setUp()
+        self.tools.on("read_memory")(lambda p: Answer(f"{p.who} 的{'私事' if p.private else '公事'}"))
+
+    def crew(self, **more):
+        crew = super().crew(**more)
+
+        async def lead(p, words):
+            sid = next(s for s in self.agent.running if self.agent.who[s] is p)
+            return Turn("end_turn", f"{sid}：{(await self.tools.call(p, 'read_memory', {}))[0]}")
+        self.agent.lead = lead
+        return crew
+
+    async def ask(self, crew, who, words, bot="write", thread="", private=True):
+        return (await crew.run(said(self.log.new_run(), bot, who, words, private=private, thread=thread)))["line"]
+
     async def test_private_and_per_person(self):
-        self.tools.on("read_memory")(lambda p: Answer(f"{p.who} 的原话"))
         crew = self.crew()
-        jia, yi = await crew.chat("write", "jia", "我有个想法"), await crew.chat("write", "yi", "在吗")
-        self.assertEqual((jia, yi), ("s1：jia 的原话", "s2：yi 的原话"))
-        self.assertEqual(await crew.chat("write", "jia", "继续"), "s1：jia 的原话")
-        self.assertEqual((self.log.since(), {e.run for e in self.log.since(0, "jia")}), ([], {"chat-jia-write"}), "用了什么工具，只有本人看得到")
-        await crew.forget_chat("write", "jia")
-        self.assertEqual((self.agent.stops, len(self.tools._passes)), (["忘掉 s1"], 1))
-        self.assertEqual((self.chats.of("jia", "write"), self.chats.of("yi", "write")), ([], ["s2"]))
-        self.assertFalse(any(e.data for e in self.log.since(0, "jia")), "忘掉以后，用过什么也抹掉")
-        crew.close()
-        self.assertEqual(self.tools._passes, {})
+        self.assertEqual([await self.ask(crew, *x) for x in (("jia", "我有个想法"), ("yi", "在吗"), ("jia", "继续"))], ["s1：jia 的私事", "s2：yi 的私事", "s1：jia 的私事"])
+        self.assertEqual((self.log.since(), {e.run for e in self.log.since(0, "jia")}), ([], {"r1", "r3"}))
+        self.assertEqual(self.data("start", "r1", "jia")[0]["words"], "我有个想法")
+        self.assertEqual(self.tools._passes, {}, "说完就收回")
+        await crew.forget("write", "jia")
+        self.assertEqual((self.agent.stops, self.chats.of("jia", "write"), self.chats.of("yi", "write")), (["忘掉 s1"], [], ["s2"]))
 
-    async def test_chat_can_start_work_but_not_write_or_hand_out(self):
-        self.assertEqual(for_chat("main") - for_sub("main"), {"start_work", "save_skill", "add_mcp", "add_plugin"})
-        for bot in BOTS:
-            self.assertFalse(for_chat(bot) & {"dispatch", "collect", "write_paragraph", "send_message", "remember"}, bot)
+    async def test_public_and_private_words_never_share_a_session(self):
+        crew = self.crew()
+        got = [await self.ask(crew, "jia", "话", "main", private=p) for p in (True, False, True, False)]
+        self.assertEqual(got, ["s1：jia 的私事", "s2：jia 的公事"] * 2)
+        self.assertEqual((self.chats.of("jia", "main"), self.chats.of("jia", "main=")), (["s1"], ["s2"]))
 
-    async def chat_starts(self, crew, task="写一段", bot="main"):
-        async def act(sid, p, words):
-            text, _ = await self.tools.call(p, "start_work", {"bot": bot, "line": "写一段", "task": task})
-            return Turn("end_turn", text)
-        real = self.agent.act
-        self.agent.act = lambda sid, p, words: (act if p.run.startswith("chat-") else real)(sid, p, words)
-        return await crew.chat("main", "jia", "想看看融资约束")
+    async def test_each_talk_has_its_own_session(self):
+        crew = self.crew()
+        got = [await self.ask(crew, "jia", "话", "main", t, False) for t in ("", "t2", "", "t2")]
+        self.assertEqual([x[:2] for x in got], ["s1", "s2", "s1", "s2"])
+        self.assertEqual([e.thread for e in self.log.since() if e.kind == "start"], ["", "t2", "", "t2"])
+        await crew.forget("main", "jia", "t2")
+        self.assertEqual((self.agent.stops, self.chats.of("jia", "main=")), (["忘掉 s2"], ["s1"]), "只删那一个对话的")
 
-    async def test_work_from_a_chat_is_for_that_person_only(self):
-        orders = []
-        crew = self.crew(plan=jobs("查一下融资约束", bot="stat"), start=lambda o: orders.append(o) or 0)
-        self.assertIn("开工了，编号 r1", await self.chat_starts(crew, "查融资约束"))
-        (o,) = orders
-        self.assertEqual((o.who, o.by, o.only, o.chat, o.bot), ("jia", "jia", "jia", "main", "main"))
-        real = self.agent.lead
+    async def test_two_talks_at_once_one_talk_in_turn(self):
+        crew = self.crew(subs={1: "wait"})
+
+        async def lead(p, words):
+            await self.agent.use(p, "dispatch", why="x", jobs=jobs(words))
+            got = await self.agent.collect(p)
+            return Turn("end_turn", f"{words}：{got[0]['交的']}")
+        self.agent.lead = lead
+        talks = [said(f"r{i}", "main", "jia", w, private=False, thread=t) for i, (w, t) in enumerate((("一", ""), ("二", "t2"), ("三", "")), 1)]
+        self.assertEqual([crew.ahead(o) for o in talks], [0, 0, 0])
+        tasks = [asyncio.create_task(crew.run(o)) for o in talks]
+        await until(lambda: len(self.subs_running()) == 2)
+        self.assertEqual((crew.ahead(talks[2]), crew.ahead(talks[1]), self.kinds("r3")), (2, 1, []), "同一个对话排着，别的对话照做")
+        self.agent.free.set()
+        self.assertEqual([x["line"] for x in await asyncio.wait_for(asyncio.gather(*tasks), 1)], ["一：等到了", "二：等到了", "三：等到了"])
+
+    async def test_work_from_a_private_talk_is_for_that_person_only(self):
+        crew = self.crew()
 
         async def lead(p, words):
             self.assertTrue(p.private, "只有本人看得到的活，才能用他私下的东西")
-            return await real(p, words) if p.bot == "main" else Turn("end_turn", "融资约束不显著")
+            if p.bot == "main":
+                await self.agent.use(p, "dispatch", why="查", jobs=jobs("查一下融资约束", bot="stat"))
+                await self.agent.collect(p)
+            return Turn("end_turn", "融资约束不显著")
         self.agent.lead = lead
-        await crew.run(o)
-        self.assertEqual({e.run for e in self.log.since(0, "jia")}, {"chat-jia-main", "r1", "r1/1.1"})
+        await self.ask(crew, "jia", "想看看融资约束", "main")
+        self.assertEqual({e.run for e in self.log.since(0, "jia")}, {"r1", "r1/1.1"})
         for who in ("yi", "pi", ""):
             self.assertEqual(([*self.log.since(0, who)], self.log.of("r1", who), self.log.of("r1/1.1", who)), ([], [], []), who)
         with self.assertRaisesRegex(ValueError, "只给本人看"):
             self.log.save("r1", self.tmp / "x.jsonl")
-        self.assertEqual(len(self.chats.of("jia", "main+")), 2, "忘掉聊天时，这两个会话也要删")
-        await crew.forget_chat("main", "jia")
-        self.assertEqual((sorted(self.agent.stops), self.chats.of("jia", "main+")), (["忘掉 s1", "忘掉 s2", "忘掉 s3"], []))
+        self.assertEqual(len(self.chats.of("jia", "main+")), 1, "删对话时，派出去的会话也要删")
+        await crew.forget("main", "jia")
+        self.assertEqual((sorted(self.agent.stops), self.chats.of("jia", "main+")), (["忘掉 s1", "忘掉 s2"], []))
 
     async def test_steering_a_queued_private_run_leaks_nothing(self):
-        crew = self.crew(subs={1: "wait"}, plan=jobs("规范"), per_bot=1)
+        crew = self.crew(subs={1: "wait"}, per_bot=1)
+        self.agent.lead = lambda p, words: Script.lead(self.agent, p, words)
+        self.agent.plan = jobs("规范")
         first = asyncio.create_task(crew.run(order("w1")))
         await until(self.subs_running)
         second = asyncio.create_task(crew.run(order("w2", only="jia")))
@@ -840,34 +973,42 @@ class ChatTest(Base):
         self.agent.free.set()
         await asyncio.wait_for(asyncio.gather(first, second), 1)
 
-    async def test_new_mcp_is_there_next_time_same_chat(self):
+    async def test_new_mcp_is_there_next_time_same_talk(self):
         kits = [Kit(("a",)), Kit(("a",)), Kit(("a",), ({"name": "lit", "url": "http://x"},), frozenset({"lit"}))]
-        crew = self.crew(toolbox=mock.Mock(kit=lambda who, private: kits[0]))
+        crew = self.crew(toolbox=mock.Mock(kit=lambda who, private, bot: kits[0]))
         for words in ("一", "二", "三"):
-            await crew.chat("write", "jia", words)
+            await self.ask(crew, "jia", words)
             self.assertEqual(self.agent.kits["s1"], kits.pop(0))
-        self.assertEqual((len(self.agent.who), len(self.tools._passes)), (1, 1), "还是原来那段聊天")
+        self.assertEqual(len(self.agent.who), 1, "还是原来那段聊天")
 
     async def test_picks_up_after_restart(self):
-        self.tools.on("read_memory")(lambda p: Answer("记得"))
-        await self.crew().chat("write", "jia", "在吗")
+        for t in ("", "t2"):
+            await self.ask(self.crew(), "jia", "在吗", thread=t)
         again = self.crew()                                  # 新的进程、新的 Crew，编号从文件里来
-        self.assertEqual(await again.chat("write", "jia", "继续"), "s1：记得")
+        self.assertEqual(self.chats.of("jia", "write/t2"), ["s1"])
+        self.assertEqual((await self.ask(again, "jia", "继续", thread="t2"), self.chats.of("jia", "write/t2")), ("s1：jia 的私事", ["s1"]))
+
+    async def test_says_what_it_is_about_to_do(self):
+        crew = self.crew()
+
+        async def ask(sid, words, moved=None, tell=None):
+            moved.set()
+            tell("我先想两条思路，再写。用 `dispatch` 派。")
+            tell("用 write_paragraph 交")
+            return Turn("end_turn", "好")
+        self.agent.ask = ask
+        await self.ask(crew, "jia", "写引言")
+        self.assertEqual((self.kinds(who="jia"), self.data("talk", who="jia")), (["start", "talk", "end"], [{"text": "我先想两条思路，再写。"}]))
 
     async def test_failed_forget_can_be_tried_again(self):
         self.chats.add("jia", "write", "s8")
         crew = self.crew()
         ok, self.agent.forget = self.agent.forget, mock.AsyncMock(side_effect=NotReady("忙", broken=False))
         with self.assertRaisesRegex(Failed, "还没删掉"):
-            await crew.forget_chat("write", "jia")
+            await crew.forget("write", "jia")
         self.agent.forget = ok
-        await crew.forget_chat("write", "jia")
+        await crew.forget("write", "jia")
         self.assertEqual((self.agent.stops, self.chats.of("jia", "write")), (["忘掉 s8"], []))
-
-    async def test_offline_says_nothing(self):
-        with mock.patch.dict(os.environ, {"SF_CODEX_HOME": str(self.tmp / "codex")}):
-            async with Desk(self.tools, self.log, "/tmp", mode="replay", chats=self.chats) as d:
-                self.assertIsNone(await d.chat("write", "jia", "在吗"))
 
 
 class LockTest(unittest.TestCase):
@@ -1006,7 +1147,7 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
             with self.assertLogs("backend.agents.codex", "WARNING") as logs, self.assertRaises(NotReady) as got:
                 await c.open("x", "t")
             self.assertTrue(got.exception.broken)
-            self.assertIn("codex login", logs.output[0])
+            self.assertIn("还没登录", logs.output[0])
             self.assertNotIn(str(self.home), str(got.exception))
         with self.assertRaises(NotReady):
             async with Codex("http://x", command="/no/such/program", home=self.home):
@@ -1065,7 +1206,7 @@ class DeskTest(Base):
             os.environ.pop("SF_AGENT", None)
             async with Desk(self.tools, self.log, self.dir, pace=0) as d:
                 out = await d.run(order(recording="v1"))
-                self.assertIsNone(d._now)
+                self.assertEqual(d._now, {})
         self.assertEqual((out["ok"], out["line"]), (True, "写好了"))
         self.assertEqual(self.kinds(), ["start", "plan", "spawn", "spawn", "handin", "handin", "accept", "accept", "end"])
         self.assertTrue(all(e.data["recorded"] for e in self.log.events) and out["recorded"])
@@ -1076,57 +1217,77 @@ class DeskTest(Base):
             async with self.desk() as d:
                 self.assertTrue((await d.run(order(recording="v1")))["ok"])
                 out = await d.run(order("r2", recording="没有这份"))
-        self.assertEqual((out["ok"], out["segs"], self.kinds("r2")), (False, None, ["start", "end"]))
+        self.assertEqual((out["ok"], out["paras"], self.kinds("r2")), (False, [], ["start", "end"]))
 
     async def test_falls_back_when_not_logged_in(self):
         with self.assertLogs("backend.agents", "WARNING"):
             async with self.desk(flags="no-login") as d:
                 self.assertTrue((await d.run(order(recording="v1")))["ok"])
-                self.assertFalse(d._now.fresh, "下一趟重新起")
+                self.assertFalse(d._now[""].fresh, "下一趟重新起")
         self.assertEqual((self.kinds().count("start"), self.tools._passes), (1, {}))
+
+    async def ask(self, d, bot, who, words, thread=""):
+        """说一句，等它答。没接上 Codex 就是空的"""
+        out = await d.run(said(self.log.new_run(), bot, who, words, private=True, thread=thread))
+        return None if out["line"].startswith("没有录制过") else out["line"]
 
     async def test_two_at_once_start_only_one_codex(self):
         os.environ["SF_ACP_COMMAND"] = "/no/such/program"
         with self.assertLogs("backend.agents", "WARNING"):
             async with self.desk() as d:
                 os.environ["SF_ACP_COMMAND"] = FAKE
-                a, b = await asyncio.gather(d.chat("write", "jia", "甲"), d.chat("stat", "yi", "乙"))
+                a, b = await asyncio.gather(self.ask(d, "write", "jia", "甲"), self.ask(d, "stat", "yi", "乙"))
                 self.assertEqual((a, b), ("收到：甲", "收到：乙"))
                 pids = {self.chats_of(d, *x)[0].split("-")[0] for x in (("jia", "write"), ("yi", "stat"))}
                 self.assertEqual(len(pids), 1)
 
     async def test_same_number_twice_is_refused_even_while_starting(self):
         async with self.desk("codex") as d:
-            d._now.bad = True                                # 逼它重新起一套，这时两个请求一起来
+            d._now[""].bad = True                                # 逼它重新起一套，这时两个请求一起来
             got = await asyncio.gather(*(d.run(order(bot=b)) for b in ("write", "stat")), return_exceptions=True)
         self.assertEqual(sum(isinstance(x, ValueError) for x in got), 1, got)
         self.assertEqual(self.kinds().count("start"), 1)
 
     def chats_of(self, d, who, bot):
-        return d._crew_args["chats"].of(who, bot)
+        return [x for whose in dict.fromkeys(("", who)) for x in d.chats(whose).of(who, bot)]
 
     async def test_one_bad_answer_does_not_disturb_others(self):
         with self.assertLogs("backend.agents", "WARNING"):
             async with self.desk() as d:
-                yi = asyncio.create_task(d.chat("stat", "yi", "wait"))
+                yi = asyncio.create_task(self.ask(d, "stat", "yi", "wait"))
                 await asyncio.sleep(0.3)
-                now = d._now
-                self.assertIsNone(await d.chat("write", "jia", "oops"))
-                self.assertIs(d._now, now)
+                now = d._now[""]
+                self.assertIsNone(await self.ask(d, "write", "jia", "oops"))
+                self.assertIs(d._now[""], now)
                 self.assertFalse(yi.done())
                 await now.crew.agent.say(self.chats_of(d, "yi", "stat")[0], "还在")
                 self.assertEqual(await asyncio.wait_for(yi, 2), "还在")
 
-    async def test_ready_says_whether_it_can_really_run(self):
+    async def test_says_the_truth_about_being_connected(self):
         async with self.desk("replay") as d:
-            self.assertFalse(await d.ready())
+            self.assertEqual(await d.state(), "replay")
+        auth = self.home / "auth.json"
+        async with self.desk() as d:
+            self.assertEqual(await d.state(), "login")
+            old = d._now[""]
+            auth.write_text("{}")
+            self.assertEqual(await d.state(), "codex", "登录了，不用重启")
+            self.assertIsNot(d._now[""], old, "登录之前起的那一套不能再用")
+            auth.unlink()
+            self.assertEqual(await d.state(), "login")
+            with mock.patch.dict(os.environ, {"CODEX_API_KEY": "sk-test-000000000000000NEWK"}):
+                self.assertEqual(await d.state(), "codex", "有 key 也行")
         with self.assertLogs("backend.agents", "WARNING"):
+            auth.write_text("过期的")
             async with self.desk(flags="no-login") as d:
-                self.assertTrue(await d.ready())
                 await d.run(order(recording="v1"))
-                self.assertFalse(await d.ready(), "没登录")
-                with mock.patch.dict(os.environ, {"CODEX_API_KEY": "sk-test-000000000000000NEWK"}):
-                    self.assertTrue(await d.ready(), "换了 key，再试")
+                self.assertEqual(await d.state(), "login", "登录文件在，但是 Codex 说没登录")
+                os.utime(auth, (1, 1))
+                self.assertEqual(await d.state(), "codex", "重新登录过，再试")
+        with self.assertLogs("backend.agents", "WARNING"):
+            os.environ["SF_ACP_COMMAND"] = "/no/such/program"
+            async with self.desk() as d:
+                self.assertEqual(await d.state(), "replay", "Codex 起不来")
 
     async def test_background_work_is_stopped_on_the_way_out(self):
         async with self.desk() as d:
@@ -1137,54 +1298,119 @@ class DeskTest(Base):
     async def test_restarts_right_after_it_died(self):
         with self.assertLogs("backend.agents", "WARNING"):
             async with self.desk() as d:
-                self.assertEqual(await d.chat("write", "jia", "在吗"), "收到：在吗")
-                old = d._now
-                self.assertIsNone(await d.chat("write", "jia", "die"))
-                self.assertEqual(await d.chat("write", "jia", "还在吗"), "收到：还在吗", "马上就是新的，接着原来的会话")
-                self.assertIsNot(d._now, old)
+                self.assertEqual(await self.ask(d, "write", "jia", "在吗"), "收到：在吗")
+                old = d._now[""]
+                self.assertIsNone(await self.ask(d, "write", "jia", "die"))
+                self.assertEqual(await self.ask(d, "write", "jia", "还在吗"), "收到：还在吗", "马上就是新的，接着原来的会话")
+                self.assertIsNot(d._now[""], old)
                 self.assertEqual(len(self.chats_of(d, "jia", "write")), 1)
                 await asyncio.sleep(0.2)
                 self.assertTrue(old.closed)
 
-    async def test_new_key_takes_effect_without_cutting_anyone_off(self):
+    async def test_each_person_has_their_own_codex(self):
         async with self.desk() as d:
-            yi = asyncio.create_task(d.chat("stat", "yi", "wait"))
+            yi = asyncio.create_task(self.ask(d, "stat", "yi", "wait"))
             await asyncio.sleep(0.3)
-            old = d._now
-            with mock.patch.dict(os.environ, {"CODEX_API_KEY": "sk-test-000000000000000NEWK"}):
-                self.assertIn("NEWK", await d.chat("write", "jia", "env"))
-                self.assertIsNot(d._now, old)
-                self.assertFalse(yi.done() or old.closed)
-                await old.crew.agent.say(self.chats_of(d, "yi", "stat")[0], "说完了")
-                self.assertEqual(await asyncio.wait_for(yi, 2), "说完了")
-                self.assertTrue(old.closed, "没人用了就关掉")
+            shared = d._now[""]
+            lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"key": "sk-test-000000000000000NEWK"}))
+            await self.ask(d, "write", "jia", "在吗")
+            own = d._now["jia"]
+            env = json.loads((await own.crew.agent.ask(self.chats_of(d, "jia", "write")[0], "env")).text)
+            self.assertEqual((env["CODEX_API_KEY"], Path(env["CODEX_HOME"])), ("sk-test-000000000000000NEWK", lock.home("jia")), "用自己的 key，会话存在自己那里")
+            self.assertFalse(yi.done(), "不打断别人")
+            await shared.crew.agent.say(self.chats_of(d, "yi", "stat")[0], "说完了")
+            self.assertEqual(await asyncio.wait_for(yi, 2), "说完了")
+            self.assertEqual(set(d._now), {"", "jia"})
+            await d.forget("write", "jia")
+            self.assertEqual(self.chats_of(d, "jia", "write"), [])
 
     async def test_forget_works_after_restart_and_says_so_when_it_cannot(self):
         async with self.desk() as d:
-            await d.chat("write", "jia", "秘密")
+            await self.ask(d, "write", "jia", "秘密")
             sid = self.chats_of(d, "jia", "write")[0]
         async with self.desk(flags="busy") as d:
             with self.assertLogs("backend.agents", "WARNING"), self.assertRaisesRegex(Failed, "还没删掉"):
-                await d.forget_chat("write", "jia")
+                await d.forget("write", "jia")
         async with self.desk("replay") as d:
             with self.assertRaisesRegex(Failed, "还没删掉"):
-                await d.forget_chat("write", "jia")
+                await d.forget("write", "jia")
         os.environ["SF_ACP_COMMAND"] = FAKE
         async with self.desk() as d:
-            await d.forget_chat("write", "jia")
-            await d.forget_chat("write", "jia")
+            await d.forget("write", "jia")
+            await d.forget("write", "jia")
         self.assertEqual((self.home / "deleted").read_text().split(), [sid])
         self.assertEqual((self.home.parent / "chats.json").stat().st_mode & 0o777, 0o600)
 
     async def test_cannot_pick_up_then_forget_both(self):
         async with self.desk() as d:
-            await d.chat("write", "jia", "一")
+            await self.ask(d, "write", "jia", "一")
         with self.assertLogs("backend.agents", "WARNING"):
             async with self.desk(flags="no-resume") as d:
-                self.assertEqual(await d.chat("write", "jia", "二"), "收到：二")
+                self.assertEqual(await self.ask(d, "write", "jia", "二"), "收到：二")
                 self.assertEqual(len(self.chats_of(d, "jia", "write")), 2)
-                await d.forget_chat("write", "jia")
+                await d.forget("write", "jia")
         self.assertEqual(len((self.home / "deleted").read_text().split()), 2)
+
+    async def test_two_talks_remember_their_own_even_after_restart(self):
+        async with self.desk() as d:
+            await asyncio.gather(self.ask(d, "main", "jia", "引言"), self.ask(d, "main", "jia", "综述", "t2"))
+            for thread, knows in (("", "引言"), ("t2", "综述"), ("t3", "")):
+                self.assertEqual(await self.ask(d, "main", "jia", "记得", thread), f"听过 {knows}".strip())
+        async with self.desk() as d:
+            self.assertIn("引言", await self.ask(d, "main", "jia", "记得"))
+            got = await self.ask(d, "main", "jia", "记得", "t2")
+            self.assertEqual(("综述" in got, "引言" in got), (True, False))
+
+    async def test_dropping_a_talk_stops_what_it_is_doing(self):
+        async with self.desk() as d:
+            await d.tell("write", "jia", "等 60", True, "t2")
+            await d.tell("write", "jia", "等 60", True)
+            await until(lambda: self.chats_of(d, "jia", "write/t2") and self.kinds("r1", "jia") == self.kinds("r2", "jia") == ["start"])
+            await asyncio.sleep(0.2)
+            await asyncio.wait_for(d.forget("write", "jia", "t2"), 5)
+            self.assertEqual((self.kinds("r1", "jia")[-1], self.kinds("r2", "jia"), self.chats_of(d, "jia", "write/t2")), ("end", ["start"], []))
+
+    async def test_records_when_asked(self):
+        with mock.patch.dict(os.environ, {"SF_RECORD": "1"}):
+            async with self.desk() as d:
+                await d.run(said("r5", "write", "jia", '用 write_paragraph {"segs": ["第一段"], "part": "引言"}', private=True))
+        path = self.home.parent / "recordings/r5.jsonl"
+        self.assertEqual([json.loads(x)["kind"] for x in path.read_text().splitlines()], ["start", "para", "end"])
+
+    async def test_the_right_recording_for_what_was_said(self):
+        async with Desk(self.tools, self.log, ROOT / "backend/recordings", mode="replay", pace=0) as d:
+            out = await d.run(said("r1", "b123456", "jia", "写一段数字经济和绿色创新的引言", private=True, thread="t2"))
+            paras = [e for e in self.log.of("r1", "jia") if e.kind == "para"]
+            self.assertEqual((out["ok"], out["recorded"], out["paras"]), (True, True, [{"n": 1, "part": "引言"}, {"n": 2, "part": "引言"}]))
+            self.assertTrue(all(e.thread == "t2" and e.to == "jia" for e in self.log.events))
+            self.assertTrue(all(e.data.get("recorded") for e in self.log.events))
+            rows = [{"n": 1, "text": "别的", "part": "结果"}, *({"n": i + 2, "text": e.data["segs"][0], "part": "引言"} for i, e in enumerate(paras))]
+            out = await d.run(said("r2", "b123456", "jia", "第二段太平，写鲜明一点", private=True, draft=Draft.of(rows)))
+            (para,) = self.data("para", "r2", "jia")
+            self.assertEqual((para["n"], para["how"], out["paras"]), (3, "set", [{"n": 3, "part": "引言"}]), "前面还有别的小节，段号也对得上")
+            for words, draft in (("第二段太平", Draft()), ("写一段碳税的引言", Draft())):
+                self.assertFalse((await d.run(said(self.log.new_run(), "main", "jia", words, private=False, draft=draft)))["ok"], "没录过的照实说")
+
+    async def test_recording_with_another_bot_below(self):
+        rec = Log()
+        rec.add("r2", "start", line="写")
+        rec.add("r2", "spawn", 3, name="写一段", bot="write", child="r2/3.1")
+        rec.add("r2/3.1", "start", bot="write")
+        rec.add("r2/3.1", "para", n=1, how="add", part="引言", segs=["一"])
+        rec.add("r2/3.1", "end", ok=True, line="好", paras=[{"n": 1, "part": "引言"}])
+        rec.add("r2", "handin", 3, text="好", child="r2/3.1")
+        rec.add("r2", "end", ok=True, line="好了", paras=[{"n": 1, "part": "引言"}])
+        rec.save("r2", self.dir / "boss.jsonl")
+        r = Replay(self.dir, self.log, pace=0.02)
+        task = asyncio.create_task(r.run(order("r9", recording="boss", only="jia", draft=Draft.of([{"n": 1, "text": "有了", "part": "引言"}]))))
+        await until(lambda: self.kinds("r9/3.1", "jia"))
+        await r.stop("r9/3.1", 0, "jia")
+        await asyncio.sleep(0.08)
+        self.assertNotIn("end", self.kinds("r9/3.1", "jia"))
+        await r.go("r9/3.1", 0, "jia")
+        out = await asyncio.wait_for(task, 2)
+        self.assertEqual((self.kinds("r9/3.1", "jia"), self.data("para", "r9/3.1", "jia")[0]["n"], out["paras"]), (["start", "para", "end"], 2, [{"n": 2, "part": "引言"}]))
+        self.assertEqual((self.data("handin", "r9", "jia")[0]["child"], self.log.since(0, "yi")), ("r9/3.1", []))
 
     async def test_stuck_tool_does_not_hold_up_closing(self):
         async def stuck(p):
@@ -1265,8 +1491,16 @@ class ThreadedTest(unittest.TestCase):
             bridge = Threaded(lambda: Desk(Tools(log), log, ROOT / "backend/recordings", mode="codex", pace=0))
             try:
                 with ThreadPoolExecutor(4) as pool:
-                    got = [*pool.map(lambda i: bridge.call("chat", "write", "jia", f"第 {i} 句"), range(6))]
-                self.assertEqual(sorted(got), [f"收到：第 {i} 句" for i in range(6)])
+                    got = [*pool.map(lambda i: bridge.call("tell", "write", "jia", f"第 {i} 句", True), range(6))]
+                self.assertEqual(sorted(x["run"] for x in got), [f"r{i}" for i in range(1, 7)])
+                said_, stream = [], bridge.events("jia", quiet=5)
+                for e in stream:
+                    if e.kind == "end":
+                        said_.append(e.data["line"])
+                    if len(said_) == 6:
+                        break
+                stream.close()
+                self.assertEqual(sorted(said_), [f"收到：第 {i} 句" for i in range(6)])
                 with self.assertRaises(Failed):
                     bridge.call("stop", "没有这趟", 1, "jia")
                 with self.assertRaises(ValueError):
@@ -1280,7 +1514,8 @@ class ThreadedTest(unittest.TestCase):
         try:
             out = bridge.start(order(recording="example")).result(10)
             self.assertTrue(out["ok"])
-            self.assertTrue(any(isinstance(s, dict) for s in out["segs"]))
+            para = next(e for e in log.events if e.kind == "para")
+            self.assertTrue(any(isinstance(s, dict) for s in para.data["segs"]))
             kinds, stream = [], bridge.events("jia", after=1, quiet=0.2)
             for e in stream:
                 if e is None:

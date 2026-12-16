@@ -34,8 +34,8 @@ class Threaded:
         return self._do(self.desk.run(order))
 
     def call(self, name: str, *args):
-        """别的动作，等它回来：bridge.call("stop", run, 2, "yi")、bridge.call("chat", "write", "jia", "在吗")"""
-        if name not in ("stop", "go", "say", "chat", "forget_chat"):
+        """别的动作，等它回来：bridge.call("stop", run, 2, "yi")、bridge.call("tell", "write", "jia", "在吗", True)"""
+        if name not in ("tell", "stop", "go", "say", "forget"):
             raise ValueError(f"没有这个动作：{name}")
         return self._do(getattr(self.desk, name)(*args)).result()
 

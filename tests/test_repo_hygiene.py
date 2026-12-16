@@ -15,7 +15,7 @@ class RepoHygieneTests(unittest.TestCase):
             cwd=ROOT,
         ).decode().split("\0")
         names = {"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"}
-        tracked = {p for p in entries if p and Path(p).name in names}
+        tracked = {p for p in entries if p and Path(p).name in names and not p.startswith("codex/")}   # codex/ 里是别人的源码
         self.assertEqual(tracked, {"AGENTS.md", "CLAUDE.md"})
         self.assertEqual((ROOT / "CLAUDE.md").read_text(encoding="utf-8").strip(), "@AGENTS.md")
 
@@ -26,7 +26,7 @@ class RepoHygieneTests(unittest.TestCase):
     def test_intent_cards_frontmatter_paths_exist_when_present(self) -> None:
         intent_files = [
             p for p in ROOT.rglob("*INTENT.md")
-            if ".git" not in p.parts and ".venv" not in p.parts
+            if ".git" not in p.parts and ".venv" not in p.parts and "codex" != p.relative_to(ROOT).parts[0]
         ]
         for card in intent_files:
             text = card.read_text(encoding="utf-8")

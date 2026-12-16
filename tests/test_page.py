@@ -35,6 +35,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         p.start()
         self.addCleanup(p.stop)
         os.environ.pop("CODEX_API_KEY", None)
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex/auth.json").write_text("{}")          # 当作登录过了
 
     @asynccontextmanager
     async def open(self):
@@ -84,31 +86,105 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             bots = {e["run"]: e["data"]["bot"] for e in got if e["kind"] == "start"}
             self.assertEqual(bots, {"r1": "main", "r1/1.1": "stat", "r1/2.1": "check", "r1/3.1": "write"})
             write = next(e["data"] for e in got if e["run"] == "r1/3.1" and e["kind"] == "end")
-            self.assertEqual((write["ok"], write["segs"], write["warn"]), (True, ["系数是 3"], "没有出处：3"))
+            para = next(e["data"] for e in got if e["kind"] == "para")
+            self.assertEqual((write["ok"], write["paras"], write["warn"]), (True, [{"n": 1, "part": "草稿"}], "没有出处：3"))
+            self.assertEqual((para["segs"], para["warn"], got[-1]["data"]["paras"]), (["系数是 3"], "没有出处：3", write["paras"]))
             self.assertEqual((got[-1]["data"]["ok"], got[-1]["data"]["missing"]), (True, []))
             # 断线以后从收到的地方补齐，浏览器自己带上的序号优先
             for more in (dict(after=5), dict(after=1, headers={"last-event-id": "5"})):
                 self.assertEqual((await self.events("yi", lambda got: True, **more))[0]["seq"], 6)
 
-    async def test_chat_is_private_and_the_result_comes_back(self):
+    async def test_chat_is_private_and_remembers(self):
         async with self.open():
-            said = await self.post("chat", "jia", bot="main", text=use("start_work", bot="write", line="看融资约束", task=use("dispatch", why="查", jobs=[{"name": "融资约束", "do": "查"}]) + "\n" + use("collect")))
-            self.assertIn("开工了，编号 r1", said["text"])
+            work = use("dispatch", why="查", jobs=[{"name": "融资约束", "do": "查", "bot": "write"}]) + "\n" + use("collect")
+            self.assertEqual(await self.post("chat", "jia", bot="main", text=work), {"run": "r1", "ahead": 0})
             mine = await self.events("jia", self.ended("r1"))
-            self.assertEqual({e["to"] for e in mine}, {"jia"})
-            start = next(e["data"] for e in mine if e["kind"] == "start")
-            self.assertEqual((start["chat"], start["bot"], start["line"]), ("main", "write", "看融资约束"))
-            self.assertIn("r1（看融资约束）做完了", (await self.post("chat", "jia", bot="main", text="怎么样了"))["text"])
-            self.assertNotIn("r1（", (await self.post("chat", "jia", bot="main", text="好"))["text"], "只说一次")
+            self.assertEqual(({e["to"] for e in mine}, {e["run"] for e in mine}), ({"jia"}, {"r1", "r1/1.1"}))
+            await self.post("chat", "jia", bot="main", text="记得")
+            self.assertIn("融资约束", (await self.events("jia", self.ended("r2")))[-1]["data"]["line"], "接着上一句往下聊")
             await self.post("say", "yi", bot="check", text="查一下")          # 大家都看得到的一趟，给别人垫底
             for who in ("yi", "pi"):
-                got = await self.events(who, self.ended("r2"))
-                self.assertEqual({e["run"] for e in got}, {"r2"}, who)
+                got = await self.events(who, self.ended("r3"))
+                self.assertEqual({e["run"] for e in got}, {"r3"}, who)
                 self.assertNotIn("融资约束", str(got))
                 await self.post("steer", who, 404, run="r1", n=0, how="stop")
         async with self.open():                                              # 重启以后也一样
-            self.assertEqual({e["run"] for e in await self.events("pi", self.ended("r2"))}, {"r2"})
-            self.assertEqual((await self.post("say", "pi", bot="gate", text="看看"))["run"], "r3", "编号接着往下")
+            self.assertEqual({e["run"] for e in await self.events("pi", self.ended("r3"))}, {"r3"})
+            self.assertEqual((await self.post("say", "pi", bot="gate", text="看看"))["run"], "r4", "编号接着往下")
+
+    async def test_several_talks_with_the_boss(self):
+        async with self.open():
+            await self.post("say", "jia", bot="main", text="说 先写引言\n等 1\n" + use("write_paragraph", segs=["一"], part="引言"))
+            await self.post("say", "jia", bot="main", text="说 先写综述\n" + use("write_paragraph", segs=["综述"], part="综述"), thread="t-2")
+            got = await self.events("yi", lambda got: all(self.ended(r)(got) for r in ("r1", "r2")))
+            order = [(e["run"], e["kind"]) for e in got]
+            self.assertLess(order.index(("r2", "end")), order.index(("r1", "end")), "一个在干活，另一个照样能做")
+            self.assertEqual({(e["run"], e["thread"]) for e in got}, {("r1", ""), ("r2", "t-2")})
+            self.assertEqual([e["data"]["segs"] for e in got if e["kind"] == "para" and e["run"] == "r2"], [["综述"]])
+        async with self.open():                                              # 重启以后两个都接得上，也不串
+            await self.post("say", "jia", bot="main", text="记得")
+            await self.post("say", "jia", bot="main", text="记得", thread="t-2")
+            await self.post("say", "jia", bot="main", text="记得", thread="t-3")
+            got = await self.events("yi", lambda got: all(self.ended(r)(got) for r in ("r3", "r4", "r5")))
+            said = {e["run"]: e["data"]["line"] for e in got if e["kind"] == "end"}
+            words = [["先写引言" in said[r], "综述" in said[r]] for r in ("r3", "r4", "r5")]
+            self.assertEqual(words, [[True, False], [False, True], [False, False]])
+            self.assertEqual(await self.post("thread/drop", "jia", bot="main", thread="t-2"), {})
+            await self.post("say", "jia", bot="main", text="记得", thread="t-2")
+            self.assertNotIn("综述", (await self.events("yi", self.ended("r6")))[-1]["data"]["line"])
+            for bad in (dict(thread="a b"), dict(thread="x" * 41), dict(thread=3), dict(thread="../x")):
+                await self.post("say", "jia", 400, bot="main", text="x", **bad)
+
+    async def test_make_a_bot_write_then_change_the_second(self):
+        async with self.open():
+            made = await self.post("bots", "jia", name="引言写手", job="帮我写论文引言")
+            id = made["id"]
+            self.assertEqual([(b["id"], b["name"], b["soul"].splitlines()[0]) for b in made["bots"]], [(id, "引言写手", "帮我写论文引言")])
+            text = "\n".join(["说 我先派两个人想思路，再写", use("dispatch", why="分头想", jobs=[{"name": "找思路", "do": "想"}, {"name": "列提纲", "do": "列"}]), use("collect"), use("collect"),
+                              use("write_paragraph", segs=["第一段"], part="引言"), use("write_paragraph", segs=["第二段"], part="引言")])
+            await self.post("chat", "jia", bot=id, text=text)
+            got = [e for e in await self.events("jia", self.ended("r1")) if e["run"] == "r1"]
+            kinds = [e["kind"] for e in got]
+            self.assertEqual((kinds[:5], kinds.count("handin"), kinds[-3:]), (["start", "talk", "plan", "spawn", "spawn"], 2, ["para", "para", "end"]))
+            self.assertEqual(got[1]["data"]["text"], "我先派两个人想思路，再写")
+            draft = [{"n": e["data"]["n"], "text": e["data"]["segs"][0], "part": e["data"]["part"]} for e in got if e["kind"] == "para"]
+            await self.post("chat", "jia", bot=id, text=use("write_paragraph", segs=["鲜明的第二段"], n=2), draft=draft, part="引言")
+            got = [e for e in await self.events("jia", self.ended("r2")) if e["run"] == "r2"]
+            self.assertEqual([(e["kind"], e["data"].get("n"), e["data"].get("how")) for e in got], [("start", None, None), ("para", 2, "set"), ("end", None, None)])
+            # 别人：看不到名单、看不到过程、用不了
+            await self.post("say", "yi", bot="check", text="查一下")
+            for who in ("yi", "pi"):
+                self.assertEqual((await self.http.get(f"/api/bots?as={who}")).json(), {"bots": []})
+                got = await self.events(who, self.ended("r3"))
+                self.assertFalse(any(x in str(got) for x in (id, "引言写手", "第二段")), who)
+                for path, more in (("say", {"text": "x"}), ("chat", {"text": "x"}), ("thread/drop", {"thread": ""})):
+                    await self.post(path, who, 404, bot=id, **more)
+                for path in ("bots/set", "bots/drop"):
+                    await self.post(path, who, 404, id=id, name="改")
+            got = await self.post("bots/set", "jia", id=id, name="开头写手")
+            self.assertEqual(got["bots"][0]["name"], "开头写手")
+            for bad in (dict(name="总管", job="x"), dict(name="", job="x"), dict(name="开头写手", job="x"), dict(name="新", job="长" * 201)):
+                self.assertTrue((await self.post("bots", "jia", 422, **bad))["error"])
+            await self.post("bots/set", "jia", 400, id=id, name=3)
+            self.assertEqual((await self.post("bots/drop", "jia", id=id))["bots"], [])
+            await self.post("chat", "jia", 404, bot=id, text="在吗")
+            got = await self.events("jia", lambda got: sum(e["kind"] == "bots" for e in got) == 3)
+            self.assertEqual([e["data"]["what"] for e in got if e["kind"] == "bots"], ["add", "set", "drop"])
+
+    async def test_made_by_asking_for_it(self):
+        async with self.open():
+            await self.post("say", "jia", bot="main", text=use("make_bot", name="综述写手", job="专门写综述"))
+            got = await self.events("jia", self.ended("r1"))
+            (b,) = (await self.http.get("/api/bots?as=jia")).json()["bots"]
+            self.assertEqual([(e["data"]["id"], e["to"]) for e in got if e["kind"] == "bots"], [(b["id"], "jia")])
+            self.assertFalse(any(e["kind"] == "bots" for e in await self.events("yi", self.ended("r1"))))
+
+    async def test_long_draft_is_cut_and_said(self):
+        async with self.open():
+            draft = [{"n": i + 1, "text": "x"} for i in range(41)]
+            self.assertEqual((await self.post("say", "jia", bot="main", text="看看", draft=draft))["warn"], "稿子太长，只带了前 40 段，一共 41 段")
+            for bad in ([{"n": 1}], "x", [{"n": 1, "text": "a"}] * 2):
+                await self.post("say", "jia", 400, bot="main", text="看看", draft=bad)
 
     async def test_owner_and_sender_can_steer(self):
         async with self.open():
@@ -149,9 +225,9 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
     async def test_asked_for_by_name_goes_straight_in_and_works_next_turn(self):
         async with self.open():
             await self.post("chat", "jia", bot="write", text=use("add_mcp", name="lit", kind="stdio", command="lit-mcp", why="查文献", asked=True))
-            self.assertEqual((await self.post("chat", "jia", bot="write", text="外 lit find {}"))["text"], "lit 用过了")
-            got = await self.events("jia", lambda got: any(e["data"].get("mcp") == "lit" and e["kind"] == "step" for e in got))
-            self.assertEqual({(e["run"], e["to"]) for e in got}, {("chat-jia-write", "jia")})
+            await self.post("chat", "jia", bot="write", text="外 lit find {}")
+            got = await self.events("jia", self.ended("r2"))
+            self.assertEqual((got[-1]["data"]["line"], {(e["run"], e["to"]) for e in got}), ("lit 用过了", {("r1", "jia"), ("r2", "jia")}))
 
     async def test_only_this_computer_and_known_people(self):
         async with self.open():
@@ -162,7 +238,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             for who in ("", "nobody", "jia&as=pi"):
                 await self.post("say", who, 403, bot="main", text="x")
                 self.assertEqual((await self.http.get(f"/api/events?as={who}")).status_code, 403)
-            for bad in (dict(bot="nobody", text="x"), dict(bot="main", text="  "), dict(bot="main"), dict(bot=1, text="x")):
+            await self.post("say", "jia", 404, bot="nobody", text="x")
+            for bad in (dict(bot="main", text="  "), dict(bot="main"), dict(bot=1, text="x")):
                 await self.post("say", "jia", 400, **bad)
             r = await self.http.post("/api/say?as=jia", content='{"bot": "main", "text": "x"}', headers={"content-type": "text/plain"})
             self.assertEqual(r.status_code, 415)
@@ -173,10 +250,19 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         os.environ["SF_AGENT"] = "replay"
         async with self.open():
             self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "replay"})
-            self.assertEqual(await self.post("chat", "jia", bot="main", text="在吗"), {"text": None})
-            await self.post("say", "jia", bot="main", text="写一段")
-            got = await self.events("jia", self.ended("r1"))
-            self.assertEqual((got[-1]["data"]["ok"], got[-1]["data"]["line"]), (False, "没有录制过这一段，现在也连不上 Codex"))
+            await self.post("chat", "jia", bot="main", text="在吗")
+            await self.post("say", "jia", bot="main", text="写一段数字经济和绿色创新的引言")
+            got = await self.events("jia", lambda got: all(self.ended(r)(got) for r in ("r1", "r2")))
+            end = {e["run"]: e["data"] for e in got if e["kind"] == "end"}
+            self.assertEqual((end["r1"]["ok"], end["r1"]["line"]), (False, "没有录制过这一段，现在也连不上 Codex"))
+            self.assertEqual((end["r2"]["ok"], end["r2"]["recorded"], len(end["r2"]["paras"])), (True, True, 2), "录过的照着放，写明是录好的")
+
+    async def test_not_logged_in_is_said_and_changes_by_itself(self):
+        (self.tmp / "codex/auth.json").unlink()
+        async with self.open():
+            self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "login"})
+            (self.tmp / "codex/auth.json").write_text("{}")
+            self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "codex"})
 
 
 if __name__ == "__main__":

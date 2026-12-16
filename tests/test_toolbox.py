@@ -12,9 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from backend.agents import Desk, Log  # noqa: E402
-from backend.agents.toolbox import SECRET, Toolbox  # noqa: E402
+from backend.agents.crew import Crew, said  # noqa: E402
+from backend.agents.keys import SECRET  # noqa: E402
+from backend.agents.toolbox import Toolbox  # noqa: E402
 from backend.tools import Pass, Refused, Tools  # noqa: E402
-from backend.tools.catalog import for_chat, for_lead  # noqa: E402
+from backend.tools.catalog import for_lead  # noqa: E402
 
 FAKE = f"{sys.executable} {ROOT / 'tests/fake_acp.py'}"
 WHEN, BODY = "要把拐点和区间放进表里时用", "1. 先读表。\n2. 写成三行小表。"
@@ -33,8 +35,8 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.tools = Tools(self.log)
         self.box.plug_into(self.tools)
         self.public = Pass("r1", "write", "jia", for_lead("write"))
-        self.private = Pass("chat-jia-write", "write", "jia", for_chat("write"), private=True)
-        self.log.only("chat-jia-write", "jia")
+        self.private = Pass("r9", "write", "jia", for_lead("write"), private=True)
+        self.log.only("r9", "jia")
 
     def names(self, who, what="skills"):
         return [x["name"] for x in self.box.library(who)[what]]
@@ -205,7 +207,7 @@ class McpTest(Base):
         self.assertEqual([m["url"] for m in self.box.kit("jia", False).servers], ["https://new.example/mcp"])
 
     async def test_from_a_private_chat_only_that_person_has_it(self):
-        self.tools.heard["chat-jia-write"] = "接上 fin-data，我想看看融资约束"
+        self.tools.heard["r9"] = "接上 fin-data，我想看看融资约束"
         await self.use(self.private, "add_mcp", name="fin-data", kind="http", url="https://fin.example/mcp", why="看融资约束", asked=True)
         self.assertEqual((self.servers("jia", True), self.servers("jia"), self.servers("yi", True)), (["fin-data"], [], []))
         self.assertEqual((self.names("jia", "mcps"), self.names("pi", "mcps")), (["fin-data"], []))
@@ -271,21 +273,141 @@ class PluginTest(Base):
     async def test_new_work_gets_it_old_work_is_left_alone(self):
         tools = Tools(self.log)
         async with Desk(tools, self.log, "/tmp", mode="codex") as d:
-            slow = asyncio.create_task(d.chat("stat", "yi", "wait"))
-            while not d._now.uses:
+            talk = lambda bot, who, words: d.run(said(self.log.new_run(), bot, who, words, private=True))  # noqa: E731
+            slow = asyncio.create_task(talk("stat", "yi", "wait"))
+            while not d._now[""].uses:
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.3)
-            old = d._now
+            old = d._now[""]
             await d.toolbox.add_plugin("jia", "lit", self.shop, "找文献", asked=True)
-            env = json.loads(await d.chat("write", "jia", "env"))
-            self.assertIsNot(d._now, old)
+            await talk("write", "jia", "在吗")
+            self.assertIsNot(d._now[""], old)
+            env = json.loads((await d._now[""].crew.agent.ask(d.chats("").of("jia", "write")[0], "env")).text)
             self.assertFalse(slow.done() or old.closed)
             cfg = json.loads(env["CODEX_CONFIG"])
             self.assertEqual((cfg["features"]["plugins"], cfg["plugins"]), (True, {"lit@shop": {"enabled": True}}))
             self.assertTrue(any("/plugins/lit" in x for x in env["SETUP"]["dirs"]))
             self.assertEqual(env["HOME"], str(self.tmp / "sf/home"))
-            await old.crew.agent.say(d._crew_args["chats"].of("yi", "stat")[0], "说完了")
-            self.assertEqual(await asyncio.wait_for(slow, 2), "说完了")
+            await old.crew.agent.say(d.chats("").of("yi", "stat")[0], "说完了")
+            self.assertEqual((await asyncio.wait_for(slow, 2))["line"], "说完了")
+
+
+class BotTest(Base):
+    """自己建的 Bot：只有建它的人看得到、用得了"""
+
+    def setUp(self):
+        super().setUp()
+        self.bots = self.box.bots
+        self.mine = self.bots.make("jia", "引言写手", "帮我写论文引言")["id"]
+
+    def changes(self, who):
+        return [(e.data["what"], e.data["id"]) for e in self.log.since(0, who) if e.kind == "bots"]
+
+    def test_made_changed_put_away(self):
+        folder = self.tmp / "sf/toolbox/bots" / self.mine
+        self.assertEqual((folder / "SOUL.md").read_text().splitlines()[0], "帮我写论文引言")
+        self.assertTrue((folder / ".agents/skills").is_dir())
+        self.assertEqual((folder / "bot.json").stat().st_mode & 0o777, 0o600)
+        (b,) = self.bots.show("jia")
+        self.assertEqual((b["name"], b["who"], b["job"]), ("引言写手", "jia", "帮我写论文引言"))
+        self.assertRegex(b["color"], "^#[0-9a-f]{6}$")
+        self.bots.set("jia", self.mine, name="开头写手", job="只写第一段")
+        (b,) = self.bots.show("jia")
+        self.assertEqual((b["name"], b["job"], b["soul"].splitlines()[0], "我怎么干活" in b["soul"]), ("开头写手", "只写第一段", "只写第一段", True))
+        self.bots.set("jia", self.mine, soul="换一句\n\n- 短一点")
+        (b,) = self.bots.show("jia")
+        self.assertEqual((b["job"], b["soul"]), ("换一句", "换一句\n\n- 短一点\n"), "说明书第一行就是那句话")
+        self.bots.drop("jia", self.mine)
+        self.assertEqual((self.bots.show("jia"), (folder / "SOUL.md").exists(), json.loads((folder / "bot.json").read_text())["off"]), ([], True, True), "收起来，不真删")
+        self.assertEqual(self.changes("jia"), [("add", self.mine), ("set", self.mine), ("set", self.mine), ("drop", self.mine)])
+        self.assertEqual(self.bots.make("jia", "开头写手", "又一个")["name"], "开头写手", "收起来的不占名字")
+
+    def test_what_is_turned_away(self):
+        for name, job in (("", "x"), ("长" * 21, "x"), ("引言写手", "x"), (" 引言写手 ", "x"), ("总管", "x"), ("写作 bot", "x"), ("新的", " "), ("新的", "长" * 201), ("新的", "密码：hunter2hunter2")):
+            with self.assertRaises(Refused, msg=(name, job)):
+                self.bots.make("jia", name, job)
+        self.assertEqual(self.bots.make("yi", "引言写手", "x" * 200)["who"], "yi", "别人可以用同一个名字")
+        self.assertEqual(self.bots.make("jia", "../../x", "x")["name"], "../../x", "名字不拿来拼路径")
+        for id in ("../x", "main", "b000000", ""):
+            with self.assertRaises(LookupError, msg=id):
+                self.bots.set("jia", id, name="改")
+        with self.assertRaises(Refused):
+            self.bots.set("jia", self.mine, soul="一句\nsk-proj-abcdefghijklmnop1234")
+
+    def test_others_cannot_see_or_touch(self):
+        for who in ("yi", "pi"):
+            self.assertEqual((self.bots.show(who), self.bots.known(who), self.changes(who)), ([], {}, []))
+            for act in (lambda: self.bots.set(who, self.mine, name="x"), lambda: self.bots.drop(who, self.mine)):
+                with self.assertRaises(LookupError):
+                    act()
+
+    async def test_made_by_saying_so(self):
+        text = await self.use(self.public, "make_bot", name="综述写手", job="专门写文献综述")
+        self.assertIn("建好了", text)
+        self.assertEqual([b["name"] for b in self.bots.show("jia")], ["引言写手", "综述写手"])
+        self.assertNotIn("综述写手", str(self.log.since(0, "yi")), "公开的活里叫它建的，别人也只看到建好了")
+        self.assertIn("已经有一个", await self.use(self.public, "make_bot", False, name="综述写手", job="x"))
+
+    async def test_its_own_skills(self):
+        p = Pass("r9", self.mine, "jia", for_lead(self.mine), private=True)
+        await self.use(p, "save_skill", name="开头三式", when=WHEN, body=BODY)
+        shelf = self.tmp / "sf/toolbox/bots" / self.mine
+        self.assertTrue((shelf / ".agents/skills/开头三式/SKILL.md").exists())
+        for args, has in ((("jia", True, self.mine), True), (("jia", True, "write"), False), (("jia", False, self.mine), False)):
+            self.assertEqual(str(shelf) in self.box.kit(*args).dirs, has, args)
+        (got,) = self.box.library("jia")["skills"]
+        self.assertEqual((got["name"], got["only"], self.names("yi")), ("开头三式", f"jia/{self.mine}", []))
+        with self.assertRaises(Refused):
+            self.box.switch("yi", "skill", "开头三式", False, got["only"])
+        self.box.switch("jia", "skill", "开头三式", False, got["only"])
+        self.assertFalse((shelf / ".agents/skills/开头三式").exists())
+        self.box.switch("jia", "skill", "开头三式", True, got["only"])
+        await self.use(p, "save_skill", name="开头三式", when=WHEN, body="新版", share=True, replace=True)
+        await self.box.allow("jia", self.ask()[0]["id"])
+        (got,) = self.box.library("yi")["skills"]
+        self.assertEqual((got["name"], got["bot"], self.names("jia")), ("开头三式", "", ["开头三式"]), "给了全组，也不说是哪个 Bot 做的")
+
+    async def test_the_boss_hands_it_work_and_nobody_else_can_tell(self):
+        from tests.test_agents import Script, jobs
+        from backend.agents.codex import Turn
+        agent, seen = Script(self.tools), {}
+        crew = Crew(agent, self.tools, self.log, toolbox=self.box)
+
+        async def lead(p, words):
+            seen[p.run] = p.private, p.tools
+            if p.bot == "main":
+                await agent.use(p, "dispatch", why="写", jobs=jobs("写一段", bot=self.mine))
+                seen["got"] = await agent.collect(p)
+            else:
+                await agent.use(p, "write_paragraph", segs=["鲜明的一段"], part="引言")
+            return Turn("end_turn", "好了")
+        agent.lead = lead
+        out = await crew.run(said("r1", "main", "jia", "写一段", private=False))
+        self.assertEqual((out["ok"], out["missing"], seen["got"][0]["交的"]["line"]), (True, [], "好了"))
+        self.assertEqual(seen["r1/1.1"], (False, for_lead("write")), "结果要交回大家看得到的活，私下的东西不能用")
+        start, para = (next(e for e in self.log.of("r1/1.1", "jia") if e.kind == k) for k in ("start", "para"))
+        self.assertEqual((start.data["bot"], para.data["segs"]), (self.mine, ["鲜明的一段"]))
+        for who in ("yi", "pi", ""):
+            others = self.log.since(0, who)
+            self.assertEqual({e.run for e in others}, {"r1"})
+            self.assertFalse(any(word in str(others) for word in (self.mine, "引言写手", "鲜明的一段", "1.1")), who)
+        # 别人的总管连名字都报不出来
+        text, ok = await self.tools.call(Pass("r2", "main", "yi", for_lead("main")), "dispatch", {"why": "x", "jobs": jobs("x", bot=self.mine)})
+        self.assertFalse(ok)
+
+    async def test_talking_to_it_is_always_private_and_it_knows_who_it_is(self):
+        async with Desk(self.tools, self.log, "/tmp", mode="codex") as d:
+            o = said("r1", self.mine, "jia", "在吗", private=False)
+            self.assertEqual((await d.run(o))["line"], "收到：在吗")
+            sid = d.chats("").of("jia", self.mine)[0]
+            setup = json.loads((await d._now[""].crew.agent.ask(sid, "env")).text)["SETUP"]
+            for words in ("你叫“引言写手”", "帮我写论文引言", "跟你说话的是甲", "只有他看得到"):
+                self.assertIn(words, setup["prompt"])
+            self.bots.set("jia", self.mine, job="只写结尾")
+            await d.run(said("r2", self.mine, "jia", "还在吗", private=True))
+            self.assertEqual(d.chats("").of("jia", self.mine), [sid], "还是原来那段聊天")
+            self.assertIn("只写结尾", json.loads((await d._now[""].crew.agent.ask(sid, "env")).text)["SETUP"]["prompt"])
+        self.assertEqual(self.log.since(0, "pi"), [])
 
 
 if __name__ == "__main__":

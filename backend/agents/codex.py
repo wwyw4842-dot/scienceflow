@@ -21,7 +21,9 @@ from . import keys, lock
 log_ = logging.getLogger(__name__)
 # 适配器会发额度、登录状态的通知，这个版本的 acp 包不认得，每条都打一大段报错。用不到，不记
 logging.getLogger("acp.connection").addFilter(lambda r: not str(r.msg).startswith("Unhandled error while handling notification"))
-COMMAND = "npx -y @agentclientprotocol/codex-acp@2.16.0"
+# 适配器用仓库里 codex/acp 的源码，start.py 会打包好。没打包过的，临时下载同一个版本
+BUILT = Path(__file__).resolve().parents[2] / "codex/acp/dist/index.js"
+COMMAND = "npx -y @agentclientprotocol/codex-acp@2.16.1"
 SERVER = "scienceflow"
 # Codex 自带的，只看 MCP 里有哪些资料。我们的 MCP 没放资料，看了也是空的；看外面的，算用了那个 MCP
 HARMLESS = {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
@@ -32,12 +34,12 @@ REALLY_DELETE = {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionIn
 class NotReady(RuntimeError):
     """Codex 用不了。原因给人看，不带内部细节；细节在日志里。
 
-    broken：整个进程都不能用了（断开、没登录），要重新起。否则只是这一次没成。
+    broken：整个进程都不能用了（断开、没登录），要重新起。否则只是这一次没成。login：是因为没登录。
     """
 
-    def __init__(self, why: str, broken: bool = True):
+    def __init__(self, why: str, broken: bool = True, login: bool = False):
         super().__init__(why)
-        self.broken = broken
+        self.broken, self.login = broken, login
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,14 @@ class Kit:
 
 def adapter() -> list[str]:
     """怎么启动适配器"""
-    return shlex.split(os.environ.get("SF_ACP_COMMAND") or COMMAND)
+    if own := os.environ.get("SF_ACP_COMMAND"):
+        return shlex.split(own)
+    return ["node", str(BUILT)] if BUILT.exists() else shlex.split(COMMAND)
+
+
+def cli() -> list[str]:
+    """怎么启动 Codex 本身，和适配器里的是同一个"""
+    return [*adapter(), "cli"]
 
 
 def _text(words: str) -> list:
@@ -69,15 +78,16 @@ class Codex(Client):
 
     wait = 60                                      # 开会话最多等几秒
 
-    def __init__(self, mcp_url: str, command: str | None = None, home: Path | None = None, plugins: dict[str, bool] | None = None,
+    def __init__(self, mcp_url: str, command: str | None = None, home: Path | None = None, plugins: dict[str, bool] | None = None, who: str = "",
                  outside: Callable = lambda token, kind, **data: None):
-        """outside：用了外面的 MCP 就告诉它一声，见 Tools.outside"""
-        self.mcp_url, self.home, self.plugins, self.outside = mcp_url, home, plugins or {}, outside
+        """who：是谁的，用他自己的 key。空着就用这台电脑上登录的账号。outside：用了外面的 MCP 就告诉它一声，见 Tools.outside"""
+        self.mcp_url, self.home, self.plugins, self.who, self.outside = mcp_url, home, plugins or {}, who, outside
         self.command = shlex.split(command) if command else adapter()
         self.model = os.environ.get("SF_MODEL") or None
         self.gone = asyncio.Event()                # 进程退出了
         self.strays: list[str] = []                # 它用过的、不是我们给的工具。正常应该是空的
         self._said: dict[str, list[str]] = {}
+        self._tell: dict[str, Callable[[str], None]] = {}
         self._moved: dict[str, asyncio.Event] = {}
         self._with: dict[str, tuple[str, frozenset]] = {}        # 会话 → 通行证、能用哪些外面的 MCP
         self._fine: set[tuple[str, str]] = set()                 # 正在用我们的、登记过的工具的那几次，按（会话，编号）记
@@ -85,8 +95,8 @@ class Codex(Client):
         self._stack = AsyncExitStack()
 
     async def __aenter__(self):
-        home = self.home or lock.home()
-        self.key = keys.current()
+        home = self.home or lock.home(self.who)
+        self.key = keys.current(self.who)
         # 空文件夹：就算漏了哪个工具，也看不到项目
         self.cwd = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="sf-empty-"))
         try:
@@ -123,8 +133,8 @@ class Codex(Client):
         except (RequestError, ConnectionError) as e:
             why = str(e).replace(self.key, "（key）") if self.key else str(e)
             if getattr(e, "code", None) == -32000:
-                log_.warning("Codex 还没登录。在“账号和成员”里填 key，或者运行：CODEX_HOME=%s codex login", self.home or lock.home())
-                raise NotReady("Codex 没登录") from None
+                log_.warning("Codex 还没登录。在“账号和成员”里登录，或者填 key")
+                raise NotReady("Codex 没登录", login=True) from None
             broken = isinstance(e, ConnectionError) or self.gone.is_set()
             log_.warning("Codex 出错：%s", why)
             raise NotReady("Codex 断开了" if broken else "Codex 出错了", broken) from None
@@ -144,15 +154,16 @@ class Codex(Client):
         lock.check_mode(s.modes)
         self._with[session] = token, kit.names
 
-    async def ask(self, session: str, words: str, moved: asyncio.Event | None = None) -> Turn:
-        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管，一有动静就点亮 moved"""
-        self._said[session], self._moved[session] = [""], moved or asyncio.Event()
+    async def ask(self, session: str, words: str, moved: asyncio.Event | None = None, tell: Callable[[str], None] = lambda text: None) -> Turn:
+        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管，一有动静就点亮 moved。tell：它边干边说的话，用工具之前说的"""
+        self._said[session], self._moved[session], self._tell[session] = [""], moved or asyncio.Event(), tell
         try:
             done = await self._call(self.conn.prompt(session_id=session, prompt=_text(words)))
         finally:
             # 用工具之前说的是“我先去查……”，用完之后说的才是结果
             said = [x.strip() for x in self._said.pop(session, []) if x.strip()]
             self._moved.pop(session, None)
+            self._tell.pop(session, None)
             for key in [k for k in self._out if k[0] == session]:
                 self._back(key, False, "停了，没等到结果")
         return Turn(done.stop_reason, said[-1] if said else "")
@@ -188,6 +199,8 @@ class Codex(Client):
             self._said[session_id][-1] += update.content.text
         elif isinstance(update, ToolCallStart):
             if session_id in self._said:
+                if text := self._said[session_id][-1].strip():
+                    self._tell[session_id](text)
                 self._said[session_id].append("")
             self._uses(session_id, update)
         elif isinstance(update, ToolCallProgress) and update.status in ("completed", "failed"):

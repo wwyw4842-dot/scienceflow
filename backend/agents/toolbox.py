@@ -3,6 +3,7 @@
 team/.agents/skills/<名字>/SKILL.md           全组能用
 people/<谁>/.agents/skills/<名字>/SKILL.md    只有本人能用，别人连名字都查不到
 plugins/<名字>/.agents/skills/                插件带来的技能
+bots/<编号>/                                  自己建的 Bot，见 bots.py
 mcps.json、plugins.json、asks.json            登记表，和等人点头的条子
 
 停用的技能挪到旁边的 off/，换下来的旧版留在 old/。登记就是写文件，名单每次从文件里读，不另抄一份。
@@ -23,8 +24,10 @@ from urllib.parse import urlsplit
 
 from ..tools import Answer, Pass, Refused, Tools
 from ..tools.catalog import PEOPLE
-from . import keys, lock
-from .codex import SERVER, Kit, adapter
+from . import lock
+from .bots import ID, Bots
+from .codex import SERVER, Kit, cli
+from .keys import no_secret
 
 log_ = logging.getLogger(__name__)
 SKILLS = ".agents/skills"                       # Codex 只认这个位置
@@ -32,12 +35,6 @@ NAME = re.compile(r"[\w-]{1,40}")               # 技能名，可以是汉字
 CODE = re.compile(r"[A-Za-z0-9_-]{2,40}")       # MCP 和插件名，Codex 只认英文
 TAKEN = {SERVER, "codex", "mcp", "server", "plugin"}
 KEY = re.compile(r"SF_MCP_[A-Z0-9_]+")          # 只认这个开头的环境变量，不然 Bot 能把后端别的密钥发出去
-SECRET = re.compile(r"""(?ix)
-    \bsk-[\w-]{16,} | \bgh[pousr]_\w{20,} | \bgithub_pat_\w{20,} | \bxox[a-z]-[\w-]{10,} | \bAKIA[0-9A-Z]{16}\b | \bAIza[\w-]{30,}
-  | -----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY | \beyJ[\w-]{10,}\.[\w-]{10,}\.
-  | (?:password|passwd|secret|token|api[_-]?key|密码|口令|密钥)["']?\s*(?:[:=：]|是|为)\s*["']?(?!SF_MCP_)[!-~]{8,}
-  | ://[^/\s:@]+:[^/\s@]+@
-""")
 
 
 class Toolbox:
@@ -45,6 +42,7 @@ class Toolbox:
         self._path = path
         self._gate = threading.RLock()          # 工具在线程里跑，读了再写要锁住
         self._installing = asyncio.Lock()
+        self.bots = Bots(lambda: self.path)
 
     @property
     def path(self) -> Path:
@@ -53,14 +51,14 @@ class Toolbox:
     # ---------- 技能 ----------
 
     def save_skill(self, who: str, name: str, when: str, body: str, share: bool, *, bot: str = "", run: str = "", replace: bool = False) -> dict:
-        """入库：查一遍，写进去，当场重读。share：全组能用，还是只有本人能用"""
+        """入库：查一遍，写进去，当场重读。share：全组能用，还是只有本人能用。自己建的 Bot 做的，只给它自己用"""
         name, body = unicodedata.normalize("NFC", "-".join(name.split())), body.replace("\r\n", "\n").strip()
         if not NAME.fullmatch(name):
             raise Refused("名字用汉字、字母、数字和连字符，最多 40 个字")
         if not when.strip() or not body:
             raise Refused("写明什么时候用" if body else "正文是空的")
         no_secret(name, when, body)
-        only = "" if share else who
+        only = "" if share else f"{who}/{bot}" if ID.fullmatch(bot) else who
         with self._gate:
             # 给全组存时，不查他自己的：查出来的话大家都看得到
             old = next((s for o in dict.fromkeys((only, "")) for s in self._skills(o) if _same(s["name"], name)), None)
@@ -68,7 +66,7 @@ class Toolbox:
                 raise Refused(f"{'他自己' if old['only'] else ''}已经有一个叫“{old['name']}”的{'' if old['only'] else '：' + old['when']}。能用就直接用；要改它，用 replace=true 存成新版")
             if old and old["only"] != only:
                 raise Refused(f"“{old['name']}”是全组的，这里改不了。换个名字，存成他自己的")
-            about = {"by": who, "bot": bot, "at": _now(), "run": run, "version": str(int(old["version"]) + 1 if old else 1)}
+            about = {"by": who, "bot": _known(bot, share), "at": _now(), "run": run, "version": str(int(old["version"]) + 1 if old else 1)}
             if old:
                 self._shelve(old)
             file = self._shelf(only) / SKILLS / name / "SKILL.md"
@@ -81,10 +79,16 @@ class Toolbox:
             return got
 
     def _shelf(self, only: str) -> Path:
-        if only and not NAME.fullmatch(only):
+        """空的是全组的，jia 是甲自己的，jia/b3f2a1 是甲建的那个 Bot 的"""
+        who, _, bot = only.partition("/")
+        if only and not NAME.fullmatch(who):
             raise ValueError(f"不认识 {only}")
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)      # 技能名也可能是私下的话，只有自己能看
-        return self.path / "people" / only if only else self.path / "team"
+        return self.bots.folder(bot) if bot else self.path / "people" / who if who else self.path / "team"
+
+    def _mine(self, who: str) -> list[str]:
+        """他看得到的几个架子"""
+        return ["", who, *(f"{who}/{b['id']}" for b in self.bots.of(who))]
 
     def _skills(self, only: str) -> list[dict]:
         found = []
@@ -123,7 +127,7 @@ class Toolbox:
             raise Refused("key 只写引用名，SF_MCP_ 开头，比如 SF_MCP_ZOTERO。密钥本身由人放进后端的环境变量")
         no_secret(url, command, *(args or []), why)
         where = {"url": url} if kind == "http" else {"command": command, "args": args or []}
-        m = {"name": name, "kind": kind, **where, **({"key": key} if key else {}), "why": why, "by": who, "bot": bot, "at": _now(), "run": run,
+        m = {"name": name, "kind": kind, **where, **({"key": key} if key else {}), "why": why, "by": who, "bot": _known(bot, share), "at": _now(), "run": run,
              "only": "" if share else who, "asked": asked, "on": True}
         with self._gate:
             old = next((x for x in self._list("mcps") if _same(x["name"], name) and x["only"] in ("", m["only"])), None)
@@ -143,7 +147,7 @@ class Toolbox:
         if not source.strip() or source.startswith("-"):
             raise Refused("写清从哪里装：owner/repo、https 地址，或本机文件夹")
         no_secret(source, why)
-        p = {"name": name, "source": source, "why": why if share else "", "by": who, "bot": bot, "at": _now(), "run": run if share else "", "only": "", "on": True}
+        p = {"name": name, "source": source, "why": why if share else "", "by": who, "bot": _known(bot, share), "at": _now(), "run": run if share else "", "only": "", "on": True}
         if not asked:
             with self._gate:
                 self._ask("plugin", {**p, "only": "" if share else who}, f"装插件 {name}，来自 {source}：{why}。会在这台电脑上跑别人的程序")
@@ -186,10 +190,10 @@ class Toolbox:
 
     # ---------- 给会话带上什么 ----------
 
-    def kit(self, who: str, private: bool) -> Kit:
-        """公开的活只带全组的。只有本人看得到的，才带他自己的；里面有私下的话，所以 Bot 自己找来的 MCP 不带"""
+    def kit(self, who: str, private: bool, bot: str = "") -> Kit:
+        """公开的活只带全组的。只有本人看得到的，才带他自己的、这个 Bot 自己的；里面有私下的话，所以 Bot 自己找来的 MCP 不带"""
         mine = [""] + ([who] if private else [])
-        dirs = [self._shelf(o) for o in mine]
+        dirs = [self._shelf(o) for o in mine + ([f"{who}/{bot}"] if private and ID.fullmatch(bot) else [])]
         plugins = [p for p in self._list("plugins") if p["on"]]
         for d in dirs:
             (d / SKILLS).mkdir(parents=True, exist_ok=True)  # 先建好，后来做的技能下一轮就看得到
@@ -212,12 +216,12 @@ class Toolbox:
         show = ("name", "kind", "url", "command", "args", "source", "version", "by", "bot", "at", "run", "only", "on", "key")
         pick = lambda kind: [{"when": x["why"]} | {k: x[k] for k in show if k in x} for x in self._list(kind) if x["only"] in mine]  # noqa: E731
         return {
-            "skills": [s for o in mine for s in self._skills(o)], "mcps": pick("mcps"), "plugins": pick("plugins"),
+            "skills": [s for o in self._mine(who) for s in self._skills(o)], "mcps": pick("mcps"), "plugins": pick("plugins"),
             "asks": [{k: a[k] for k in ("id", "what", "line", "by", "at")} | {"may": _may(who, a)} for a in self._list("asks") if a["only"] in mine]}
 
     def switch(self, who: str, what: str, name: str, on: bool, only: str = "") -> None:
         """开关一个技能、MCP 或插件。全组的谁都能开关，别人自己的碰不到"""
-        if only not in ("", who):
+        if only not in self._mine(who):
             raise Refused("没有这一个")
         with self._gate:
             if what == "skill":
@@ -247,17 +251,27 @@ class Toolbox:
             if yes and a["what"] == "mcp":
                 self._put("mcps", {**x, "asked": True})
             if yes and a["what"] == "skill":
-                old = next((s for s in self._skills(who) if s["name"] == x["name"]), None)
+                old = next((s for s in self._skills(x["at"]) if s["name"] == x["name"]), None)
                 if not old:
                     raise Refused("这个技能已经不在了")
-                body = _read(self._shelf(who) / (SKILLS if old["on"] else "off") / old["name"] / "SKILL.md")[1]
+                body = _read(self._shelf(x["at"]) / (SKILLS if old["on"] else "off") / old["name"] / "SKILL.md")[1]
                 self.save_skill(who, old["name"], old["when"], body, True, bot=old["bot"])
                 self._shelve(old)
             self._save("asks", [b for b in self._list("asks") if b["id"] != id])
 
-    # ---------- 给 Bot 的三个工具 ----------
+    # ---------- 给 Bot 的四个工具 ----------
 
     def plug_into(self, tools: Tools) -> None:
+        def changed(who: str, what: str, id: str) -> None:
+            tools.log.only(f"bots-{who}", who)
+            tools.log.add(f"bots-{who}", "bots", what=what, id=id)
+        self.bots.changed, tools.bots = changed, self.bots.known
+
+        @tools.on("make_bot")
+        async def make_bot(p: Pass, name: str, job: str) -> Answer:      # 要记事件，所以不放到线程里
+            b = self.bots.make(p.who, name, job)
+            return Answer(f"“{b['name']}”建好了，在他左边的名单里，点开就能聊", line="建好了", source="工具箱")
+
         def wait(p: Pass, got: str) -> Answer:
             return Answer(got, line=got, source="工具箱", waiting=PEOPLE.get(p.who, p.who))
 
@@ -273,7 +287,7 @@ class Toolbox:
             line = f"技能“{got['name']}”入库了，第 {got['version']} 版，{whose}"
             if p.private and share:      # 私下做的要给全组，等于把私下的话给别人看
                 with self._gate:
-                    self._ask("skill", {"name": got["name"], "by": p.who, "only": p.who}, f"把技能“{got['name']}”给全组用")
+                    self._ask("skill", {"name": got["name"], "by": p.who, "only": p.who, "at": got["only"]}, f"把技能“{got['name']}”给全组用")
                 return wait(p, f"{line}。给全组用，要他自己点一下")
             return Answer(line, line=line, source="工具箱")
 
@@ -315,10 +329,9 @@ class Toolbox:
         self._save("asks", [*rows, a])
 
 
-def no_secret(*words: str) -> None:
-    own = keys.current()
-    if any(SECRET.search(w) or (own and own in w) for w in words):
-        raise Refused("里面有像密钥、密码的内容，去掉再存。要用密钥，只写引用名")
+def _known(bot: str, share: bool) -> str:
+    """给全组的东西上，不写是哪个自己建的 Bot 做的：别人不知道有它"""
+    return "" if share and ID.fullmatch(bot) else bot
 
 
 def _may(who: str, ask: dict) -> bool:
@@ -371,7 +384,7 @@ async def _codex(*args: str) -> dict:
     """在专用目录里跑 codex plugin ……。用适配器自带的那个 Codex，不用另装，版本也一定对得上"""
     home = lock.home()
     p = await asyncio.create_subprocess_exec(
-        *adapter(), "cli", "plugin", *args, "--json", env=lock.base(home), cwd=home, start_new_session=True,
+        *cli(), "plugin", *args, "--json", env=lock.base(home), cwd=home, start_new_session=True,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         out, err = await asyncio.wait_for(p.communicate(), 120)

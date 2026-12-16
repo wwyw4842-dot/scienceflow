@@ -1,5 +1,6 @@
 """一趟活怎么做：组长一轮做到底，想派就派、想收就收，子 Agent 在后台同时做。
 
+人跟 Bot 说一句，也是一趟活：只是问一句，它直接答；要动手，它就派。同一个对话用同一个会话，记得前面说过什么。
 派谁、派几个、能不能打断，都由这里管，不用 Codex 自带的多 Agent。
 检查只提醒，不挡：没出处、没做成、和锚点对不上，都写进事件和结果里。
 """
@@ -11,17 +12,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..tools import Answer, Pass, Refused, Tools
-from ..tools.catalog import COLLECT, DISPATCH, MERGE, PARAGRAPH, START, for_chat, for_lead, for_sub
-from ..tools.paper import no_source
+from ..tools.catalog import BOTS, COLLECT, DISPATCH, MERGE, NAMES, NOTE, PARAGRAPH, READ, for_lead, for_sub
+from ..tools.paper import Draft, no_source
 from . import prompts
-from .chats import Chats
+from .chats import Chats, below, place
 from .codex import Kit, NotReady, Turn
 from .events import Log
 
 log_ = logging.getLogger(__name__)
 LEAD = "main"    # 总管。只有它能把活交给别的 Bot，也只有它不排队：一个人的活不挡另一个人
 WAIT = 50        # 收活一次最多等几秒。更久的没试过，怕 Codex 那头当成断了
-CHAT = 300       # 私下聊天一句最多几秒。久的活派到后台
 
 
 @dataclass(frozen=True)
@@ -34,9 +34,27 @@ class Order:
     task: str                # 给 Agent 看的
     line: str = ""           # 给人看的一句话，比如“按甲的原话写初稿”
     memory: str = ""         # 这个 Bot 记得的。没公开的想法、私下教的，只有 only 是本人时能放
-    recording: str = ""      # 连不上 Codex 时放哪份录制
-    only: str = ""           # 只给谁看。从私下聊天派出去的，就是本人
-    chat: str = ""           # 从跟哪个 Bot 的私下聊天里派出来的。做完要告诉那段聊天
+    recording: str = ""      # 连不上 Codex 时放哪份录制。空着就按说的话挑
+    only: str = ""           # 只给谁看。跟自己的 Bot 说的，就是本人
+    shared: bool = False     # 过程只给本人看，结果却要交回大家看得到的活：私下的东西不能用
+    thread: str = ""         # 哪个对话。空着是第一个
+    where: str = ""          # 记进哪个对话的会话，见 chats.place。交给别的 Bot 的，跟着原来那个对话
+    draft: Draft = field(default_factory=Draft)      # 说这句话时的稿子。下面几趟共用一份
+
+    @property
+    def talk(self) -> bool:
+        """人直接跟它说的，接着上次的会话"""
+        return bool(self.where) and self.by == self.who
+
+    @property
+    def private(self) -> bool:
+        return bool(self.only) and not self.shared
+
+
+def said(run: str, bot: str, who: str, words: str, *, private: bool, thread: str = "", draft: Draft | None = None, memory: str = "") -> Order:
+    """人跟 Bot 说了一句。自己建的 Bot 一律只有本人看得到"""
+    private = private or bot not in BOTS
+    return Order(run, bot, who, who, words, " ".join(words.split())[:60], memory, only=who if private else "", thread=thread, where=place(bot, thread, private), draft=draft or Draft())
 
 
 class Failed(Exception):
@@ -72,21 +90,25 @@ class _Run:
     all: dict[int, _Sub] = field(default_factory=lambda: {0: _Sub(0)})
     tasks: set[asyncio.Task] = field(default_factory=set)
     news: asyncio.Event = field(default_factory=asyncio.Event)
-    segs: list | None = None                             # 最新一稿正文
-    warn: str = ""
+    paras: dict[int, dict] = field(default_factory=dict)        # 写了哪几段，连下面的一起：编号 → 小节、提醒
 
     @property
     def subs(self) -> list[_Sub]:
         return [x for n, x in self.all.items() if n]
 
+    def end(self, ok: bool, line: str, waiting: str = "") -> dict:
+        warn = "；".join(dict.fromkeys(x["warn"] for x in self.paras.values() if x["warn"]))
+        return ended(ok, line, [{"n": n, "part": x["part"]} for n, x in self.paras.items()], [x.name for x in self.subs if not x.ok], waiting, warn)
 
-def ended(ok: bool, line: str, segs: list | None = None, missing: list | None = None, waiting: str = "", warn: str = "") -> dict:
+
+def ended(ok: bool, line: str, paras: list | None = None, missing: list | None = None, waiting: str = "", warn: str = "") -> dict:
     """一趟活的结果。run 返回它，“结束”事件里也是它"""
-    return {"ok": ok, "line": line, "segs": segs, "missing": missing or [], "waiting": waiting, "warn": warn}
+    return {"ok": ok, "line": line, "paras": paras or [], "missing": missing or [], "waiting": waiting, "warn": warn}
 
 
 def begin(log: Log, o: Order, **more) -> None:
-    log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or "接到一趟活", **({"chat": o.chat} if o.chat else {}), **more)
+    log.only(o.run, o.only, o.thread)
+    log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or "接到一趟活", **({"words": o.task} if o.talk else {}), **more)
 
 
 class Crew:
@@ -96,32 +118,29 @@ class Crew:
     check(segs)：正文还有别的问题，返回一句提醒；没问题返回空。没出处的数字一定会查，不用写在这里。
     limit：一趟活最多几秒。first：说完一句，最多等几秒看有没有动静，没有就当连不上。
     at_once：一趟活里同时最多做几件。per_bot：总管以外的 Bot，每个同时最多做几趟。多的都排队。
-    toolbox：技能、外面的 MCP。start：把一趟活放到后台做，返回前面还有几趟，见 desk.Desk.start。
+    toolbox：技能、外面的 MCP、自己建的 Bot。
     """
 
     def __init__(self, agent, tools: Tools, log: Log, *, limit: float = 1800, first: float = 120, at_once: int = 4, per_bot: int = 3,
-                 chats: Chats | None = None, toolbox=None, start: Callable[[Order], int] | None = None,
+                 chats: Chats | None = None, toolbox=None,
                  guard: Callable[[str], str | None] = lambda words: None,
                  check: Callable[[list], str | None] = lambda segs: None):
         self.agent, self.tools, self.log, self.limit, self.first, self.at_once, self.per_bot = agent, tools, log, limit, first, at_once, per_bot
-        self.guard, self.check, self.chats, self.toolbox, self.start = guard, check, chats or Chats(), toolbox, start
+        self.guard, self.check, self.chats, self.toolbox = guard, check, chats or Chats(), toolbox
         # (哪趟活, 第几个子 Agent) → 会话编号，组长是 None
         self.sessions: dict[tuple[str, int | None], str] = {}
         self._runs: dict[str, _Run] = {}
         self._rooms = defaultdict(lambda: asyncio.Semaphore(per_bot))
-        self._here = Counter()                             # 每个 Bot 手上几趟，连排队的
-        self._open_chats: dict[tuple[str, str], tuple[str, str, Kit]] = {}   # (谁, 哪个 Bot) → 会话、通行证、带了什么
-        self._talking = defaultdict(asyncio.Lock)
+        self._here = Counter()                             # 每条队里几趟，连排队的
+        self._open_talks: dict[tuple[str, str], tuple[str, str, tuple]] = {}   # (谁, 哪个对话) → 会话、通行证、带了什么
+        self._heard: dict[tuple[str, str], str] = defaultdict(str)             # 同上 → 人在这个对话里亲口说过的
 
-    def close(self) -> None:
-        """换掉这一套之前调：私下聊天的通行证收回"""
-        for _, token, _ in self._open_chats.values():
-            self.tools.drop(token)
-        self._open_chats.clear()
+    def ahead(self, o: Order) -> int:
+        """现在再派这一趟，前面还要等几趟。同一个对话一趟一趟来；派给别的 Bot 的，每个 Bot 同时做几趟"""
+        return self._here[o.who, o.where] if o.talk else 0 if o.bot == LEAD else max(0, self._here[o.bot] - self.per_bot + 1)
 
-    def ahead(self, bot: str) -> int:
-        """现在再派一趟给它，前面还要等几趟"""
-        return 0 if bot == LEAD else max(0, self._here[bot] - self.per_bot + 1)
+    def _queue(self, o: Order):
+        return self.chats.talking[o.who, o.where] if o.talk else contextlib.nullcontext() if o.bot == LEAD else self._rooms[o.bot]
 
     # ---------- 一趟活 ----------
 
@@ -130,21 +149,25 @@ class Crew:
 
         还什么都没做就连不上，抛 NotReady，外面换成录制。
         """
-        self.log.only(o.run, o.only)                       # 排队时就可能被叫停，要先说好给谁看
+        self.log.only(o.run, o.only, o.thread)             # 排队时就可能被叫停，要先说好给谁看
         r = self._runs[o.run] = _Run(o, asyncio.Semaphore(self.at_once))
-        lead = r.all[0]
-        self.tools.heard.setdefault(o.run, o.task if o.by == o.who else "")
-        self._here[o.bot] += 1
+        lead, queue = r.all[0], (o.who, o.where) if o.talk else o.bot
+        if o.talk:
+            self._heard[queue] += f"\n{o.task}"
+        self.tools.heard.setdefault(o.run, self._heard[queue] if o.talk else o.task if o.by == o.who else "")
+        self._here[queue] += 1
         try:
-            async with contextlib.nullcontext() if o.bot == LEAD else self._rooms[o.bot]:
+            async with self._queue(o):
                 begin(self.log, o)
-                self.tools.receivers[o.run] = {DISPATCH: self._dispatch, COLLECT: self._collect, MERGE: self._merge, PARAGRAPH: self._paragraph}
+                self.tools.receivers[o.run] = {DISPATCH: self._dispatch, COLLECT: self._collect, MERGE: self._merge, READ: self._read, PARAGRAPH: self._paragraph, NOTE: self._note}
+                done = False
                 try:
                     async with asyncio.timeout(self.limit):
-                        await self._open(o, lead, prompts.lead(o.bot, o.memory), for_lead(o.bot))
-                        turn = await self._talk(lead, prompts.work(o.bot, o.task))
+                        await self._open(o, lead, self._about(o), for_lead(o.bot))
+                        turn = await self._talk(lead, o.task, lambda text: self._tell(o.run, text))
+                    done = True
                     ok = turn.stop == "end_turn"
-                    line = (turn.text or "做完了") if ok else f"组长没做完：{_why(turn)}"
+                    line = (prompts.plain(turn.text) or "做完了") if ok else f"组长没做完：{_why(turn)}"
                 except NotReady as e:
                     if not any(x.run == o.run and x.kind != "start" for x in self.log.events):
                         raise
@@ -154,28 +177,65 @@ class Crew:
                 except BaseException as e:
                     # 整趟被取消，或者代码出错：也要有个结束，不能一直显示“正在做”
                     await self._wrap_up(r)
-                    self.log.add(o.run, "end", **ended(False, "没做完就停了" if isinstance(e, asyncio.CancelledError) else "后端出错了", r.segs, warn=r.warn))
+                    self.log.add(o.run, "end", **r.end(False, "没做完就停了" if isinstance(e, asyncio.CancelledError) else "后端出错了"))
                     raise
+                finally:
+                    if o.talk and not done:
+                        self._open_talks.pop(queue, None)  # 上一句可能还没停干净，下一句重新接
                 await self._wrap_up(r)
-                out = ended(ok, line, r.segs, [x.name for x in r.subs if not x.ok], "、".join(dict.fromkeys(self.tools.waiting.get(o.run, []))), r.warn)
+                out = r.end(ok, line, "、".join(dict.fromkeys(self.tools.waiting.get(o.run, []))))
                 self.log.add(o.run, "end", **out)
                 return out
         finally:
-            self._here[o.bot] -= 1
+            self._here[queue] -= 1
             for x in r.all.values():
                 self.tools.drop(x.token)
             for box in (self.tools.receivers, self.tools.waiting, self.tools.heard, self._runs):
                 box.pop(o.run, None)
 
-    async def _open(self, o: Order, x: _Sub, instructions: str, tools: frozenset) -> None:
-        self.tools.drop(x.token)
-        x.token = self.tools.issue(Pass(o.run, o.bot, o.who, tools, x.n or None, private=bool(o.only)))
-        x.session = self.sessions[o.run, x.n or None] = await self.agent.open(instructions, x.token, self._kit(o.who, bool(o.only)))
-        if o.chat:
-            self.chats.add(o.only, _runs_of(o.chat), x.session)      # 里面有私下的话，忘掉聊天时一起删
+    def _own(self, bot: str) -> dict | None:
+        """自己建的 Bot。固定的五个返回空"""
+        return self.toolbox.bots.get(bot) if bot not in BOTS and self.toolbox else None
 
-    def _kit(self, who: str, private: bool) -> Kit:
-        return self.toolbox.kit(who, private) if self.toolbox else Kit()
+    def _about(self, o: Order) -> str:
+        own = self._own(o.bot)
+        mine = {"soul": self.toolbox.bots.soul(o.bot), "name": own["name"]} if own else {}
+        return prompts.lead(o.bot, o.who, o.memory, **mine, talk=o.talk, private=o.private)
+
+    async def _open(self, o: Order, x: _Sub, instructions: str, tools: frozenset) -> None:
+        """开会话。人直接跟它说的，接着这个对话原来的会话"""
+        p = Pass(o.run, o.bot, o.who, tools, x.n or None, private=o.private)
+        kit = self.toolbox.kit(o.who, o.private, o.bot) if self.toolbox else Kit()
+        key = (o.who, o.where)
+        if o.talk and not x.n and (now := self._open_talks.get(key)) and now[2] == (kit, instructions):
+            x.session, x.token = now[0], self.tools.issue(p, now[1])
+        else:                                              # 第一次说，或者刚接了新的 MCP、改了说明书
+            x.token = self.tools.issue(p)
+            if o.talk and not x.n:
+                x.session = await self._pick_up(o, instructions, x.token, kit)
+                self._open_talks[key] = x.session, x.token, (kit, instructions)
+            else:
+                x.session = await self.agent.open(instructions, x.token, kit)
+                if o.where:
+                    self.chats.add(o.who, below(o.where), x.session)     # 里面有这个对话里的话，删对话时一起删
+        self.sessions[o.run, x.n or None] = x.session
+
+    async def _pick_up(self, o: Order, instructions: str, token: str, kit: Kit) -> str:
+        """接着上次的聊。接不上就开新的，旧的编号留着，删对话时一起删"""
+        if old := self.chats.of(o.who, o.where):
+            try:
+                await self.agent.resume(old[-1], instructions, token, kit)
+                return old[-1]
+            except NotReady as e:
+                if e.broken:
+                    raise
+        session = await self.agent.open(instructions, token, kit)
+        self.chats.add(o.who, o.where, session)
+        return session
+
+    def _tell(self, run: str, text: str) -> None:
+        if text := prompts.plain(text):
+            self.log.add(run, "talk", text=text)
 
     async def _wrap_up(self, r: _Run) -> None:
         """收尾时还没交的都停掉，写明。停干净了才能记“结束”"""
@@ -187,7 +247,7 @@ class Crew:
                 x.over, x.ok = True, False
                 self.log.add(r.order.run, "failed", x.n, why="收尾时还没交，停了")
 
-    # ---------- 组长的四个工具 ----------
+    # ---------- 组长的几个工具 ----------
 
     def _dispatch(self, p: Pass, why: str, jobs: list) -> Answer:
         r = self._runs[p.run]
@@ -209,14 +269,20 @@ class Crew:
             x.bot = to if (to := j.get("bot") or x.bot) != p.bot else ""
             x.child = f"{p.run}/{x.n}.{x.times}" if x.bot else ""
             sent.append((x, prompts.job(j["do"], j.get("done", ""), before), {
-                "n": x.n, "name": x.name, "do": j["do"], "done": j.get("done", ""), "times": x.times, **({"bot": x.bot, "child": x.child} if x.bot else {})}))
-        self.log.add(p.run, "plan", why=why, jobs=[about for *_, about in sent])
+                "n": x.n, "name": x.name, "do": prompts.plain(j["do"]) or x.name, "done": prompts.plain(j.get("done", "")), "times": x.times,
+                **({"bot": x.bot, "child": x.child} if self._known(r, x) else {})}))
+        self.log.add(p.run, "plan", why=prompts.plain(why), jobs=[about for *_, about in sent])
         for x, words, about in sent:
             self.log.add(p.run, "spawn", x.n, **{k: v for k, v in about.items() if k != "n"})
             task = asyncio.create_task(self._job(r, x, words))
             r.tasks.add(task)
             task.add_done_callback(r.tasks.discard)
         return Answer({"派了": [{"n": x.n, "name": x.name} for x, *_ in sent]})
+
+    @staticmethod
+    def _known(r: _Run, x: _Sub) -> bool:
+        """交给了哪个 Bot，能不能写进这趟活的事件：大家看得到的活里，不能说出谁自己建的 Bot"""
+        return bool(x.bot) and (x.bot in BOTS or bool(r.order.only))
 
     async def _collect(self, p: Pass, wait: float = WAIT) -> Answer:
         r, lead = self._runs[p.run], self._runs[p.run].all[0]
@@ -247,10 +313,27 @@ class Crew:
             odd += [f"第 {sub.n} 个{warn}，会如实写成缺这一块"] if warn else []
         return Answer("记下了。", warn="；".join(odd))
 
-    def _paragraph(self, p: Pass, segs: list) -> Answer:
-        r = self._runs[p.run]
-        r.segs, r.warn = segs, "；".join(w for w in (no_source(segs), self.check(segs)) if w)
-        return Answer("收到，另存了一稿。", line="写好一稿", warn=r.warn)
+    def _read(self, p: Pass) -> Answer:
+        return Answer(self._runs[p.run].order.draft.read())
+
+    def _paragraph(self, p: Pass, segs: list, n: int | None = None, part: str = "") -> Answer:
+        """写一段，或者换掉第 n 段。一定收下，问题写在旁边"""
+        r, warns = self._runs[p.run], []
+        wrote = r.order.draft.write(segs, n, part)
+        if not wrote:
+            raise Refused("这一段是空的")
+        for x in wrote:
+            warn = "；".join(w for w in (no_source(x["segs"]), self.check(x["segs"])) if w)
+            r.paras[x["n"]] = {"part": x["part"], "warn": warn}
+            warns += [warn] if warn else []
+            self.log.add(p.run, "para", **x, **({"warn": warn} if warn else {}))
+        return Answer(f"收下了，是第 {'、'.join(str(x['n']) for x in wrote)} 段。", warn="；".join(warns))
+
+    def _note(self, p: Pass, n: int, text: str) -> Answer:
+        if not (x := self._runs[p.run].order.draft.at(n)):
+            raise Refused(f"稿子里没有第 {n} 段")
+        self.log.add(p.run, "para", n=n, how="note", part=x["part"], warn=prompts.plain(text) or text)
+        return Answer("贴好了。")
 
     # ---------- 后台做一件 ----------
 
@@ -265,12 +348,13 @@ class Crew:
             x.text = "后端出错了"
         x.over = x.new = True
         line = x.text["line"] if isinstance(x.text, dict) else x.text          # 给人看的只要那句话，全部的在它那一趟里
-        self.log.add(r.order.run, "handin" if x.ok else "failed", x.n, **{"text" if x.ok else "why": line}, **({"child": x.child} if x.child else {}))
+        self.log.add(r.order.run, "handin" if x.ok else "failed", x.n, **{"text" if x.ok else "why": prompts.plain(line) or "做完了"}, **({"child": x.child} if self._known(r, x) else {}))
         r.news.set()
 
     async def _work(self, o: Order, x: _Sub, words: str) -> tuple[str, bool]:
         if not x.session:
-            await self._open(o, x, prompts.sub(o.bot), for_sub(o.bot))
+            own = self._own(o.bot)
+            await self._open(o, x, prompts.sub(own["name"] if own else NAMES[o.bot]), for_sub(o.bot))
         turn = await self._talk(x, words)
         if turn.stop != "end_turn" or not turn.text:
             raise Failed(_why(turn))
@@ -280,20 +364,24 @@ class Crew:
         """交给别的 Bot：在它那里另开一趟活。谁看得到，和原来一样"""
         words = await self._next(x, None, words)              # 还没开始就被叫停的，先等着
         self.tools.heard[x.child] = self.tools.heard.get(o.run, "")
+        own = x.bot not in BOTS                               # 他自己建的：过程只有他看得到，私下的东西不能跟着结果漏出来
         try:
-            out = await self.run(Order(x.child, x.bot, o.who, o.bot, words, x.name, o.memory, only=o.only, chat=o.chat))
+            out = await self.run(Order(x.child, x.bot, o.who, o.bot, words, x.name, o.memory, only=o.only or (o.who if own else ""),
+                                       shared=o.shared or (own and not o.only), thread=o.thread, where=o.where, draft=o.draft))
         except NotReady as e:
             out = ended(False, str(e))
             self.log.add(x.child, "end", **out)
         if out["waiting"]:
             self.tools.waiting.setdefault(o.run, []).append(out["waiting"])
+        if o.run in self._runs and (not own or o.only):      # 别人看不到的那几段，不写进大家看得到的
+            self._runs[o.run].paras |= {p["n"]: {"part": p["part"], "warn": ""} for p in out["paras"]}
         return {k: v for k, v in out.items() if v and k != "ok"}, out["ok"]
 
-    async def _talk(self, x: _Sub, words: str | None) -> Turn:
+    async def _talk(self, x: _Sub, words: str | None, tell: Callable[[str], None] = lambda text: None) -> Turn:
         """一直说到它没话要听、也没人叫停为止"""
         turn = None
         while (words := await self._next(x, turn, words)) is not None:
-            turn, words = await self._turn(x.session, words), None
+            turn, words = await self._turn(x.session, words, tell), None
         return turn
 
     async def _next(self, x: _Sub, turn: Turn | None, words: str | None) -> str | None:
@@ -316,82 +404,21 @@ class Crew:
             if not await _either(x.wake, self.agent.gone):
                 raise NotReady("停着的时候，Codex 断开了")
 
-    # ---------- 私下聊天 ----------
+    # ---------- 删对话 ----------
 
-    async def chat(self, bot: str, who: str, words: str, memory: str = "") -> str:
-        """跟 Bot 私下说一句。会话按人分开，用了什么工具也只有本人看得到。能开工、做技能、接 MCP、装插件。
-
-        memory 可以放这个人自己的私人内容。后端存聊天记录时也要按人分开。
-        """
-        run = _chat_run(bot, who)
-        async with self._talking[who, bot]:
-            self.log.only(run, who)
-            self.tools.heard[run] = f"{self.tools.heard.get(run, '')}\n{words}"
-            kit, now = self._kit(who, True), self._open_chats.get((who, bot))
-            if not now or now[2] != kit:                      # 第一次说话，或者刚接了新的 MCP
-                token = self.tools.issue(Pass(run, bot, who, for_chat(bot), private=True))
-                if self.start:
-                    self.tools.receivers[run] = {START: lambda p, **a: self._start_work(p, memory, **a)}
-                try:
-                    session = await self._pick_up(bot, who, prompts.chat(bot, who, memory), token, kit)
-                except BaseException:
-                    self.tools.drop(token)
-                    raise
-                if now:
-                    self.tools.drop(now[1])
-                self._open_chats[who, bot] = session, token, kit
-            news = self.chats.news.pop((who, bot), [])
-            try:
-                async with asyncio.timeout(CHAT):
-                    turn = await self._turn(self._open_chats[who, bot][0], prompts.news(news, words))
-            except BaseException as e:
-                # 上一句可能还没停干净，这个会话先放下，下一句重新接
-                self.tools.drop(self._open_chats.pop((who, bot))[1])
-                self.chats.news[who, bot] = news + self.chats.news[who, bot]
-                if isinstance(e, TimeoutError):
-                    raise Failed(f"超过 {CHAT} 秒没答完，停了") from e
-                raise
-            finally:
-                self.tools.waiting.pop(run, None)
-            if turn.stop != "end_turn" or not turn.text:
-                raise Failed(_why(turn))
-            return turn.text
-
-    def _start_work(self, p: Pass, memory: str, bot: str, line: str, task: str) -> Answer:
-        """从聊天里派一趟活到后台。默认只有本人看得到"""
-        o = Order(self.log.new_run(), bot, p.who, p.who, task, line, memory, only=p.who, chat=p.bot)
-        self.tools.heard[o.run] = self.tools.heard.get(p.run, "")
-        ahead = self.start(o)
-        return Answer(f"开工了，编号 {o.run}{f'，前面还有 {ahead} 趟' if ahead else ''}。做完结果会回到这里。", line=f"开工了，编号 {o.run}")
-
-    async def _pick_up(self, bot: str, who: str, instructions: str, token: str, kit: Kit) -> str:
-        """接着上次的聊。接不上就开新的，旧的编号留着，“忘掉”时一起删"""
-        if old := self.chats.of(who, bot):
-            try:
-                await self.agent.resume(old[-1], instructions, token, kit)
-                return old[-1]
-            except NotReady as e:
-                if e.broken:
-                    raise
-        session = await self.agent.open(instructions, token, kit)
-        self.chats.add(who, bot, session)
-        return session
-
-    async def forget_chat(self, bot: str, who: str) -> None:
-        """忘掉这段聊天，连 Codex 存在本机的记录一起删，从这里派出去的活也算。没删成会抛 Failed，编号留着，可以再试"""
-        async with self._talking[who, bot]:
-            for key in (bot, _runs_of(bot)):
-                for session in self.chats.of(who, key):
-                    try:
-                        await self.agent.forget(session)
-                    except NotReady as e:
-                        raise Failed("还没删掉，过一会儿再试") from e
-                    self.chats.drop(who, key, session)
-            if got := self._open_chats.pop((who, bot), None):
-                self.tools.drop(got[1])
-            self.chats.news.pop((who, bot), None)
-            self.tools.heard.pop(_chat_run(bot, who), None)
-            self.log.forget(_chat_run(bot, who))
+    async def forget(self, bot: str, who: str, thread: str = "") -> None:
+        """删掉这个对话的会话，它派出去的也算。没删成会抛 Failed，编号留着，可以再试"""
+        for where in (place(bot, thread), place(bot, thread, private=False)):
+            async with self.chats.talking[who, where]:
+                for key in (where, below(where)):
+                    for session in self.chats.of(who, key):
+                        try:
+                            await self.agent.forget(session)
+                        except NotReady as e:
+                            raise Failed("还没删掉，过一会儿再试") from e
+                        self.chats.drop(who, key, session)
+                self._open_talks.pop((who, where), None)
+                self._heard.pop((who, where), None)
 
     # ---------- 人来打断、插话。谁能点，由后端先查：这个 Bot 的主人，和派活的人。n 是 0 就是组长，连它下面的一起 ----------
 
@@ -467,10 +494,10 @@ class Crew:
 
     # ---------- 说一轮 ----------
 
-    async def _turn(self, session: str, words: str) -> Turn:
+    async def _turn(self, session: str, words: str, tell: Callable[[str], None]) -> Turn:
         """说一轮，等它做完。一直没动静就当连不上。外面不等了，这里要停干净"""
         moved = asyncio.Event()
-        asking, sign = asyncio.ensure_future(self.agent.ask(session, words, moved)), asyncio.ensure_future(moved.wait())
+        asking, sign = asyncio.ensure_future(self.agent.ask(session, words, moved, tell)), asyncio.ensure_future(moved.wait())
         try:
             await asyncio.wait((asking, sign), timeout=self.first, return_when=asyncio.FIRST_COMPLETED)
             if not asking.done() and not moved.is_set():
@@ -485,16 +512,6 @@ class Crew:
             raise
         finally:
             sign.cancel()
-
-
-def _chat_run(bot: str, who: str) -> str:
-    """私下聊天里用的工具，记在这个编号下面"""
-    return f"chat-{who}-{bot}"
-
-
-def _runs_of(bot: str) -> str:
-    """从聊天派出去的活，它们的会话编号另外记一串，见 chats.Chats"""
-    return f"{bot}+"
 
 
 async def _either(wake: asyncio.Event, gone: asyncio.Event) -> bool:
