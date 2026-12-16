@@ -12,7 +12,7 @@
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-### 1.1 前端原型（`frontend/`）
+### 1.1 前端（`frontend/`）
 
 ```bash
 cd frontend

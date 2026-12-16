@@ -1,12 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
-import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
-import type { AppState, NumRef, Role } from './domain/types'
+import { held, spread, ticksOf } from './domain/live'
+import { runs, runsFor, type Run } from './domain/runs'
+import { SCHEMA, isStopped, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
+import type { AppState, ArtifactId, NumRef, Role } from './domain/types'
 
 const KEY = 'scienceflow-prototype'
 
-export interface Job { title: string; by: Role }
-export interface Route { page: 'map' | 'node' | 'trace' | 'inbox' | 'library'; id?: string; sub?: string }
+/** after：做完以后的状态，只在本机内存里；ids：这次会干的几趟活；tick：放到第几拍。ids 为空就只显示一句话 */
+export interface Job { title: string; by: Role; after: AppState | null; ids: string[]; tick: number }
+const TICK = 240
+const PAGES = ['bot', 'msg', 'trace', 'library', 'map'] as const
+export interface Route { page: (typeof PAGES)[number]; id?: string; sub?: string }
+/** 右侧抽屉：完整的表，或者选数据 */
+export type Panel = { t: 'table'; id: ArtifactId } | { t: 'data' } | null
 
 interface Store {
   s: AppState
@@ -15,9 +22,14 @@ interface Store {
   job: Job | null
   toast: string | null
   source: { ref: NumRef; x: number; y: number } | null
-  act: (a: Action) => boolean
+  panel: Panel
+  setPanel: (p: Panel) => void
+  /** quiet：做不了也不提示，用于“已读”这类自动动作 */
+  act: (a: Action, quiet?: boolean) => boolean
   /** 回放一段录制：先显示进度，再落状态 */
-  play: (job: Job, ms: number, a: Action | Action[], then?: () => void) => void
+  play: (job: Pick<Job, 'title' | 'by'>, ms: number, a: Action | Action[], then?: () => void) => void
+  /** 不看过程，直接看结果 */
+  skip: () => void
   go: (to: string) => void
   setRole: (r: Role, to?: string) => void
   jump: (stage: number) => void
@@ -27,6 +39,28 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null)
 export const useStore = () => useContext(Ctx)!
+
+/** 正在放的几趟活，各自放到第几拍。按现在是谁在看来过滤，没批准回传的结果，中途换人看也不会露出来 */
+export function useLive(): { r: Run; t: number }[] {
+  const { job, role } = useStore()
+  return useMemo(() => {
+    if (!job?.after) return []
+    const list = runsFor(job.after, role).filter((r) => job.ids.includes(r.id))
+    const at = spread(list, job.tick)
+    return list.map((r, i) => ({ r, t: at[i] })).filter((x) => x.t >= 0)
+  }, [job, role])
+}
+
+/** 这个人看得到的记录。正在放的时候，手上那趟已经收尾的，先按收尾后的样子显示，免得看着像两趟一起做 */
+export function useRuns(): Run[] {
+  const { s, job, role } = useStore()
+  return useMemo(() => {
+    const now = runsFor(s, role)
+    if (!job?.after) return now
+    const then = runsFor(job.after, role)
+    return now.map((r) => (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r)
+  }, [s, job?.after, role])
+}
 
 function read(): AppState | null {
   try {
@@ -51,7 +85,7 @@ const readRole = (): Role => {
 }
 const readRoute = (): Route => {
   const [page, id, sub] = location.hash.replace(/^#\/?/, '').split('/')
-  return ['map', 'node', 'trace', 'inbox', 'library'].includes(page) ? { page: page as Route['page'], id: id || undefined, sub } : { page: 'map', id: 'interpret' }
+  return (PAGES as readonly string[]).includes(page) ? { page: page as Route['page'], id: id || undefined, sub } : { page: 'bot', id: 'main' }
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -61,6 +95,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [job, setJob] = useState<Job | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [source, showSource] = useState<Store['source']>(null)
+  const [panel, setPanel] = useState<Panel>(null)
   const live = useRef(s)
   const timer = useRef(0)
   const toastTimer = useRef(0)
@@ -75,6 +110,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const onHash = () => {
       setRoute(readRoute())
       showSource(null)
+      setPanel(null)
     }
     // 同一浏览器开三个窗口时，状态互相同步
     const onStorage = (e: StorageEvent) => {
@@ -99,30 +135,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600)
   }, [])
 
-  const act = useCallback((a: Action) => {
+  const act = useCallback((a: Action, quiet = false) => {
     // 以存档为准：别的窗口可能刚写过，而同步事件还没到
     const now = read() ?? live.current
     const next = reduce(now, a)
     if (next === now) {
       commit(now)
-      notify(changedAnchor(now) ? '锚点已改，没有对应录制，这一步先暂停' : '这一步现在做不了，可能已经在别的窗口处理过')
+      if (!quiet) notify(changedAnchor(now) ? '锚点已改，没有对应录制，这一步先暂停' : '这一步现在做不了，可能已经在别的窗口处理过')
       return false
     }
     commit(next)
     return true
   }, [commit, notify])
 
+  const ending = useRef<(() => void) | null>(null)
   const play = useCallback<Store['play']>((j, ms, a, then) => {
-    clearTimeout(timer.current)
-    const { epoch } = read() ?? live.current
-    setJob(j)
-    timer.current = window.setTimeout(() => {
+    clearInterval(timer.current)
+    const now = read() ?? live.current
+    const list = [a].flat()
+    ending.current = () => {
+      clearInterval(timer.current)
+      ending.current = null
       setJob(null)
-      if ((read() ?? live.current).epoch !== epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
-      const ok = [a].flat().every((x) => act(x))
+      if ((read() ?? live.current).epoch !== now.epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
+      const ok = list.every((x) => act(x))
       if (ok) then?.()
-    }, ms)
+    }
+    // 先在副本上走一遍，拿到这次会干的几趟活，再一拍一拍放出来。系统设了“减少动态效果”就不放
+    const had = new Set(runs(now).map((r) => r.id))
+    const after = list.reduce(reduce, now)
+    const fresh = matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : runs(after).filter((r) => !had.has(r.id))
+    const total = fresh.reduce((n, r) => n + ticksOf(r), 0)
+    let tick = 0
+    setJob({ ...j, after: fresh.length ? after : null, ids: fresh.map((r) => r.id), tick })
+    timer.current = total
+      ? window.setInterval(() => { if (held(fresh, tick, (k) => isStopped(live.current, k))) return; if (++tick >= total) ending.current?.(); else setJob((x) => x && { ...x, tick }) }, TICK)
+      : window.setTimeout(() => ending.current?.(), ms)
   }, [act, notify])
+  const skip = useCallback(() => ending.current?.(), [])
 
   const go = useCallback((to: string) => {
     location.hash = '/' + to
@@ -131,26 +181,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setRole = useCallback((r: Role, to?: string) => {
     const url = new URL(location.href)
     url.searchParams.set('as', r)
-    // 待办卡片是按角色分的，换角色时不沿用上一个人的卡片
+    // 会话是按人分的，换角色时不沿用上一个人的会话
     const now = readRoute()
-    const hash = to ?? (now.page === 'inbox' ? 'inbox' : [now.page, now.id, now.sub].filter(Boolean).join('/'))
+    const hash = to ?? (now.page === 'msg' ? 'msg' : [now.page, now.id, now.sub].filter(Boolean).join('/'))
     url.hash = '/' + hash
     history.replaceState(null, '', url)
     setRoleState(r)
+    // 上一个人的提示不留给下一个人看
+    setToast(null)
     setRoute(readRoute())
     showSource(null)
+    setPanel(null)
   }, [])
 
   const jump = useCallback((stage: number) => {
-    clearTimeout(timer.current)
+    clearInterval(timer.current)
+    ending.current = null
     setJob(null)
     showSource(null)
+    setPanel(null)
     commit({ ...stateAt(stage), epoch: Date.now() })
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, route, job, toast, source, act, play, go, setRole, jump, notify, showSource }),
-    [s, role, route, job, toast, source, act, play, go, setRole, jump, notify],
+    () => ({ s, role, route, job, toast, source, panel, setPanel, act, play, skip, go, setRole, jump, notify, showSource }),
+    [s, role, route, job, toast, source, panel, act, play, skip, go, setRole, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

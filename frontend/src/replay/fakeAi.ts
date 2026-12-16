@@ -40,12 +40,22 @@ export function detectAnchorConflict(text: string, anchors: Anchor[]) {
   return { anchor: sample.id, before: sample.value, after: sample.value.replace(now[0], `${said[1]}–${said[2]}`) }
 }
 
+/** 听起来想改哪个锚点：直接说“改主样本”，或者说样本要用别的年份 */
+export function detectAnchorWish(text: string, anchors: Anchor[]): { id: Anchor['id']; value?: string } | null {
+  const clash = detectAnchorConflict(text, anchors)
+  if (clash && /改|换|样本/.test(text)) return { id: clash.anchor, value: clash.after }
+  if (/(不|别|不要|不用)(想|用|再)?(改|换|调整)/.test(text)) return null
+  // 要改的是锚点本身，不是它的写法：“改主样本”“主样本换成……”，而不是“换一种方式写研究问题”
+  const hit = anchors.find((a) => new RegExp(`(改|换|调整)(一下|下|掉)?${a.label}|${a.label}(想|要|得|能不能)?(改|换|调整)(一下|下|成|为|掉)?([，。,]|$|[^，。]{0,12}(制造业|指数|年))`).test(text))
+  return hit ? { id: hit.id } : /(改|换|调整)(一下|下)?锚点|锚点(想|要|得)?(改|换|调整)/.test(text) ? { id: 'sample' } : null
+}
+
 const locksStrong = (slots: Slot[]) => slots.some((s) => s.id === 'strength' && s.value === '强')
 
 /** 第 1 步前置过滤：与原话冲突的片段由代码让位，不进入模型候选 */
 function guard(slots: Slot[]): Decision | null {
   return locksStrong(slots)
-    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '原话锁定了“结论强度：强”，这次让位，不放进写作要求。' }
+    ? { snippet: 'conservative', strength: 'suggest', by: 'code', overridden: true, reason: '甲要求结论写得鲜明，所以这条没用。' }
     : null
 }
 
@@ -60,12 +70,12 @@ const RECORDED_PICKS: Decision[] = [
 export function pickByRule(slots: Slot[]): Decision[] {
   const g = guard(slots)
   return [
-    g ?? { snippet: 'conservative', strength: 'default', by: 'rule', reason: '原话没有锁定结论强度，按校验区默认值。' },
-    { snippet: 'threeLine', strength: 'default', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'coefReport', strength: 'default', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'turningPoint', strength: 'suggest', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'litExpand', strength: 'off', by: 'rule', reason: '校验区默认值。' },
-    { snippet: 'logUnit', strength: 'default', by: 'rule', reason: '校验区默认值。' },
+    g ?? { snippet: 'conservative', strength: 'default', by: 'rule', reason: '原话没提语气，按写正文时的默认规则。' },
+    { snippet: 'threeLine', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'coefReport', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'turningPoint', strength: 'suggest', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'litExpand', strength: 'off', by: 'rule', reason: '写正文时的默认规则。' },
+    { snippet: 'logUnit', strength: 'default', by: 'rule', reason: '写正文时的默认规则。' },
   ]
 }
 

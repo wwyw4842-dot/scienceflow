@@ -60,7 +60,7 @@ export const ARTIFACTS: Record<ArtifactId, { name: string; title: string; hash: 
     },
   },
   t3: {
-    name: '表 3', title: '非线性关系检验', hash: '#7c02', by: '乙，周三 16:40',
+    name: '表 3', title: '倒 U 型检验', hash: '#7c02', by: '乙，周三 16:40',
     fields: {
       b1: { label: '一次项系数', value: f(U_ESTIMATE.b1, 3) },
       se1: { label: '一次项标准误', value: f(U_ESTIMATE.se1, 3) },

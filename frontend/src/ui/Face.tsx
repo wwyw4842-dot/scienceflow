@@ -1,0 +1,27 @@
+import { BOTS } from '../domain/bots'
+import { isOver } from '../domain/live'
+import { moodOf, type Mood } from '../domain/mood'
+import type { BotId } from '../domain/types'
+import { useLive, useStore } from '../store'
+
+const FACES = import.meta.glob<string>('../assets/avatars/*.{jpg,webp}', { eager: true, query: '?url', import: 'default' })
+const faceOf = (m: Mood, ext: 'jpg' | 'webp') => FACES[`../assets/avatars/${m}.${ext}`]
+
+/**
+ * Bot 的大头像：小幽灵按状态换表情，会动；系统开了“减少动态效果”就用静态图。
+ * 外圈颜色和角标认得出是哪个 Bot。行内的小头像仍用一个字，太小看不清脸
+ */
+export function BotFace({ bot, size }: { bot: BotId; size?: 'lg' }) {
+  const { s, role } = useStore()
+  const live = useLive()
+  const mood = moodOf(s, bot, role, live.length > 0, live.some((x) => x.r.bot === bot && !isOver(x.r, x.t)))
+  return (
+    <span className={`av face a-${bot} ${size ?? ''}`} data-mood={mood} aria-hidden="true">
+      <picture key={mood}>
+        <source media="(prefers-reduced-motion: reduce)" srcSet={faceOf(mood, 'jpg')} />
+        <img src={faceOf(mood, 'webp')} alt="" draggable={false} />
+      </picture>
+      <i>{BOTS[bot].mark}</i>
+    </span>
+  )
+}

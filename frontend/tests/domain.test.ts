@@ -4,9 +4,12 @@ import { describe, expect, it } from 'vitest'
 import { checkAdherence, plainText, runRedlines } from '../src/domain/checks'
 import { ARTIFACTS, U, U_ESTIMATE, uTest } from '../src/domain/stats'
 import {
-  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, relayedOn, snippetStats, stageOf, stateAt,
+  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, shortTitle, snippetStats, stageOf, stateAt, usesAnchors,
 } from '../src/domain/state'
-import { JIA_WORDS, PI_NOTE, YI_REASON, detectSlots } from '../src/replay/fakeAi'
+import { asks } from '../src/domain/asks'
+import { threads } from '../src/domain/feed'
+import { queueOf } from '../src/domain/team'
+import { JIA_WORDS, PI_NOTE, YI_REASON, detectAnchorWish, detectSlots } from '../src/replay/fakeAi'
 import type { Action } from '../src/domain/state'
 import type { AppState } from '../src/domain/types'
 
@@ -74,13 +77,14 @@ describe('主故事线', () => {
     const c = draftOf(s, 'v1')!.decisions.find((d) => d.snippet === 'conservative')!
     expect(c).toMatchObject({ strength: 'suggest', by: 'code', overridden: true })
     expect(draftOf(s, 'v1')!.checks.map((x) => x.ok)).toEqual([true, false, true])
-    expect(inbox(s, 'yi').map((x) => x.kind)).toContain('override')
+    // 只是告诉乙一声，不出要处理的卡片
+    expect(inbox(s, 'yi')).toEqual([])
   })
   it('乙算完不等于交接闭环，甲重跑通过后才闭环', () => {
     const run = reduce(stateAt(4), { type: 'returnHandoff', as: 'yi' })
-    expect(run.cards.find((c) => c.kind === 'handoff')!.result).toContain('等甲重跑')
+    expect(run.cards.find((c) => c.kind === 'handoff')!.result).toContain('等甲更新正文')
     const done = reduce(run, { type: 'rewrite', as: 'jia' })
-    expect(done.cards.find((c) => c.kind === 'handoff')!.result).toBe('已闭环，红线 3/3')
+    expect(done.cards.find((c) => c.kind === 'handoff')!.result).toBe('检验补好了，三条红线都过了')
     expect(draftOf(done, 'v2')!.checks.every((c) => c.ok)).toBe(true)
   })
   it('A/B 两版输入只差一条规范', () => {
@@ -147,7 +151,7 @@ describe('离线回放不编造', () => {
     const s = reduce(initialState(), say('请写得更有文采'))
     expect(s.phase).toBe('unrecorded')
     expect(s.drafts).toHaveLength(0)
-    expect(s.ruleDecisions!.every((d) => d.by !== 'llm')).toBe(true)
+    expect(s.utterances.at(-1)!.rule!.every((d) => d.by !== 'llm')).toBe(true)
   })
   it('点掉一个标签就不再命中录制', () => {
     expect(reduce(initialState(), say(JIA_WORDS, detectSlots(JIA_WORDS).slice(1))).phase).toBe('unrecorded')
@@ -166,7 +170,7 @@ describe('离线回放不编造', () => {
 })
 
 describe('锚点', () => {
-  const proposed = stateAt(6)
+  const proposed = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
   const card = proposed.cards.find((c) => c.kind === 'anchor')!.id
   it('成员不能直接改锚点，只能提议', () => {
     expect(proposed.anchors.find((a) => a.id === 'sample')!.value).toBe('2011–2022 制造业')
@@ -205,30 +209,7 @@ describe('原话逐字保存', () => {
   })
   it('规则理由不替用户编引语', () => {
     const s = reduce(initialState(), say('写得有力！'))
-    expect(s.ruleDecisions![0].reason).not.toContain('结论要写得鲜明')
-  })
-})
-
-describe('代录原话', () => {
-  const text = '机制先别写进结论。'
-  const s1 = reduce(initialState(), { type: 'relay', as: 'jia', by: 'pi', text, nodeId: 'interpret' })
-  const card = s1.cards.at(-1)!
-  it('本人确认前不生效，确认后逐字出现在那一步', () => {
-    expect(inbox(s1, 'pi').map((c) => c.id)).toEqual([card.id])
-    expect(relayedOn(s1, 'interpret')).toEqual([])
-    const s2 = reduce(s1, { type: 'resolveCard', as: 'pi', card: card.id, result: '已确认' })
-    expect(relayedOn(s2, 'interpret').map((u) => u.text)).toEqual([text])
-  })
-  it('否认后不生效；别人不能代替确认；不能代录自己', () => {
-    expect(relayedOn(reduce(s1, { type: 'resolveCard', as: 'pi', card: card.id, result: '不是原话，未生效' }), 'interpret')).toEqual([])
-    expect(reduce(s1, { type: 'resolveCard', as: 'jia', card: card.id, result: '已确认' })).toBe(s1)
-    const s0 = initialState()
-    expect(reduce(s0, { type: 'relay', as: 'jia', by: 'jia', text, nodeId: 'interpret' })).toBe(s0)
-  })
-  it('同时有两句待确认时，只确认卡片对应的那句', () => {
-    const s = reduce(reduce(initialState(), { type: 'relay', as: 'yi', by: 'jia', text, nodeId: 'lit' }), { type: 'resolveCard', as: 'jia', card: 'c-relay', result: '已确认' })
-    expect(relayedOn(s, 'idea')).toHaveLength(1)
-    expect(relayedOn(s, 'lit')).toHaveLength(0)
+    expect(s.utterances.at(-1)!.rule![0].reason).not.toContain('结论要写得鲜明')
   })
 })
 
@@ -237,7 +218,7 @@ describe('岔路不留死结', () => {
   it('交接草稿没发，乙自己补跑：草稿撤下，定稿后没有残留待办', () => {
     let s = run(stateAt(2), { type: 'addUTest', as: 'yi' }, { type: 'runUTest', as: 'yi' })
     expect(s.cards.some((c) => c.kind === 'handoff')).toBe(false)
-    expect(nextStep(s)).toMatchObject({ role: 'jia', to: 'map/interpret' })
+    expect(nextStep(s)).toMatchObject({ role: 'jia', text: '用检验结果更新正文' })
     s = run(s, { type: 'rewrite', as: 'jia' }, { type: 'approveDraft', as: 'yi' }, { type: 'signoff', as: 'pi' })
     expect(s.phase).toBe('final')
     expect(reduce(s, { type: 'sendHandoff', as: 'jia' })).toBe(s)
@@ -259,25 +240,18 @@ describe('岔路不留死结', () => {
     const s = stateAt(4)
     expect(nodeStatus(s, s.nodes.find((n) => n.id === 'interpret')!)).toMatchObject({ label: '检验已完成，待回传' })
   })
-  it('自动补的连线不会成环', () => {
-    let s = run(initialState(), { type: 'removeEdge', id: 'e-base-int' }, { type: 'addEdge', source: 'interpret', target: 'baseline' }, { type: 'addUTest', as: 'yi' })
-    const hop = (id: string, seen: string[] = []): boolean => seen.includes(id) || s.edges.filter((e) => e.source === id).some((e) => hop(e.target, [...seen, id]))
-    expect(s.nodes.some((n) => hop(n.id))).toBe(false)
-    s = run(initialState(), { type: 'addUTest', as: 'yi' })
-    expect(s.edges.filter((e) => [e.source, e.target].includes('utest'))).toHaveLength(2)
-  })
   it('标为待重跑后状态看得见，也能改回', () => {
     const s = run(initialState(), { type: 'resolveCard', as: 'jia', card: 'c-stale', result: RERUN })
     const lit = s.nodes.find((n) => n.id === 'lit')!
-    expect(nodeStatus(s, lit).label).toBe('v2 待重跑')
-    expect(nodeStatus(reduce(s, { type: 'settleStale', as: 'jia', id: 'lit' }), lit).label).toBe('已采用 v2')
+    expect(nodeStatus(s, lit).label).toBe('结果要重做')
+    expect(nodeStatus(reduce(s, { type: 'settleStale', as: 'jia', id: 'lit' }), lit).label).toBe('已完成')
   })
 })
 
 describe('锚点变更和主流程交叉', () => {
   const propose: Action = { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: 'x' }
   const approve = (s: AppState) => reduce(s, { type: 'decideAnchor', as: 'pi', card: s.cards.find((c) => c.kind === 'anchor' && c.status === 'open')!.id, choice: 'approve' })
-  const flow = STAGES.slice(1).flatMap((x) => x.actions).filter((a) => a.type !== 'proposeAnchor')
+  const flow = STAGES.slice(1).flatMap((x) => x.actions)
   it.each(STAGES.map((_, i) => i))('第 %i 步批准新样本后，旧结果不能再往下走到定稿；改回后能走完', (stage) => {
     const base = stateAt(stage)
     const open = base.cards.some((c) => c.kind === 'anchor' && c.status === 'open')
@@ -294,7 +268,7 @@ describe('锚点变更和主流程交叉', () => {
   it('锚点过期的结果不能靠“核对过”放行', () => {
     const s = approve(reduce(stateAt(5), propose))
     const card = s.cards.find((c) => c.kind === 'stale' && c.nodeId === 'utest')!.id
-    expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: '核对过，不用重跑' })).toBe(s)
+    expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: '看过了，不用改' })).toBe(s)
     expect(reduce(s, { type: 'resolveCard', as: 'yi', card, result: RERUN }).anchorStale.utest).toBe('rerun')
   })
   it('甲改口只留最后一张冲突卡；批准后别人的旧提议作废', () => {
@@ -309,22 +283,109 @@ describe('锚点变更和主流程交叉', () => {
   })
 })
 
-describe('地图编辑', () => {
-  it('拒绝会成环的连线', () => {
-    const s = initialState()
-    expect(reduce(s, { type: 'addEdge', source: 'robust', target: 'baseline' })).toBe(s)
-    expect(reduce(s, { type: 'addEdge', source: 'robust', target: 'interpret' }).edges).toHaveLength(s.edges.length + 1)
+describe('研究地图只看不改', () => {
+  const branch = (s: AppState) => { const p = reduce(s, { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: 'x' }); return reduce(p, { type: 'decideAnchor', as: 'pi', card: p.cards.at(-1)!.id, choice: 'parallel' }) }
+  it('步骤只会因为进度变多：补检验、张老师另开支线', () => {
+    const ids = STAGES.map((_, i) => stateAt(i).nodes.length)
+    expect(ids).toEqual([5, 5, 5, 5, 6, 6, 6, 6, 6, 6])
+    const s = branch(initialState())
+    expect(s.nodes.at(-1)).toMatchObject({ title: '支线：2015–2022 制造业', owner: 'yi', side: expect.stringContaining('把主样本换成“2015–2022 制造业”') })
+    expect(s.edges.at(-1)).toMatchObject({ source: 'robust', target: s.nodes.at(-1)!.id })
   })
-  it('只能删自己新增的步骤，连线一起删', () => {
-    const s = reduce(initialState(), { type: 'addNode', as: 'jia', title: '异质性分析', zone: 'verify' })
-    const id = s.nodes.at(-1)!.id
-    expect(reduce(s, { type: 'removeNode', as: 'yi', id })).toBe(s)
-    expect(reduce(s, { type: 'removeNode', as: 'jia', id: 'interpret' })).toBe(s)
-    expect(reduce(s, { type: 'removeNode', as: 'jia', id }).edges).toEqual(initialState().edges)
+  it('支线不装作会跑完：写明排着、没有录制；两条支线不叠在一起', () => {
+    let s = branch(initialState())
+    expect(nodeStatus(s, s.nodes.at(-1)!)).toMatchObject({ label: '排队中', desc: '演示版没有录制，跑不出结果' })
+    expect(queueOf(s, 'stat').at(-1)).toMatchObject({ from: 'pi', state: 'wait' })
+    s = branch(s)
+    const at = s.nodes.filter((n) => n.side).map((n) => `${n.x},${n.y}`)
+    expect(new Set(at).size).toBe(2)
+  })
+  it('要重做的步骤，在消息里说“改好了”，地图自己更新', () => {
+    const s = reduce(initialState(), { type: 'resolveCard', as: 'jia', card: 'c-stale', result: RERUN })
+    const q = asks(s, 'jia').find((a) => a.id === 'redo-lit')!
+    expect(threads(s, 'jia').find((t) => t.key === 'stat')!.posts.some((p) => p.ask?.id === q.id)).toBe(true)
+    const n = reduce(s, q.options[0].run('')[0])
+    expect(nodeStatus(n, n.nodes.find((x) => x.id === 'lit')!).label).toBe('已完成')
+    expect(asks(n, 'jia').some((a) => a.id === 'redo-lit')).toBe(false)
+  })
+  it('张老师派的任务，同学让 Bot 开工后自动多一步；老师的原话一字不改；说做完了就标完成', () => {
+    const text = '补一张描述统计表，周四要。'
+    let s = reduce(initialState(), { type: 'assign', as: 'pi', to: 'yi', text })
+    const id = s.messages.at(-1)!.id
+    expect(s.nodes).toHaveLength(5)
+    expect(reduce(s, { type: 'startTask', as: 'jia', id })).toBe(s)
+    s = reduce(s, { type: 'startTask', as: 'yi', id })
+    const n = s.nodes.at(-1)!
+    expect(n).toMatchObject({ title: '补一张描述统计表', owner: 'yi', task: id })
+    expect(s.messages.find((m) => m.nodeId === n.id)!.text).toBe(text)
+    expect(nodeStatus(s, n).label).toBe('排队中')
+    expect(queueOf(s, 'stat').some((x) => x.what === n.title)).toBe(true)
+    expect(reduce(s, { type: 'startTask', as: 'yi', id })).toBe(s)
+    s = reduce(s, { type: 'finishTask', as: 'yi', id })
+    expect(nodeStatus(s, n)).toMatchObject({ label: '已完成', desc: '乙说做完了' })
+    expect(queueOf(s, 'stat').some((x) => x.what === n.title)).toBe(false)
+  })
+  it('步骤名去掉编号，小数点不断句，不会变成“1”或空白', () => {
+    expect(shortTitle('1. 按企业规模分组回归，2. 画边际效应图')).toBe('按企业规模分组回归')
+    expect(shortTitle('2.5% 缩尾后再跑一遍')).toBe('2.5% 缩尾后再跑一遍')
+    expect(shortTitle('U.S. 样本也跑一下')).toBe('U.S. 样本也跑一下')
+    expect(shortTitle('。先做异质性')).toBe('先做异质性')
+    for (const x of ['1', '...', '（1）', '。']) expect(shortTitle(x), x).not.toBe('')
+  })
+  it('想法公开、试试看、再公开，地图上谁也不压住谁，也不往右撑宽', () => {
+    let s = initialState()
+    for (const t of ['先看补贴的作用', '再看地区差别']) { s = reduce(s, { type: 'ideaAdd', as: 'jia', text: t }); s = reduce(s, { type: 'ideaShare', as: 'jia', id: s.ideas.at(-1)!.id }) }
+    s = reduce(s, { type: 'ideaTry', as: 'pi', id: s.ideas.at(-2)!.id })
+    for (const t of ['试试分行业', '换个测度', '看国企']) { s = reduce(s, { type: 'ideaAdd', as: 'yi', text: t }); s = reduce(s, { type: 'ideaShare', as: 'yi', id: s.ideas.at(-1)!.id }) }
+    for (const a of s.nodes) for (const b of s.nodes) if (a !== b) expect(Math.abs(a.x - b.x) >= 200 || Math.abs(a.y - b.y) >= 110, `${a.title} ${b.title}`).toBe(true)
+    expect(Math.max(...s.nodes.map((n) => n.x))).toBe(556)
+  })
+  it('改了两个锚点再改回一个：提醒里写的是还没改回来的那个；一次全改回，不会多发“改了”', () => {
+    const set = (s: AppState, anchor: 'sample' | 'measure', value: string) => reduce(s, { type: 'changeAnchor', as: 'pi', anchor, value, reason: '' })
+    let s = set(set(stateAt(6), 'sample', '2015–2022 制造业'), 'measure', '数字金融指数')
+    const open = () => s.cards.filter((c) => c.kind === 'stale' && c.change && c.status === 'open').map((c) => c.title)
+    expect(open().every((t) => t.startsWith('核心测度、主样本改了'))).toBe(true)
+    s = set(s, 'sample', '2011–2022 制造业')
+    expect(open().length).toBeGreaterThan(0)
+    expect(open().every((t) => t.startsWith('核心测度改了'))).toBe(true)
+    const n = s.cards.length
+    s = reduce(s, { type: 'restoreAnchors', as: 'pi' })
+    expect(s.cards.length).toBe(n)
+    expect(open()).toEqual([])
+  })
+  it('批准锚点提议前，列出哪几步作废；提议改回原值，就说旧结果能接着用', () => {
+    const card = (s: AppState, value: string) => { const p = reduce(s, { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value, reason: 'x' }); return asks(p, 'pi').find((a) => a.urgent)!.permit!.affects }
+    expect(card(stateAt(5), '2015–2022 制造业')).toContain('这 4 步的结果作废，要重新算：基准面板回归、稳健性检验')
+    expect(card(reduce(stateAt(5), { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' }), '2011–2022 制造业')).toContain('旧结果能接着用')
+  })
+  it('本来就在地图上的任务，不会再多出一步', () => {
+    const s = initialState()
+    expect(reduce(s, { type: 'startTask', as: 'jia', id: 'm1' })).toBe(s)
+  })
+  it('张老师自己改锚点：立即生效，用到它的步骤作废并通知负责人，别人的旧提议作废；能改回来', () => {
+    const before = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2016–2022 制造业', reason: 'x' })
+    const change: Action = { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' }
+    expect(reduce(before, { ...change, as: 'yi' })).toBe(before)
+    const s = reduce(before, change)
+    expect(s.anchors.find((a) => a.id === 'sample')!.value).toBe('2015–2022 制造业')
+    // 界面上列出的，和真正作废的是同一批
+    expect(Object.keys(s.anchorStale).sort()).toEqual(usesAnchors(before).map((n) => n.id).sort())
+    expect(inbox(s, 'pi').some((c) => c.kind === 'anchor')).toBe(false)
+    expect(threads(s, 'pi').some((t) => t.key === 'pi')).toBe(false)
+    expect(threads(s, 'yi').find((t) => t.key === 'pi')!.posts.some((p) => p.text.includes('旧结果先别用'))).toBe(true)
+    expect(nextStep(s)).toBeNull()
+    expect(nextStep(reduce(s, { ...change, value: '2011–2022 制造业' }))).not.toBeNull()
+  })
+  it('跟总管说想改哪个锚点，听得出来；问问题和普通要求不算', () => {
+    const { anchors } = initialState()
+    expect(detectAnchorWish('我想改核心测度', anchors)).toEqual({ id: 'measure' })
+    expect(detectAnchorWish('主样本换成 2015–2022 年吧', anchors)).toEqual({ id: 'sample', value: '2015–2022 制造业' })
+    expect(detectAnchorWish('锚点要调整一下', anchors)).toEqual({ id: 'sample' })
+    for (const x of ['结论写得鲜明', '2012–2018 的政策背景也写一句', '改一下第二句', '主样本不改，文字短一点', '锚点不要改，直接写', '换一种方式写研究问题', '先交代研究问题，再换一段讲结果']) expect(detectAnchorWish(x, anchors), x).toBeNull()
   })
 })
 
 it('规范片段的覆盖与改判次数随动作变化', () => {
-  expect(snippetStats(stateAt(0), 'conservative')).toEqual({ overridden: 1, rejudged: 0 })
-  expect(snippetStats(stateAt(6), 'conservative')).toEqual({ overridden: 2, rejudged: 1 })
+  expect(snippetStats(stateAt(0), 'conservative')).toEqual({ overridden: 0, rejudged: 0 })
+  expect(snippetStats(stateAt(6), 'conservative')).toEqual({ overridden: 1, rejudged: 1 })
 })

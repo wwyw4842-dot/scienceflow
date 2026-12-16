@@ -1,30 +1,24 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { passedCount } from '../domain/checks'
-import { CELLS, MEMBERS, SNIPPETS, STRENGTHS, STRENGTH_LABEL } from '../domain/copy'
-import { humanCell } from '../domain/state'
+import { BOTS, isBot } from '../domain/bots'
+import { MEMBERS } from '../domain/copy'
 import { num } from '../domain/stats'
-import type { Decision, Draft, NumRef, Role, Seg, Strength } from '../domain/types'
+import type { NumRef, Party, Role, Seg } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 
-export function Avatar({ who, size, review }: { who: Role | 'bot'; size?: 'sm'; review?: boolean }) {
-  const cls = `av ${who} ${size ?? ''} ${review ? 'rev' : ''}`
-  if (who === 'bot') return <span className={cls} aria-hidden="true"><Icon name="spark" small /></span>
-  return <span className={cls} aria-hidden="true">{MEMBERS[who].mark}</span>
+/** 人是圆的，Bot 是方的 */
+export function Avatar({ who, size }: { who: Party; size?: 'sm' | 'lg' }) {
+  const bot = isBot(who)
+  return <span className={`av ${bot ? 'bot' : 'man'} a-${who} ${size ?? ''}`} aria-hidden="true">{bot ? BOTS[who].mark : MEMBERS[who].mark}</span>
 }
-
-export const you = (r: Role, me: Role) => (r === me ? '你' : MEMBERS[r].name)
 
 /** 原话逐字显示：不截断、不改写，也不补标点 */
 export function Quote({ by, text, meta }: { by: Role; text: string; meta?: string }) {
   return (
-    <div className="quote">
-      <Avatar who={by} size="sm" />
-      <div>
-        <p className="words">“{text}”</p>
-        {meta && <div className="tm">{meta}</div>}
-      </div>
-    </div>
+    <blockquote className="quote">
+      <span className="q-by">{MEMBERS[by].name}的原话{meta && `，${meta}`}</span>
+      <p className="words">“{text}”</p>
+    </blockquote>
   )
 }
 
@@ -47,7 +41,7 @@ export function Num({ r }: { r: NumRef }) {
 const LEAD = /（?[A-Za-z] =$/
 const TAIL = /^[，。、）；]+/
 
-export function Paragraph({ segs, small }: { segs: Seg[]; small?: boolean }) {
+export function Paragraph({ segs }: { segs: Seg[] }) {
   // 数字和紧挨着的“t =”、右括号、标点绑在一起，避免标点掉到行首
   const render = (list: Seg[]): ReactNode =>
     list.map((x, i) => {
@@ -69,58 +63,23 @@ export function Paragraph({ segs, small }: { segs: Seg[]; small?: boolean }) {
         )
       return <mark key={i} className={x.mark}>{render(x.text)}</mark>
     })
-  return <p className={small ? 'paper small-paper' : 'paper'}>{render(segs)}</p>
+  return <p className="paper">{render(segs)}</p>
 }
 
-export function Cells({ draft }: { draft: Draft }) {
-  const { s } = useStore()
-  const n = passedCount(draft.checks)
-  const human = humanCell(s, draft)
-  const words = { ok: ['ok', '通过'], rejudged: ['ok', '按改判通过'], drift: ['warn', '疑似偏离'] }[draft.adherence]
-  return (
-    <div className="cells">
-      <div className={`cell ${n === 3 ? 'ok' : 'warn'}`}><span className="k">{CELLS.code}</span><span className="v">{n}/3 通过</span></div>
-      <div className={`cell ${words[0]}`}><span className="k">{CELLS.words}</span><span className="v">{words[1]}</span></div>
-      <div className={`cell ${human.state}`}><span className="k">{CELLS.human}</span><span className="v">{human.text}</span></div>
-    </div>
-  )
-}
-
-export function Tri({ value, label, onPick }: { value: Strength; label: string; onPick?: (s: Strength) => void }) {
-  return (
-    <div className="tri" role="group" aria-label={label}>
-      {STRENGTHS.map((x) => (
-        <button key={x} className={x === value ? `on ${x}` : ''} aria-pressed={x === value} disabled={!onPick} onClick={() => x !== value && onPick?.(x)}>
-          {STRENGTH_LABEL[x]}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-const BY = { llm: 'Bot 选的', code: '按批注', rule: '离线规则', human: '人工改判' }
-export function DecisionRow({ d, onPick }: { d: Decision; onPick?: (to: Strength) => void }) {
-  return (
-    <div className="g-row">
-      <div className="g-main">
-        <div className="g-name">
-          {SNIPPETS[d.snippet].name}
-          {d.overridden ? <span className="chip slot xs">原话优先</span> : d.by !== 'llm' && <span className="chip line xs">{BY[d.by]}</span>}
-        </div>
-        <div className="g-why">{d.reason}</div>
-      </div>
-      <Tri value={d.strength} label={SNIPPETS[d.snippet].name} onPick={onPick} />
-    </div>
-  )
+/** 打开模态窗；关掉后把焦点还给原来的按钮（窗口先被移出页面，浏览器不会自己还） */
+export function useModal() {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null
+    const d = ref.current
+    d?.showModal()
+    return () => { d?.close(); back?.focus() }
+  }, [])
+  return ref
 }
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const d = ref.current
-    d?.showModal()
-    return () => d?.close()
-  }, [])
+  const ref = useModal()
   return (
     <dialog ref={ref} className="dialog" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }} onClick={(e) => e.target === ref.current && onClose()}>
       <div className="dialog-in">
@@ -129,4 +88,38 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       </div>
     </dialog>
   )
+}
+
+/** 只支持 Bot 档案用得到的写法：标题、列表、加粗、[[技能]] */
+export function Markdown({ text, onSkill }: { text: string; onSkill?: (name: string) => void }) {
+  const inline = (t: string): ReactNode[] =>
+    t.split(/(\*\*[^*]+\*\*|\[\[[^\]]+\]\])/).map((x, i) =>
+      x.startsWith('**') ? <b key={i}>{x.slice(2, -2)}</b>
+        : x.startsWith('[[') ? <button key={i} className="sk-link" onClick={() => onSkill?.(x.slice(2, -2))}>{x.slice(2, -2)}</button>
+        : x)
+  const out: ReactNode[] = []
+  const lines = text.split('\n')
+  let i = 0
+  while (i < lines.length) {
+    const l = lines[i]
+    if (l.startsWith('# ')) out.push(<h1 key={i}>{inline(l.slice(2))}</h1>)
+    else if (l.startsWith('## ')) out.push(<h2 key={i}>{inline(l.slice(3))}</h2>)
+    else if (/^\d+\. /.test(l)) {
+      const at = i
+      const items: { t: string; sub: string[] }[] = []
+      for (; i < lines.length && (/^\d+\. /.test(lines[i]) || lines[i].startsWith('   - ')); i++)
+        if (lines[i].startsWith('   - ')) items.at(-1)!.sub.push(lines[i].slice(5))
+        else items.push({ t: lines[i].replace(/^\d+\. /, ''), sub: [] })
+      out.push(<ol key={at}>{items.map((x, k) => <li key={k}>{inline(x.t)}{x.sub.length > 0 && <ul>{x.sub.map((y) => <li key={y}>{inline(y)}</li>)}</ul>}</li>)}</ol>)
+      continue
+    } else if (l.startsWith('- ')) {
+      const at = i
+      const items: string[] = []
+      for (; i < lines.length && lines[i].startsWith('- '); i++) items.push(lines[i].slice(2))
+      out.push(<ul key={at}>{items.map((x, k) => <li key={k}>{inline(x)}</li>)}</ul>)
+      continue
+    } else if (l.trim()) out.push(<p key={i}>{inline(l)}</p>)
+    i++
+  }
+  return <div className="md">{out}</div>
 }
