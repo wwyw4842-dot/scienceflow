@@ -157,7 +157,7 @@ PR #11 里的 `clusterSE`（标准误口径）前端没有单独列，并进 `fi
 
 ### 5.4 模型
 
-用开源的 Codex 来跑，走开放协议 ACP，怎么接见 [Agent 桥接方案](ScienceFlow_Agent桥接方案.md)。
+凡是用到 Agent 的地方都走 Codex，框架已经搭好并跑通，怎么用见 [Agent 桥接方案](ScienceFlow_Agent桥接方案.md)。
 
 现在正文来自录制，在 `frontend/src/replay/fakeAi.ts`。接模型时：
 
