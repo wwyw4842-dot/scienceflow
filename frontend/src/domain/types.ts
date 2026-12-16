@@ -18,6 +18,7 @@ export interface Slot {
 }
 
 export interface Decision {
+  instruction?: string
   snippet: SnippetId
   strength: Strength
   by: 'llm' | 'code' | 'rule' | 'human'
@@ -26,7 +27,7 @@ export interface Decision {
   overridden?: boolean
 }
 
-export type SnippetId = 'conservative' | 'threeLine' | 'coefReport' | 'litExpand' | 'turningPoint' | 'logUnit'
+export type SnippetId = 'conservative' | 'threeLine' | 'coefReport' | 'litExpand' | 'turningPoint' | 'logUnit' | 'fixedEffects' | 'clusterSE'
 
 /** 正文片段。数字只能以 ref 形式出现，值从统计产物读取。 */
 export type Seg = string | { ref: NumRef } | { mark: 'a' | 'b'; text: Seg[] }

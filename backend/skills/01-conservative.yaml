@@ -1,0 +1,9 @@
+id: conservative
+applies_to: [interpret_result]
+slot: 结论强度
+explore: "off"
+verify: "default"
+recorded: "default"
+instruction: 避免把关联写成因果，证据不足时使用谨慎限定词。
+reason: 默认保守语气。
+conflicts: {strength: 强}

@@ -57,6 +57,34 @@ class WorkflowTests(unittest.TestCase):
             act(s, actor, op, **args)
         self.assertEqual(before, s)
 
+    def test_yaml_catalog(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from backend.workflow.replay import SKILLS, load_skills, pick, paragraph
+
+        self.assertEqual(set(SKILLS), {
+            "conservative", "threeLine", "coefReport", "turningPoint",
+            "litExpand", "logUnit", "fixedEffects", "clusterSE",
+        })
+        slots = detect_slots(JIA_WORDS)
+        active = pick(slots, True)
+        self.assertIn("标准误按企业聚类。", paragraph("v1", active))
+        modified = deepcopy(SKILLS)
+        modified["clusterSE"]["recorded"] = "off"
+        modified["fixedEffects"]["applies_to"] = ["other"]
+        with patch("backend.workflow.replay.SKILLS", modified):
+            replay = pick(slots, True)
+            self.assertNotIn("fixedEffects", [d["snippet"] for d in replay])
+            self.assertNotIn("标准误按企业聚类。", paragraph("v1", replay))
+            self.assertIn("标准误按企业聚类。", paragraph("v1", pick(slots, False)))
+            self.assertIn("标准误按企业聚类。", paragraph("v1", active))
+        with TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.yaml"
+            bad.write_text("id: broken", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "缺少规范内容"):
+                load_skills(Path(tmp))
+
     def test_story(self):
         for i, phase in enumerate(
             "empty blocked blocked blocked blocked passed forked decided signoff final".split()
@@ -69,7 +97,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn({"ref": "t3.ciHigh"}, s["drafts"][-1]["segs"])
         self.assertEqual([d["id"] for d in s["drafts"]], ["v1", "v2", "B", "v3"])
         for d in s["drafts"]:
-            self.assertEqual(len(d["decisions"]), 6)
+            self.assertEqual(len(d["decisions"]), 8)
+            self.assertTrue(all(x["instruction"] for x in d["decisions"]))
             self.assertTrue(all(x["reason"] for x in d["decisions"]))
             self.assertTrue(
                 any(

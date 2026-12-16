@@ -1,0 +1,9 @@
+id: clusterSE
+applies_to: [interpret_result]
+slot: 标准误口径
+explore: "off"
+verify: "default"
+recorded: "default"
+instruction: 明确标准误的聚类层级，避免将同一企业多期观测视为独立样本。
+reason: 同一企业内各期误差可能相关。
+sentence: 标准误按企业聚类。

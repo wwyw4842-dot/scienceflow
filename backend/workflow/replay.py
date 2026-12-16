@@ -2,6 +2,9 @@
 
 import re
 import math
+from pathlib import Path
+
+import yaml
 
 JIA_WORDS = "倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest"
 PI_NOTE = "保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来"
@@ -41,34 +44,51 @@ def strong(slots):
     return any(s["id"] == "strength" and s["value"] == "强" for s in slots)
 
 
+def load_skills(directory):
+    catalog = {}
+    for path in sorted(directory.glob("*.yaml")):
+        spec = yaml.safe_load(path.read_text(encoding="utf8"))
+        if not isinstance(spec, dict) or not all(
+            isinstance(spec.get(k), str) and spec[k].strip()
+            for k in ("id", "slot", "instruction", "reason")
+        ):
+            raise ValueError(f"{path.name} 缺少规范内容")
+        if spec["id"] in catalog:
+            raise ValueError(f"{path.name} 规范编号重复")
+        if not isinstance(spec.get("applies_to"), list) or any(
+            spec.get(k) not in ("default", "suggest", "off")
+            for k in ("explore", "verify", "recorded")
+        ):
+            raise ValueError(f"{path.name} 适用范围或强度无效")
+        catalog[spec["id"]] = spec
+    if not {"conservative", "turningPoint"} <= catalog.keys():
+        raise ValueError("缺少改判或批注所需的规范")
+    return catalog
+
+
+SKILLS = load_skills(Path(__file__).resolve().parents[1] / "skills")
+
+
 def pick(slots, hit):
-    def decision(snippet, strength, reason):
-        return dict(
-            snippet=snippet,
-            strength=strength,
-            by="llm" if hit else "rule",
-            reason=reason if hit else "校验区默认值。",
-        )
-
-    tone = decision("conservative", "default", "默认保守语气。")
-    if strong(slots):
-        tone.update(
-            by="code",
-            strength="suggest",
-            overridden=True,
-            reason="原话锁定结论强度为强，保守语气让位。",
-        )
-    return [
-        tone,
-        decision("threeLine", "default", "回归表使用课题组格式。"),
-        decision("coefReport", "default", "系数同时报告标准误和样本量。"),
-        decision("turningPoint", "suggest", "拐点区间由作者决定。"),
-        decision("litExpand", "off", "结果解读不逐篇对比文献。"),
-        decision("logUnit", "off" if hit else "default", "被解释变量没有取对数。"),
-    ]
+    decisions = []
+    for name, spec in SKILLS.items():
+        if "interpret_result" not in spec["applies_to"]:
+            continue
+        item = dict(snippet=name, instruction=spec["instruction"])
+        if "sentence" in spec:
+            item["sentence"] = spec["sentence"]
+        if any(spec.get("conflicts", {}).get(s["id"]) == s["value"] for s in slots):
+            item.update(by="code", strength="suggest", overridden=True,
+                        reason=f"原话锁定{spec['slot']}，冲突规范让位。")
+        elif hit:
+            item.update(by="llm", strength=spec["recorded"], reason=spec["reason"])
+        else:
+            item.update(by="rule", strength=spec["verify"], reason="校验区默认值。")
+        decisions.append(item)
+    return decisions
 
 
-def paragraph(version):
+def paragraph(version, decisions):
     def ref(field):
         return {"ref": field}
 
@@ -77,7 +97,11 @@ def paragraph(version):
     def mark(*parts):
         return dict(mark="b" if b else "a", text=list(parts))
 
-    out = [
+    context = [
+        d["sentence"] for d in decisions
+        if d["strength"] == "default" and d.get("sentence")
+    ]
+    out = context + [
         "数字经济发展水平与制造业企业绿色创新之间",
         mark("可能存在倒 U 型关系" if b else "呈现显著的倒 U 型关系"),
     ]

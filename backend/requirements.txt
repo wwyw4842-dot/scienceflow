@@ -1,0 +1,2 @@
+-r stats/requirements.txt
+PyYAML>=6,<7

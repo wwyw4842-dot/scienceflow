@@ -107,7 +107,7 @@ interface Table {
 export interface Statistics {
   t2: Table
   t3: Table & { curve: [number, number][] }
-  dataset: { years: [number, number] }
+  dataset: { years: [number, number]; variables: { x: string; y: string } }
   dataHash: string
 }
 

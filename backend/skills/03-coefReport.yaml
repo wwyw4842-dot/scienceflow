@@ -1,0 +1,8 @@
+id: coefReport
+applies_to: [interpret_result]
+slot: 统计结果的写法
+explore: "off"
+verify: "default"
+recorded: "default"
+instruction: 系数紧跟括号内的标准误，同时列出有效观测数。
+reason: 系数同时报告标准误和样本量。

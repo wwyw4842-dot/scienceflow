@@ -1,0 +1,9 @@
+id: fixedEffects
+applies_to: [interpret_result]
+slot: 模型设定说明
+explore: "suggest"
+verify: "default"
+recorded: "default"
+instruction: 写明吸收的企业与年份固定效应。
+reason: 面板回归同时控制两类固定效应。
+sentence: 模型控制企业和年份固定效应。

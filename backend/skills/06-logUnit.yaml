@@ -1,0 +1,8 @@
+id: logUnit
+applies_to: [interpret_result]
+slot: 单位与弹性的说法
+explore: "suggest"
+verify: "default"
+recorded: "off"
+instruction: 先核对对数变换，再区分水平变化、弹性与半弹性。
+reason: 被解释变量没有取对数。

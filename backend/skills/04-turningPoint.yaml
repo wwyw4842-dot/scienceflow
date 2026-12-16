@@ -1,0 +1,8 @@
+id: turningPoint
+applies_to: [interpret_result]
+slot: 非线性结果的写法
+explore: "off"
+verify: "suggest"
+recorded: "suggest"
+instruction: 报告拐点、置信区间和样本范围，不把区间以外的变化当作观测事实。
+reason: 拐点区间由作者决定。

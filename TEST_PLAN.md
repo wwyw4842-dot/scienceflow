@@ -9,7 +9,7 @@
 ### 1. 基础仓库卫生与单测
 
 ```bash
-python3 -m pip install -r backend/stats/requirements.txt
+python3 -m pip install -r backend/requirements.txt
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 

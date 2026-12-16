@@ -1,0 +1,8 @@
+id: threeLine
+applies_to: [interpret_result]
+slot: 表格排版
+explore: "suggest"
+verify: "default"
+recorded: "default"
+instruction: 使用三线表，在表下注明显著性星号阈值。
+reason: 回归表使用课题组格式。

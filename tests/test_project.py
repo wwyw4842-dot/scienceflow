@@ -18,7 +18,7 @@ class Fixture:
     @staticmethod
     def stage(index):
         return dict(stage=index, trace=[], utterances=[], nodes=[dict(id='n')], cards=[],
-                    anchors=['sample'], edges=[], drafts=[])
+                    anchors=[dict(id='measure', value='数字经济指数')], edges=[], drafts=[])
 
     @staticmethod
     def apply(state, action):
@@ -133,6 +133,24 @@ class ProjectTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_measurement_mapping(self):
+        header = "firm_id,year,green_pat,dig_index,size,lev,roa,age"
+        def inspect(value, cols=header):
+            return Demo.inspect((cols + "\n1,2011,1,2,3,4,5,6").encode(),
+                                {"anchors": [{"id": "measure", "value": value}]})
+
+        self.assertEqual(inspect("数字经济指数")["variables"]["x"], "dig_index")
+        self.assertEqual(inspect("digital_alt")["missing"], ["digital_alt"])
+        mapped = inspect("digital_alt", header.replace("dig_index", "digital_alt"))
+        self.assertTrue(mapped["ok"])
+        self.assertEqual(mapped["variables"]["x"], "digital_alt")
+        self.assertEqual(inspect("绿色发明专利数")["missing"], ["green_inv"])
+        mapped = inspect("green_inv", header.replace("green_pat", "green_inv"))
+        self.assertEqual(mapped["variables"]["y"], "green_inv")
+        for invalid in ("未知测度", "size", "firm_id", ""):
+            with self.assertRaisesRegex(Problem, "无法将核心测度"):
+                inspect(invalid)
+
     def test_real_analysis(self):
         class Seed:
             @staticmethod
@@ -141,6 +159,12 @@ class EvidenceTests(unittest.TestCase):
 
         state = Demo(Seed).stage(0)
         result = state['analysis']
+        state['anchors'] = [dict(id='measure', value='数字经济指数')]
+        with self.assertRaisesRegex(Problem, '不能复用'):
+            Demo().apply(state, {'type': 'runUTest', 'as': 'yi', 'y': 'green_inv'})
+        state['anchors'][0]['value'] = 'other_index'
+        with self.assertRaisesRegex(Problem, '不能复用'):
+            Demo().apply(state, {'type': 'runUTest', 'as': 'yi'})
         self.assertTrue(state['stats']['t3']['supported'])
         self.assertEqual(state['stats']['t2']['b'], result['t2']['fields']['b'])
         self.assertGreater(len(result['t3']['curve']), 1)

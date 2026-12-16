@@ -67,3 +67,48 @@ test('断开外网，三窗从初稿到定稿，重置后复算一致', async ({
   expect((await read()).analysis.t3.hash).toEqual(analysis.t3.hash)
   expect(errors).toEqual([])
 })
+
+test('另一窗口完成检验后用服务端变量，测度变更后仅识别匹配的列', async ({ context, request }) => {
+  async function command(as: 'yi' | 'pi', action: object) {
+    const { version } = await (await request.get('/api/state')).json()
+    const response = await request.post('/api/action?as=' + as, {
+      data: { version, key: crypto.randomUUID(), action },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await command('yi', { type: 'jump', stage: 3 })
+  const first = await context.newPage()
+  const second = await context.newPage()
+  await Promise.all([first, second].map((page) => page.goto('/?as=yi#/node/utest')))
+  await click(first, '添加「非线性 U 型检验」')
+  await click(first, '用示例数据')
+  await first.locator('#y').selectOption('green_inv')
+  await expect(first.locator('#y')).toHaveValue('green_inv')
+  await click(second, '用示例数据')
+  await click(second, '运行')
+  await expect(first.locator('#y')).toBeDisabled()
+  const { state } = await (await request.get('/api/state')).json()
+  expect(state.analysis.dataset.variables.y).toBe('green_pat')
+  await expect(first.locator('#y')).toHaveValue(state.analysis.dataset.variables.y)
+  await expect(first.getByRole('heading', { name: /表 3/ })).toBeVisible()
+
+  const change = (value: string) => command('pi', { type: 'changeAnchor', anchor: 'measure', value, reason: '校核字段' })
+  await change('other_index')
+  await expect(first.getByRole('heading', { name: /表 3/ })).toHaveCount(0)
+  await expect(first.getByRole('button', { name: '用示例数据' })).toBeDisabled()
+  const upload = (x: string) => first.locator('input[type=file]').setInputFiles({
+    name: 'test.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('firm_id,year,green_pat,' + x + ',size,lev,roa,age\n1,2011,1,2,3,4,5,6'),
+  })
+  await upload('dig_index')
+  await expect(first.getByText(/缺少字段.*other_index/)).toBeVisible()
+  await upload('other_index')
+  await expect(first.locator('.role-r').filter({ hasText: '核心解释变量' })).toContainText('other_index')
+  await expect(first.getByRole('button', { name: '复用表 2' })).toBeDisabled()
+  await change('未知测度')
+  await expect(first.locator('input[type=file]')).toHaveCount(1)
+  await upload('dig_index')
+  await expect(first.getByText(/无法将核心测度/)).toBeVisible()
+  await command('pi', { type: 'restoreAnchors' })
+  await expect(first.locator('#y')).toHaveValue('green_pat')
+})

@@ -107,7 +107,7 @@ export function DecisionRow({ d, onPick }: { d: Decision; onPick?: (to: Strength
           {SNIPPETS[d.snippet].name}
           {d.overridden ? <span className="chip slot xs">原话优先</span> : d.by !== 'llm' && <span className="chip line xs">{BY[d.by]}</span>}
         </div>
-        <div className="g-why">{d.reason}</div>
+        <div className="g-why" title={d.instruction}>{d.reason}</div>
       </div>
       <Tri value={d.strength} label={SNIPPETS[d.snippet].name} onPick={onPick} />
     </div>

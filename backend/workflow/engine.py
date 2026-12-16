@@ -264,7 +264,7 @@ class _Transition:
     def write(self, version, slots, decisions):
         s = self.s
         branch = "B" if version == "B" else "A"
-        segs = paragraph(version)
+        segs = paragraph(version, decisions)
         d = dict(
             id=version,
             branch=branch,
@@ -328,13 +328,14 @@ class _Transition:
             return
         hit = not changed(s) and not s.get("dataStale") and recorded(text, slots)
         decisions = pick(slots, hit)
-        if decisions[0].get("overridden") and not self.find("override"):
+        override = next((d for d in decisions if d.get("overridden")), None)
+        if override and not self.find("override"):
             self.push(
                 "review",
                 "override",
                 "yi",
                 "原话覆盖了默认保守学术语气",
-                decisions[0]["reason"],
+                override["reason"],
             )
         if not hit:
             s.update(phase="unrecorded", ruleDecisions=decisions)
@@ -438,9 +439,9 @@ class _Transition:
                 "没有录制此改判",
             )
             decisions = deepcopy(base["decisions"])
-            decisions[0] = dict(
-                snippet="conservative", strength="default", by="human", reason=reason
-            )
+            tone = next(d for d in decisions if d["snippet"] == "conservative")
+            tone.pop("overridden", None)
+            tone.update(strength="default", by="human", reason=reason)
             self.utter(reason, "改判规范", branch="B")
             self.log("rejudge", "保守语气从建议改为挂载", branch="B", quote=reason)
             require(self.write("B", words["slots"], decisions), "B 版红线未通过")

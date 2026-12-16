@@ -38,6 +38,8 @@ export const SNIPPETS: Record<
   coefReport: { name: '系数、标准误与样本量的写法', slot: '统计结果的写法', explore: 'off', verify: 'default', overridden: 0, rejudged: 0 },
   litExpand: { name: '文献综述扩写', slot: '篇幅与引用密度', explore: 'default', verify: 'off', overridden: 1, rejudged: 0 },
   turningPoint: { name: '拐点与置信区间的报告', slot: '非线性结果的写法', explore: 'off', verify: 'suggest', overridden: 0, rejudged: 0 },
+  fixedEffects: { name: '双向固定效应说明', slot: '模型设定说明', explore: 'suggest', verify: 'default', overridden: 0, rejudged: 0 },
+  clusterSE: { name: '企业聚类标准误说明', slot: '标准误口径', explore: 'off', verify: 'default', overridden: 0, rejudged: 0 },
   logUnit: { name: '对数变量的解读口径', slot: '单位与弹性的说法', explore: 'suggest', verify: 'default', overridden: 0, rejudged: 0 },
 }
 export const SNIPPET_IDS = Object.keys(SNIPPETS) as SnippetId[]

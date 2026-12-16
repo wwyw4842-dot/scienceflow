@@ -1,0 +1,8 @@
+id: litExpand
+applies_to: [interpret_result]
+slot: 篇幅与引用密度
+explore: "default"
+verify: "off"
+recorded: "off"
+instruction: 按研究问题比较已有结论与当前结果，标出分歧和适用边界。
+reason: 结果解读不逐篇对比文献。

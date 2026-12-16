@@ -24,7 +24,7 @@ export type Action =
   | { type: 'editHandoff'; as: Role; note: string }
   | { type: 'sendHandoff'; as: Role }
   | { type: 'addUTest'; as: Role }
-  | { type: 'runUTest'; as: Role }
+  | { type: 'runUTest'; as: Role; x?: string; y?: string }
   | { type: 'returnHandoff'; as: Role }
   | { type: 'rewrite'; as: Role }
   | { type: 'approveDraft'; as: Role }

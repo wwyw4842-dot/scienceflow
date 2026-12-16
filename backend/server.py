@@ -80,7 +80,8 @@ class Handler(SimpleHTTPRequestHandler):
                 raise Problem(403, '仅乙能识别数据')
             if self.headers.get_content_type() != 'application/octet-stream':
                 raise Problem(415, '需要 CSV 字节流')
-            self.reply(project.engine.inspect(self.rfile.read(size)))
+            data = self.rfile.read(size)
+            self.reply(project.engine.inspect(data, project.read()['state']))
         elif url.path == '/api/action':
             if self.headers.get_content_type() != 'application/json':
                 raise Problem(415, '需要 JSON')

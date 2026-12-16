@@ -2,25 +2,37 @@ import { useState } from 'react'
 import { connected, inspect } from '../../api'
 import { statistics, ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
 import type { ArtifactId } from '../domain/types'
+import { changedAnchor } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar, you } from '../ui/bits'
 import { UChart } from './UChart'
 
 const FIXED_FIELDS: [string, string, string?][] = [
-  ['二次项', 'dig_index²', '自动生成'],
   ['控制变量', 'size、lev、roa、age'],
   ['固定效应', '企业、年份'],
   ['标准误', '按企业聚类'],
 ]
 
 export function NodeScreen() {
+  const { s } = useStore()
+  const measure = s.anchors.find((a) => a.id === 'measure')!.value
+  return <NodeForm key={measure} measure={measure} />
+}
+
+function NodeForm({ measure }: { measure: string }) {
   const { s, role, route, act, play, job, go, notify } = useStore()
-  const [y, setY] = useState('green_pat')
+  const [choice, setY] = useState('green_pat')
   const [selected, setData] = useState<Loaded | null>(null)
-  const data = s.utest === 'done' ? null : selected
-  const table: ArtifactId | null = route.sub === 't2' ? 't2' : s.utest === 'done' ? 't3' : null
   const mine = role === 'yi'
+  const stale = connected && !!changedAnchor(s)
+  const table: ArtifactId | null = stale ? null : route.sub === 't2' ? 't2' : s.utest === 'done' ? 't3' : null
+  const data = table ? null : selected
+  const inspecting = connected && data?.own
+  const result = statistics?.dataset.variables
+  const variables = inspecting ? data.variables : table ? result : undefined
+  const y = variables?.y ?? (table ? 'green_pat' : choice)
+  const x = variables?.x ?? result?.x ?? 'dig_index'
   const handoff = s.cards.find((c) => c.kind === 'handoff' && c.status !== 'draft')
   const yi = you('yi', role)
   const jia = you('jia', role)
@@ -37,13 +49,14 @@ export function NodeScreen() {
   const run = () => {
     if (data?.own) return notify(connected ? '当前仅识别自选文件，演示计算请用示例数据' : '这份数据没有录制结果。接上后端以后才能真的计算')
     if (y !== 'green_pat') return notify('没有录制换变量后的结果。改回 green_pat 可以运行')
-    play({ title: 'U 型检验与拐点置信区间', by: 'yi' }, 1200, { type: 'runUTest', as: 'yi' }, () => go('node/utest'))
+    play({ title: 'U 型检验与拐点置信区间', by: 'yi' }, 1200, { type: 'runUTest', as: 'yi', x, y }, () => go('node/utest'))
   }
-  const ready = s.utest === 'done' || data?.ok === true
+  const ready = !!table || data?.ok === true
   const closed = handoff?.result?.startsWith('已闭环')
 
   return (
     <div className="wrap col">
+      {stale && <p className="clash" role="alert">锚点已变更，旧结果仅供追溯，不能用于当前测度。可选择 CSV 识别字段。</p>}
       {handoff && (
         <div className="handoff">
           <Avatar who="jia" />
@@ -53,39 +66,40 @@ export function NodeScreen() {
               : closed ? <span className="chip ok"><Icon name="check" small />{handoff.result}</span>
               : handoff.status === 'open' ? <span className="chip ok"><Icon name="check" small />检验已完成，待回传</span>
               : <span className="chip warn">已回传，等{jia}重跑后闭环</span>}
-            {handoff.status === 'open' && s.utest === 'done' && <button className="btn pri" disabled={!mine} onClick={async () => { if (await act({ type: 'returnHandoff', as: 'yi' })) notify('已回传给甲') }}>回传给甲</button>}
+            {handoff.status === 'open' && s.utest === 'done' && <button className="btn pri" disabled={!mine || stale} onClick={async () => { if (await act({ type: 'returnHandoff', as: 'yi' })) notify('已回传给甲') }}>回传给甲</button>}
           </div>
         </div>
       )}
       <div className="cols">
         <div className="card inputs">
-          {!ready ? <DropZone mine={mine} data={data} onLoad={setData} /> : <>
+          {!ready ? <DropZone measure={measure} stale={stale} mine={mine} data={data} onLoad={setData} /> : <>
           <div className="file"><div className="file-ic">CSV</div><div><b>{data?.name ?? DATASET.file}</b><div className="muted">{data?.own ? `${data.rows!.toLocaleString('en-US')} 行，${data.cols!.length} 个字段` : `${DATASET.firms.toLocaleString('en-US')} 家企业，${DATASET.years}，${DATASET.obs.toLocaleString('en-US')} 条观测`}</div></div>
-            {mine && s.utest !== 'done' && <button className="btn ghost sm" onClick={() => setData(null)}>换一份</button>}</div>
+            {mine && !table && <button className="btn ghost sm" onClick={() => setData(null)}>换一份</button>}</div>
           <div>
             <div className="lab">字段已识别</div>
             {connected && data?.own && <p>已识别 {data.cols?.join('、')}。自选文件仅供识别，演示使用模拟面板。</p>}
             <div className="roles">
               <div className="role-r">
                 <label className="k" htmlFor="y">被解释变量</label>
-                <select id="y" value={y} disabled={!mine || s.utest === 'done'} onChange={(e) => setY(e.target.value)}><option value="green_pat">green_pat 绿色专利申请数</option><option value="green_inv">green_inv 绿色发明专利数</option></select>
-                <span className="src"><Icon name="lock" small />锚点带出</span>
+                <select id="y" value={y} disabled={!mine || !!table || !!inspecting} onChange={(e) => setY(e.target.value)}><option value="green_pat">green_pat 绿色专利申请数</option><option value="green_inv">green_inv 绿色发明专利数</option>{!['green_pat', 'green_inv'].includes(y) && <option value={y}>{y}</option>}</select>
+                <span className="src"><Icon name="lock" small />{table ? '计算使用' : '锚点带出'}</span>
               </div>
-              <div className="role-r"><span className="k">核心解释变量</span><span className="v">dig_index<small>数字经济指数</small></span><span className="src"><Icon name="lock" small />锚点带出</span></div>
+              <div className="role-r"><span className="k">核心解释变量</span><span className="v">{x}{x === 'dig_index' && <small>数字经济指数</small>}</span><span className="src"><Icon name="lock" small />{table ? '计算使用' : '锚点带出'}</span></div>
+              <div className="role-r"><span className="k">二次项</span><span className="v">{x}²<small>自动生成</small></span></div>
               {FIXED_FIELDS.map(([k, v, note]) => <div className="role-r" key={k}><span className="k">{k}</span><span className="v">{v}{note && <small>{note}</small>}</span></div>)}
             </div>
           </div>
           <div className="actions">
-            <div className="lab">{connected && data?.own ? '请换回示例数据' : connected ? '复用同一次面板计算' : '可以直接运行'}</div>
+            <div className="lab">{stale ? '当前测度没有可用的演示计算' : connected && data?.own ? '请换回示例数据' : connected ? '复用同一次面板计算' : '可以直接运行'}</div>
             <div className={`act ${s.utest === 'done' ? 'done' : 'next'}`}>
               <div className="act-t"><Icon name={s.utest === 'done' ? 'check' : 'play'} />U 型检验与拐点置信区间</div>
               <div className="row"><p>Sasabuchi 检验，拐点区间用 Fieller 法</p>
-                {s.utest === 'done' ? <button className="btn sec" onClick={() => go('node/utest')}>看表 3</button> : <button className="btn pri" disabled={!mine || !!job} onClick={run}>{mine ? '运行' : '由乙运行'}</button>}
+                {s.utest === 'done' && !stale ? <button className="btn sec" onClick={() => go('node/utest')}>看表 3</button> : <button className="btn pri" disabled={!mine || !!job || stale || !!inspecting} onClick={run}>{mine ? '运行' : '由乙运行'}</button>}
               </div>
             </div>
             <div className="act">
               <div className="act-t"><Icon name="play" />双向固定效应回归，并用另一套算法复算</div>
-              <div className="row"><p>{connected ? '同一份模拟面板' : (mine ? '你' : '乙') + '周二用相同设定跑过'}</p><button className="btn sec" onClick={() => go('node/utest/t2')}>复用表 2</button></div>
+              <div className="row"><p>{connected ? '同一份模拟面板' : (mine ? '你' : '乙') + '周二用相同设定跑过'}</p><button className="btn sec" disabled={stale || !!inspecting} onClick={() => go('node/utest/t2')}>复用表 2</button></div>
             </div>
           </div>
           </>}
@@ -100,7 +114,7 @@ export function NodeScreen() {
   )
 }
 
-interface Loaded { ok: boolean; name: string; own?: boolean; rows?: number; cols?: string[]; problem?: string }
+interface Loaded { measure?: string; variables?: { x: string; y: string }; ok: boolean; name: string; own?: boolean; rows?: number; cols?: string[]; problem?: string }
 const NEEDED = ['firm_id', 'year', 'green_pat', 'dig_index', 'size', 'lev', 'roa', 'age']
 
 /** API 版发给本机 Python 识别，独立原型只读表头与行数。 */
@@ -117,9 +131,15 @@ async function readCsv(f: File): Promise<Loaded> {
   return { ok: true, own: true, name: f.name, rows: lines.length - 1, cols }
 }
 
-function DropZone({ mine, data, onLoad }: { mine: boolean; data: Loaded | null; onLoad: (d: Loaded) => void }) {
+function DropZone({ measure, stale, mine, data, onLoad }: { measure: string; stale: boolean; mine: boolean; data: Loaded | null; onLoad: (d: Loaded) => void }) {
   const [over, setOver] = useState(false)
-  const take = async (f?: File) => { if (f && mine) onLoad(await readCsv(f)) }
+  const take = async (f?: File) => {
+    if (!f || !mine) return
+    const loaded = await readCsv(f)
+    if (connected && loaded.ok && loaded.measure !== measure)
+      return onLoad({ ok: false, name: f.name, problem: '测度已改变，请重新选择文件' })
+    onLoad(loaded)
+  }
   if (!mine) return <p className="empty">等乙放入面板数据。</p>
   return (
     <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]) }}>
@@ -128,7 +148,7 @@ function DropZone({ mine, data, onLoad }: { mine: boolean; data: Loaded | null; 
       <p>放进来就会识别字段，并按课题锚点填好变量。{connected ? '由本机服务识别，不保存文件。' : '文件只在本机读取，不会上传。'}</p>
       {data?.problem && <p className="clash" role="alert">{data.name}：{data.problem}</p>}
       <div className="drop-a">
-        <button className="btn pri" onClick={() => onLoad({ ok: true, name: DATASET.file })}>用示例数据</button>
+        <button className="btn pri" disabled={stale} onClick={() => onLoad({ ok: true, name: DATASET.file })}>用示例数据</button>
         <label className="btn sec">选择文件<input type="file" accept=".csv" className="sr" onChange={(e) => { void take(e.target.files?.[0]); e.target.value = '' }} /></label>
       </div>
     </div>

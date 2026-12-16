@@ -32,7 +32,7 @@
 先激活 Python 3.12 或 3.13 虚拟环境，使用 Node.js 24。在仓库根目录执行以下命令。
 
 ```bash
-python -m pip install -r backend/stats/requirements.txt
+python -m pip install -r backend/requirements.txt
 cd frontend
 npm ci
 npm run build:backend
@@ -42,7 +42,9 @@ python -m backend.server
 
 分别打开 [甲](http://127.0.0.1:8765/?as=jia)、[乙](http://127.0.0.1:8765/?as=yi) 和 [张老师](http://127.0.0.1:8765/?as=pi)，按[演示顺序](frontend/README.md#怎么演示)操作。安装和构建完成后可断网运行。仅限本机演示，角色由地址选择，无身份认证。
 
-首次启动和跳步时，Python 生成模拟制造业面板并联合计算表 2 和表 3。乙运行检验时复用同一次计算的表 3，业务规则据此判断能否放行。模型使用离线回放。自选 CSV 由乙提交到本机做字段识别，最多 8 MiB，不保存、不替换演示面板。
+首次启动和跳步时，Python 生成模拟制造业面板并联合计算表 2 和表 3。乙运行检验时复用同一次计算的表 3，业务规则据此判断能否放行。模型使用离线回放。自选 CSV 由乙提交到本机做字段识别，最多 8 MiB，不保存、不替换演示面板。核心测度“数字经济指数”对应 dig_index，其他解释变量可直接填写列名（英文标识符）。绿色专利申请数和绿色发明专利数分别对应 green_pat 和 green_inv。无法映射或缺列会明确提示。锚点变更后仅能识别，恢复原锚点后才可复用演示结果。
+
+后端从 `backend/skills/*.yaml` 加载结果解读规范。每次写作保存当次选择、指令和理由，离线回放使用 recorded 强度，未命中时使用 verify 默认值。
 
 按 Ctrl+C 停止服务。再次运行 `python -m backend.server` 会从 `.run/project.sqlite3` 恢复。侧栏可重来或跳步，三个窗口一起切换，历史版本保留。演示内容包括原话会落盘，请勿录入隐私数据。
 
