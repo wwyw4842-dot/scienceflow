@@ -57,11 +57,13 @@ def build_codex() -> None:
     shutil.copytree(ROOT / "codex/source", copy, symlinks=True, dirs_exist_ok=True)
     print("  从源码编 Codex，要几十分钟，第一次还要下载很多东西……", flush=True)
     env = {"CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16", **os.environ, "CARGO_TARGET_DIR": str(target)}
-    if subprocess.call(["cargo", "build", "--release", "--bin", "codex", "--bin", "codex-code-mode-host"], cwd=copy / "codex-rs", env=env):
+    if subprocess.call(["cargo", "build", "--release", "-p", "codex-cli", "--bin", "codex"], cwd=copy / "codex-rs", env=env):
         stop("没编成。多半是网络断了，再运行一次会接着编。不编也能用，去掉 --build-codex 就行。")
     OWN.parent.mkdir(parents=True, exist_ok=True)
-    for x in (OWN, OWN.with_stem("codex-code-mode-host")):               # 后面那个是它要用的，得放在一起
-        shutil.copy2(target / "release" / x.name, x)
+    shutil.copy2(target / "release" / OWN.name, OWN)
+    # 它还要一个配套的小程序，得放在一起。那个自己编不了（要的零件官方没放出来），用官方包里同版本的
+    if it := next((ROOT / "codex/acp/node_modules/@openai").rglob(OWN.with_stem("codex-code-mode-host").name), None):
+        shutil.copy2(it, OWN.with_name(it.name))
 
 
 def fence() -> None:
@@ -108,8 +110,6 @@ def main() -> None:
     if not PYTHON.exists():
         print("  第一次要装东西，几分钟……", flush=True)
         venv.create(ENV, with_pip=True)
-    if "--build-codex" in sys.argv:
-        build_codex()
     needs = [ROOT / "backend/agents" / x for x in ("requirements.txt", "requirements-lab.txt")]
     if done := changed("python", *needs):
         do("装 Python 的包", PYTHON, "-m", "pip", "install", "-q", *(y for x in needs for y in ("-r", x)))
@@ -119,6 +119,8 @@ def main() -> None:
         do("装 Codex", "npm", "ci", "--no-audit", "--no-fund", at=acp)
         do("打包 Codex 的连接程序", "npm", "run", "build", at=acp)
         done and done()
+    if "--build-codex" in sys.argv:
+        build_codex()
     if os.name == "nt":
         fence()
     web = ROOT / "frontend"

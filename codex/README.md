@@ -11,7 +11,7 @@
 
 `python3 start.py` 会用 `acp/` 的源码打包出桥，桥再去开 Codex。开的是官方编好的同一个版本（0.178.0），由 `acp/package-lock.json` 锁定，第一次启动时自动下载。
 
-`source/` 是同版本的源码，**平时不参与运行**。想用源码编的那份：装好 Rust，运行 `python3 start.py --build-codex`，编好以后每次启动都用它；删掉 `.venv/codex-own` 就换回官方的。
+`source/` 是同版本的源码，**平时不参与运行**。想用源码编的那份：装好 Rust，运行 `python3 start.py --build-codex`（在 M 系列 Mac 上编成过，十几分钟，占 6 GB 多），编好以后每次启动都用它；删掉 `.venv/codex-own` 就换回官方的。它旁边的 `codex-code-mode-host` 仍是官方编好的：它要的一个零件官方没有公开，自己编不了。
 
 ## 少了三个文件
 

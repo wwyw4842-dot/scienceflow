@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ from .codex import cli
 from .chats import place
 from .files import MOST, Files, clean
 
+log_ = logging.getLogger(__name__)
 LIMIT = 600            # 一段代码最多跑几秒
 SHOW, TELL = 4000, 8000      # 输出给人看多长、给 Bot 看多长
 MANY = 30              # 一次最多收几个新文件
@@ -212,6 +214,7 @@ class Lab:
             lock.kill(p.pid)                               # 它起的别的程序一起收掉
             await p.wait()
         if WIN and got.lstrip().startswith(b"windows sandbox failed"):
+            log_.warning("Windows 沙箱没开起来：%s", got.decode("utf8", "replace").strip()[:500])
             return "这台电脑还不能跑代码：Windows 的隔离没装好。关掉 ScienceFlow 再打开，弹出来的窗口点“是”。", False
         return _text(got, [*folders, side]), p.returncode == 0
 
