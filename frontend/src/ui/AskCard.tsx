@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ask, Option } from '../domain/asks'
+import { BOTS, spaced } from '../domain/bots'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 import { Avatar, Quote } from './bits'
@@ -41,13 +42,21 @@ export function AskCard({ ask, inBubble, skip }: { ask: Ask; inBubble?: boolean;
   const warn = extra?.warn?.(note)
   const quotes = ask.quotes?.filter((x) => x.text !== skip) ?? []
   return (
-    <div className={inBubble ? 'ask in' : 'ask'} ref={box}>
+    <div className={`ask${inBubble ? ' in' : ''}${ask.permit ? ' ok-card' : ''}`} ref={box}>
+      {ask.permit && <div className="permit-h"><span className="permit-t">要你批准</span><Avatar who={ask.permit.bot} size="sm" />{spaced(BOTS[ask.permit.bot].name)}想做一件事</div>}
       {!inBubble && <h2>{ask.q}</h2>}
       {ask.more && <p className="ask-more words">{ask.more}</p>}
       {quotes.map((x) => <Quote key={x.by + x.text} by={x.by} text={x.text} />)}
       {ask.sample && <blockquote className="quote sample"><span className="q-by">示例</span><p className="words">“{ask.sample}”</p></blockquote>}
       {ask.show && <OutputView out={ask.show} bare={inBubble} />}
       {ask.tip && <p className="tip"><Avatar who="check" size="sm" /><span><b>检查 Bot 建议：</b>{ask.tip}</span></p>}
+      {ask.permit && (
+        <dl className="permit">
+          <div><dt>要做什么</dt><dd>{ask.permit.does}</dd></div>
+          <div><dt>会影响什么</dt><dd>{ask.permit.affects}</dd></div>
+          <div><dt>能不能撤回</dt><dd>{ask.permit.undo}</dd></div>
+        </dl>
+      )}
       {extra && (
         <div className="ask-note">
           <textarea rows={1} aria-label={extra.hint} placeholder={extra.hint} value={note} onChange={(e) => setNote(e.target.value)} />

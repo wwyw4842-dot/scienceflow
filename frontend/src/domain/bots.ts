@@ -3,7 +3,7 @@
  * 每个技能都归进至少一条配方的某一步；配方的每一步都写明由哪个 Bot 做。
  */
 import { REDLINES, SNIPPETS } from './copy'
-import type { BotId, Role, SnippetId } from './types'
+import type { BotId, GrantId, Role, SnippetId } from './types'
 
 export const BOT_IDS: BotId[] = ['main', 'write', 'stat', 'check', 'gate']
 export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string; mine?: string }> = {
@@ -18,6 +18,39 @@ export const spaced = (name: string) => (/[A-Za-z]$/.test(name) ? `${name} ` : n
 /** 对主人说话用“你” */
 export const jobOf = (b: BotId, me: Role) => (BOTS[b].owner === me && BOTS[b].mine) || BOTS[b].job
 export const isBot = (p: string): p is BotId => p in BOTS
+
+/** 每个 Bot 能做什么。做之前要问的，会出一张批准卡片 */
+export const RIGHTS: Record<BotId, { free: string[]; ask: { what: string; who: string }[]; never: string[] }> = {
+  main: {
+    free: ['记下原话，核对锚点', '给别的 Bot 派活，排好先后', '起草交接单，但不发出去'],
+    ask: [{ what: '把交接单发给同学', who: '请人帮忙的那个人' }, { what: '改锚点', who: '张老师' }],
+    never: ['替人拍板', '删掉或改动原话'],
+  },
+  write: {
+    free: ['查规范、查文献、取表里的数字', '写新的一稿', '复核的人不同意时，另写一版'],
+    ask: [{ what: '把你的习惯记下来，以后都照着做', who: '甲' }],
+    never: ['自己编数字', '覆盖旧的一稿'],
+  },
+  stat: {
+    free: ['回答已经算好的结果', '把结果再算一遍核对'],
+    ask: [{ what: '跑一项新的检验', who: '乙' }, { what: '把结果发给别人', who: '乙' }, { what: '把经验记下来，以后都照着做', who: '乙' }],
+    never: ['上传数据', '自己换变量或样本'],
+  },
+  check: {
+    free: ['检查每一稿', '给出建议'],
+    ask: [],
+    never: ['改正文', '放过没过的红线'],
+  },
+  gate: {
+    free: ['整理这周的变化', '把两版并排摆好', '把要决定的事送给张老师'],
+    ask: [{ what: '定稿', who: '张老师' }, { what: '把批注记成以后都照做的要求', who: '张老师' }],
+    never: ['替张老师选', '说哪一版更好'],
+  },
+}
+/** 可以给的长期许可。只有 by 这个人能给、能收回，张老师也能收回 */
+export const GRANTS: Record<GrantId, { bot: BotId; by: Role; text: string }> = {
+  'stat-return': { bot: 'stat', by: 'yi', text: '检验跑完，直接回传给请它做的人' },
+}
 
 export type Category = 'check' | 'norm' | 'method' | 'team'
 export const CATEGORIES: { id: Category; name: string; note: string }[] = [
@@ -50,11 +83,11 @@ export const SKILLS: Skill[] = [
   { id: 'recompute', name: '另一套算法复算', desc: '换一套程序再算一遍，两次一致才算数。', cat: 'method' },
   { id: 'table', name: '出三线表与曲线图', desc: '把结果存成表和图，给正文引用。', cat: 'method' },
   { id: 'slots', name: '识别原话标签', desc: '从一句话里认出要求，比如“结论强度：强”。', cat: 'team' },
-  { id: 'remember', name: '记住原话和批注', desc: '一字不改地保存，之后的写作都照着来。', cat: 'team' },
+  { id: 'remember', name: '记住原话和批注', desc: '一条记一件事，原话一字不改。Bot 自己总结的，要人批准才记。', cat: 'team' },
   { id: 'anchorGuard', name: '核对锚点', desc: '原话和锚点对不上时，去问张老师，不直接改。', cat: 'team' },
   { id: 'dispatch', name: '派活给 Bot', desc: '看这件事该谁做，交给对应的 Bot。', cat: 'team' },
   { id: 'crew', name: '派子 Agent 分头做', desc: '几件事互不影响时，一件派一个，同时做，组长核对后合起来。', cat: 'team' },
-  { id: 'askBot', name: '找别的 Bot 帮忙', desc: '只问它已经有的结果。要它开新的活，先请它的主人点头。', cat: 'team' },
+  { id: 'askBot', name: '找别的 Bot 帮忙', desc: 'Bot 之间互相问已经有的结果。要对方开新的活，先请它的主人批准。', cat: 'team' },
   { id: 'handoff', name: '起草交接单', desc: '附上原话和完成标准，等人点发送。', cat: 'team' },
   { id: 'branch', name: '另写一版', desc: '有人不同意时另写一版，原来那版不动。', cat: 'team' },
   { id: 'compare', name: '并排对比两版', desc: '指出两版到底差在哪里，其余是否相同。', cat: 'team' },
@@ -70,10 +103,10 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
       { name: '读懂原话', bot: 'main', skills: ['slots', 'remember', 'anchorGuard', 'crew', 'dispatch'] },
       { name: '挑规范，写正文', bot: 'write', skills: ['conservative', 'coefReport', 'threeLine', 'turningPoint', 'logUnit', 'litExpand', 'crew', 'askBot'] },
       { name: '查红线和原话', bot: 'check', skills: ['backlink', 'claim', 'unit', 'adherence', 'crew', 'askBot'] },
-      { name: '缺证据就交接', bot: 'main', human: '发起人点发送', skills: ['handoff'] },
+      { name: '缺证据就交接', bot: 'main', human: '发起人批准', skills: ['handoff'] },
       { name: '意见不同就另写一版', bot: 'write', human: '同学复核', skills: ['branch'] },
       { name: '把两版摆在一起', bot: 'gate', skills: ['compare', 'crew'] },
-      { name: '送老师定稿', bot: 'gate', human: '张老师决定', skills: ['digest', 'askBot', 'remember'] },
+      { name: '送老师定稿', bot: 'gate', human: '张老师批准', skills: ['digest', 'askBot', 'remember'] },
     ],
   },
   {

@@ -4,7 +4,8 @@ import { BOTS, BOT_IDS, spaced } from './bots'
 import { DRAFT_NAME, crewOf, digest, planOf, runs } from './runs'
 import { changedAnchor, comparePair, currentDraft, nextStep } from './state'
 import { num } from './stats'
-import type { AppState, BotId } from './types'
+import type { AppState, BotId, Role } from './types'
+import { knows, mayTeach, toRemember } from './memory'
 
 const CAN: Record<BotId, string> = {
   main: '现在到哪一步、检验结果、红线、用了哪些规范、两版差别',
@@ -14,19 +15,28 @@ const CAN: Record<BotId, string> = {
   gate: '两版差在哪里、这周有什么变化',
 }
 
+/** 在问 Bot 自己怎么分工。“产业分工”“分几个子样本”这类写作要求不算 */
+const TEAM = /子 ?agent|^怎么分工|(你|你们|大家|bot).{0,3}(怎么|如何).{0,3}(分工|安排|带小组)/i
+
 /** 这句话像不像在提问。没打问号也算 */
-export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在|几个子/.test(t.trim()) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
+export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在/.test(t.trim()) || TEAM.test(t) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
 export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 
-export function answer(bot: BotId, text: string, s: AppState): string {
+export function answer(bot: BotId, text: string, s: AppState, role: Role): string {
+  const keep = toRemember(text)
+  if (keep) {
+    if (!mayTeach(role, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，要${MEMBERS[BOTS[bot].owner!].name}来教我才行。你可以发消息告诉${MEMBERS[BOTS[bot].owner!].name}。`
+    if (knows(s, bot, keep)) return '这一条已经记着了。'
+    return `记住了，新增一条：“${keep}”。想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
+  }
   const hit = (re: RegExp, ...who: BotId[]) => re.test(text) && (bot === 'main' || who.includes(bot))
   const d = currentDraft(s)
   if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。要改得张老师同意。`
   if (/红线.*(什么|意思|是啥)|什么.*红线/.test(text)) return '红线是三条必须过的检查：数字有出处、强结论有检验、读法和变量形式对得上。有一条没过就不能定稿。'
-  if (/子 ?agent|分工|怎么安排|帮手|小组/i.test(text)) {
+  if (TEAM.test(text)) {
     const list = runs(s)
     // 总管说全组的情况，别的 Bot 说自己最近一趟
-    if (bot === 'main') return `我派活给四个 Bot，它们各带一个小组，派不派子 Agent 自己判断。到现在：${BOT_IDS.filter((b) => b !== 'main').map((b) => { const n = list.filter((r) => r.bot === b).reduce((k, r) => k + crewOf(r), 0); return `${spaced(BOTS[b].name)}${n ? `派过 ${n} 个` : '没派过'}` }).join('，')}。`
+    if (bot === 'main') return `五个 Bot 都是小组长，派不派子 Agent 自己判断。我排好谁先谁后，在“计划”里。到现在：${BOT_IDS.map((b) => { const n = list.filter((r) => r.bot === b).reduce((k, r) => k + crewOf(r), 0); return `${spaced(BOTS[b].name)}${n ? `派过 ${n} 个` : '没派过'}` }).join('，')}。`
     const r = list.findLast((x) => x.bot === bot)
     return r ? `最近一趟活是${r.task}。${planOf(r)}` : '我还没有干过活。活来了，我自己判断是自己做，还是派子 Agent。'
   }

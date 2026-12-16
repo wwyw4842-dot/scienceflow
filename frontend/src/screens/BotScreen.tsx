@@ -4,6 +4,9 @@ import { asks } from '../domain/asks'
 import { BOTS, jobOf, spaced } from '../domain/bots'
 import { plainText } from '../domain/checks'
 import { MEMBERS } from '../domain/copy'
+import { partyName } from '../domain/feed'
+import { toRemember } from '../domain/memory'
+import { plan } from '../domain/plan'
 import { digest, orderOf, runs, type Output, type Run } from '../domain/runs'
 import { changedAnchor, currentDraft, nextStep } from '../domain/state'
 import type { AppState, BotId, Party, Role, Slot } from '../domain/types'
@@ -41,6 +44,7 @@ export function BotScreen({ id }: { id: BotId }) {
   const { s, role, route, go, job, setRole } = useStore()
   const files = route.sub === 'files'
   const main = id === 'main'
+  const planning = main && route.sub === 'plan'
   const queue = useMemo(() => asks(s, role), [s, role])
   // 主线的问题，也出现在干这活的 Bot 那里（只有它的主人看得到）
   const ask = queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && BOTS[id].owner === role))
@@ -58,16 +62,17 @@ export function BotScreen({ id }: { id: BotId }) {
     const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh' : '.ask')
     const bottom = el.scrollHeight - el.clientHeight
     el.scrollTo({ top: q && !job ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
-  }, [tail, ask?.id, job, files])
+  }, [tail, ask?.id, job, files, planning])
   const doneSmall = small.length > 0
 
   return (
     <div className="chat">
       <div className="tabs" role="group" aria-label="看什么">
-        <button className={files ? '' : 'on'} aria-pressed={!files} onClick={() => go(`bot/${id}`)}>聊天</button>
+        <button className={files || planning ? '' : 'on'} aria-pressed={!files && !planning} onClick={() => go(`bot/${id}`)}>聊天</button>
+        {main && <button className={planning ? 'on' : ''} aria-pressed={planning} onClick={() => go('bot/main/plan')}>计划</button>}
         <button className={files ? 'on' : ''} aria-pressed={files} onClick={() => go(`bot/${id}/files`)}>档案</button>
       </div>
-      {files ? <div className="files-w"><BotFiles id={id} /></div> : (
+      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : (
         <>
           <div className="log" ref={log}>
             <div className="log-in">
@@ -103,6 +108,26 @@ const intro = (role: Role, turn: boolean) =>
 const hello = (id: BotId, role: Role, any: boolean) => {
   const o = BOTS[id].owner
   return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。` : any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`
+}
+
+/** 总管排的先后：谁在做，谁在等，等什么 */
+function Plan() {
+  const { s, role } = useStore()
+  return (
+    <div className="files">
+      <p className="mut">「结果解读」这一段的安排。前面的做完，总管就接着派下一件，要人批准的会先来问。</p>
+      <ol className="plan-l">
+        {plan(s).map((x, i) => (
+          <li key={x.what} className={x.state} aria-current={x.state === 'now' ? 'step' : undefined}>
+            <i>{x.state === 'done' ? '✓' : x.state === 'skip' ? '–' : i + 1}</i>
+            <Avatar who={x.who} size="sm" />
+            <span><b>{x.what}</b><em>{x.who === role ? '你' : partyName(x.who)}</em></span>
+            <span className="plan-n">{x.note}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
 }
 
 function Digest() {
@@ -144,18 +169,18 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const [weak, setWeak] = useState(false)
   const { go } = useStore()
   const submit = ask?.input?.submit
-  const asking = isQuestion(text)
+  const asking = isQuestion(text) || !!toRemember(text)
   /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
   const [unsure, setUnsure] = useState(false)
   const slots: Slot[] = ask?.input?.slots && !asking ? detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x)) : []
   const clash = ask?.input?.slots ? detectAnchorConflict(text, s.anchors) : null
   const clear = () => { setText(''); setDropped([]); setWeak(false); setUnsure(false) }
   const say = () => run(submit!(text, slots), text, () => { clear(); if (id !== 'main') go('bot/main') })
-  const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s) })) clear() }
+  const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s, role) })) clear() }
   const send = () => {
     if (!text.trim() || job) return
     if (submit && !asking && (slots.length > 0 || clash)) return say()
-    if (submit && !asking && answer(id, text, s).startsWith(UNKNOWN)) return setUnsure(true)
+    if (submit && !asking && answer(id, text, s, role).startsWith(UNKNOWN)) return setUnsure(true)
     chat()
   }
   return (

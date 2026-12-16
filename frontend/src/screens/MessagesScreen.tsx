@@ -58,7 +58,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
   const bot = isBot(who)
   const send = () => {
     if (!text.trim()) return
-    const ok = bot ? act({ type: 'chat', as: role, bot: who, text, reply: answer(who, text, s) }) : act({ type: task ? 'assign' : 'message', as: role, to: who as Role, text })
+    const ok = bot ? act({ type: 'chat', as: role, bot: who, text, reply: answer(who, text, s, role) }) : act({ type: task ? 'assign' : 'message', as: role, to: who as Role, text })
     if (ok) { setText(''); if (task) { notify(`任务已派给${MEMBERS[who as Role].name}`); setTask(false) } }
   }
   let day = ''

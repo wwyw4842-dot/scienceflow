@@ -94,11 +94,14 @@ function CallRow({ c, n }: { c: Call; n: number }) {
       <summary>
         <span className="call-ic">{c.bad ? '!' : n}</span>
         <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span></span>
-        {c.sub && <span className="call-w">子 Agent {c.sub}{c.wait && '，还在跑'}</span>}
+        {c.sub && <span className="call-w">子 Agent {c.sub}{c.wait ? `，${c.wait}` : c.tries ? `，试了 ${c.tries.length + 1} 次` : ''}</span>}
         {c.help && <span className="call-w"><Avatar who={c.help} size="sm" />{BOTS[c.help].name}</span>}
         <Icon name="down" small />
       </summary>
       <div className="call-x">
+        {c.need && <div><span className="k">要求</span><span>{c.need}{!c.wait && <em className="pass">✓ 组长核对过</em>}</span></div>}
+        {c.asked && <div><span className="k">问过</span><span>“{c.asked.q}”<br />组长答：“{c.asked.a}”</span></div>}
+        {c.tries?.map((x, i) => <div key={x.got}><span className="k">第 {i + 1} 次</span><span>{x.got}。<br />{x.then}。</span></div>)}
         <div><span className="k">得到</span><span className="words">{c.got}</span></div>
         {c.items && <ul>{c.items.map((x) => <li key={x.k}><span>{x.k}</span>{x.ref ? <Num r={x.ref} /> : x.v && <b>{x.v}</b>}{x.note && <em>{x.note}</em>}</li>)}</ul>}
         {c.from && <div><span className="k">来自</span><span>{c.from.join('、')}</span></div>}
@@ -108,9 +111,9 @@ function CallRow({ c, n }: { c: Call; n: number }) {
   )
 }
 
-export const isLookup = (c: Call) => /^(search|read|probe|trace|check)/.test(c.code)
+export const isLookup = (c: Call) => /^(search|read|probe|trace|check|ask_bot)/.test(c.code)
 
-/** 连着的几步都是子 Agent 做的，就圈在一起，看得出是同时做的 */
+/** 连着的几步都是子 Agent 做的，就圈在一起 */
 function grouped(calls: Call[]) {
   const out: { crew: boolean; list: { c: Call; n: number }[] }[] = []
   calls.forEach((c, i) => {
@@ -127,7 +130,7 @@ export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: 
   const [on, setOn] = useState(open)
   const fate = full ? fateOf(s, r) : null
   const calls = only ? r.calls.filter(only) : r.calls
-  const crew = crewOf(r)
+  const crew = crewOf({ calls })
   if (!calls.length) return null
   return (
     <div className={`run ${r.status}`}>
@@ -140,10 +143,10 @@ export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: 
       {on && (
         <div className="run-x">
           <div className="run-by">{r.at}，{partyName(r.by)}让它做的：{r.task}</div>
-          <p className="plan"><b>怎么安排：</b>{planOf(r)}</p>
+          {!only && <p className="plan"><b>怎么安排：</b>{planOf(r)}</p>}
           {grouped(calls).map((g) => {
             const rows = g.list.map(({ c, n }) => <CallRow key={n} c={c} n={n} />)
-            return g.crew ? <div key={g.list[0].n} className="crew" role="group" aria-label="子 Agent 同时做">{rows}</div> : rows
+            return g.crew ? <div key={g.list[0].n} className="crew" role="group" aria-label="子 Agent 做的">{rows}</div> : rows
           })}
           {full && r.out && <details className="gave"><summary>交出了什么<Icon name="down" small /></summary><OutputView out={r.out} /></details>}
           {fate && <p className="fate">后来：{fate}</p>}

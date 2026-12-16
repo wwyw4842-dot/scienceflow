@@ -54,7 +54,7 @@ function ByCategory({ onSkill }: { onSkill: (id: string) => void }) {
                 return (
                   <button key={k.id} className="sk" onClick={() => onSkill(k.id)}>
                     <b>{k.name}</b><span>{k.desc}</span>
-                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : placeOf(k.id)}</span>
+                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : at.length > 3 ? `${new Set(at.map((u) => u.flow)).size} 条流程都用到` : placeOf(k.id)}</span>
                   </button>
                 )
               })}
@@ -86,6 +86,7 @@ function SkillDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const { s, go } = useStore()
   const k = skill(id)
   const st = k.snippet && snippetStats(s, k.snippet)
+  const users = [...new Set(usedIn(id).map((u) => u.step.bot!))]
   const log = k.snippet ? s.drafts.map((d) => ({ d, x: d.decisions.find((y) => y.snippet === k.snippet)! })) : []
   return (
     <Dialog title={k.name} onClose={onClose}>
@@ -100,7 +101,7 @@ function SkillDialog({ id, onClose }: { id: string; onClose: () => void }) {
       )}
       {log.length > 0 && <><h3>这篇里用了没有</h3><ul className="plain">{log.map(({ d, x }) => <li key={d.id}>{DRAFT_NAME[d.id]}：{usedLabel(x)}。{x.by === 'human' ? `乙要求的，“${x.reason}”` : x.reason}</li>)}</ul></>}
       {k.redline && <p>{blockedCount(s, k.redline, REDLINES[k.redline].seed) > 0 ? `这周拦下过 ${blockedCount(s, k.redline, REDLINES[k.redline].seed)} 次。` : '这周还没拦下过。'}</p>}
-      <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`trace/${usedIn(id)[0].step.bot}`) }}>看 Bot 怎么用它</button></div>
+      <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(users.length > 1 ? 'trace' : `trace/${users[0]}`) }}>看 Bot 怎么用它</button></div>
     </Dialog>
   )
 }

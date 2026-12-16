@@ -5,6 +5,7 @@
 import { asks, type Ask } from './asks'
 import { BOTS, isBot } from './bots'
 import { MEMBERS, REDLINES } from './copy'
+import { proposals } from './memory'
 import { closeTip, orderOf, runs } from './runs'
 import { draftOf, jiaWords, piNote } from './state'
 import { num } from './stats'
@@ -34,8 +35,6 @@ const cardText = (s: AppState, c: Card): { from: Party; text: string; quote?: Po
   switch (c.kind) {
     case 'review':
       return { from: c.from, text: `${c.title}，请你复核。` }
-    case 'override':
-      return { from: 'write', text: '甲要求语气鲜明，所以这次没用「默认保守学术语气」。告诉你一声。' }
     case 'handoff':
       return { from: 'jia', text: `请你补一份倒 U 型检验，结果要有拐点和置信区间。${c.note ? `\n${c.note}` : ''}`, quote: words && { by: 'jia', text: words.text } }
     case 'handoffReturn':
@@ -65,6 +64,12 @@ export function posts(s: AppState): Post[] {
     const t = cardText(s, c)
     if (t) out.push({ id: c.id, order: orderOf(c.id) + 0.5, to: c.to, at: c.at, kind: isBot(t.from) ? 'work' : 'msg', ...t, ask: c.status === 'open' ? open.get(c.id) : undefined, ghost: !isBot(t.from), result: c.status === 'done' ? c.result : undefined })
   }
+  for (const r of runs(s)) {
+    // 只是告诉一声的，不出按钮，看过就算
+    if (r.id === 'r-w-v1' || (r.id === 'r-w-v2' && !draftOf(s, 'v1'))) out.push({ id: 'nt-gave', order: r.order + 0.05, from: 'write', to: 'yi', at: r.at, kind: 'work', text: '甲要求语气鲜明，所以这次没用「默认保守学术语气」。告诉你一声，不用回。' })
+  }
+  // Bot 想记一条规律，要人批准
+  for (const p of proposals(s)) out.push({ id: p.id, order: p.order, from: p.bot, to: p.to, at: p.at, kind: 'suggest', text: `我想记住一条：“${p.text}”。${p.why}`, ask: asks(s, p.to).find((a) => a.id === p.id), result: p.answer && (p.answer === 'yes' ? '批准了，已经记住' : '没批准，不记') })
   // 检查 Bot 的建议
   for (const r of runs(s)) {
     if (r.bot !== 'check' || r.out?.t !== 'checks') continue

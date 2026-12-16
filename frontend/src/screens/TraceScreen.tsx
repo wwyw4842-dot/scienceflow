@@ -14,8 +14,9 @@ export function TraceScreen() {
   const bot = route.id && isBot(route.id) ? route.id : null
   const all = runs(s)
   const list = all.filter((r) => (!bot || r.bot === bot) && (!only || r.calls.some(isLookup))).reverse()
-  const calls = list.reduce((n, r) => n + (only ? r.calls.filter(isLookup) : r.calls).length, 0)
-  const crew = list.reduce((n, r) => n + crewOf(r), 0)
+  const shown = list.map((r) => (only ? r.calls.filter(isLookup) : r.calls))
+  const calls = shown.reduce((n, x) => n + x.length, 0)
+  const crew = shown.reduce((n, x) => n + crewOf({ calls: x }), 0)
   // 人做的决定也插进来，看得出 Bot 交的东西后来怎样了
   const people = bot || only ? [] : s.trace.filter((e) => e.by && (e.kind === 'decide' || e.kind === 'final'))
   const rows: { order: number; at: string; r?: Run; e?: TraceEvent }[] = [...list.map((r) => ({ order: r.order, at: r.at, r })), ...people.map((e) => ({ order: orderOf(e.id), at: e.at, e }))].sort((a, b) => b.order - a.order)

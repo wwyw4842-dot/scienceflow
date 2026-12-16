@@ -7,13 +7,15 @@ import {
   canReplayNote, canReplayRejudge, detectAnchorConflict, detectSlots, pickByRule, replayNote, replayRejudge, replayWrite,
 } from '../replay/fakeAi'
 import { checkAdherence, passedCount, runRedlines } from './checks'
+import { GRANTS } from './bots'
 import { MEMBERS, SNIPPETS } from './copy'
+import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from './memory'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, BotId, Card, Draft, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
+  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 6
+export const SCHEMA = 7
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -24,6 +26,10 @@ export type Action =
   | { type: 'sendHandoff'; as: Role }
   | { type: 'addUTest'; as: Role }
   | { type: 'runUTest'; as: Role }
+  | { type: 'declineRun'; as: Role; note: string }
+  | { type: 'grant'; as: Role; id: GrantId }
+  | { type: 'revoke'; as: Role; id: GrantId }
+  | MemoAction
   | { type: 'returnHandoff'; as: Role }
   | { type: 'rewrite'; as: Role }
   | { type: 'approveDraft'; as: Role }
@@ -113,6 +119,11 @@ export function initialState(): AppState {
       { id: 'm4', from: 'yi', to: 'jia', text: '基准回归跑完了，表 2 你可以直接引用。', at: '周二 10:20' },
       { id: 'm5', from: 'jia', to: 'yi', text: '收到，我这两天写结果解读。', at: '周二 10:31' },
     ],
+    memos: [],
+    memoOff: {},
+    memoAsk: {},
+    grants: {},
+    declined: false,
     seen: { pi: {}, jia: {}, yi: {} },
     seq: 10,
   }
@@ -139,7 +150,6 @@ export const availableArtifacts = (s: AppState): ArtifactId[] => (s.utest === 'd
 
 export const inbox = (s: AppState, role: Role) =>
   s.cards.filter((c) => (c.status === 'open' && c.to === role) || (c.status === 'draft' && c.from === role))
-export const handled = (s: AppState, role: Role) => s.cards.filter((c) => c.status === 'done' && c.to === role && c.doneAt)
 
 export function snippetStats(s: AppState, id: SnippetId) {
   const said = s.utterances.some((u) => u.where === '结果解读与成文' && u.slots.some((x) => x.id === 'strength' && x.value === '强'))
@@ -298,6 +308,7 @@ export function reduce(prev: AppState, a: Action): AppState {
   const tick = (at: string) => (s.now = later(s.now, at))
   const node = (id: string) => s.nodes.find((n) => n.id === id)
 
+  if (isMemoAction(a)) return applyMemo(s, a) ? s : prev
   switch (a.type) {
     case 'say': {
       if (a.as !== 'jia' || !a.text.trim() || !['empty', 'unrecorded'].includes(s.phase)) return prev
@@ -330,10 +341,6 @@ export function reduce(prev: AppState, a: Action): AppState {
       log({ kind: 'say', by: 'jia', title: '原话', detail: '', quote: text, at: s.now })
       log({ kind: 'gate', title: '挑选规范', detail: gateSummary(d), at: hm, draft: scene })
       log({ kind: 'write', title: '写初稿', detail: `段落 ${scene}`, at: `${hm}，4.1 秒`, draft: scene })
-      push({
-        type: 'review', kind: 'override', from: 'jia', to: 'yi', at: s.now, title: '甲的原话覆盖了「默认保守学术语气」',
-        body: '这条规范本次让位，没有放进写作要求。请你知悉，之后复核正文时可以改判。',
-      })
       if (n === 3) {
         log({ kind: 'recheck', title: '红线检查', detail: '3/3 通过，原话遵从通过', at: `${hm}，0.1 秒`, draft: scene })
         toPeerReview()
@@ -369,6 +376,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       tick('周三 14:09')
       c.status = 'open'
       c.at = s.now
+      log({ kind: 'decide', by: 'jia', title: '批准把交接单发给乙', detail: '', at: s.now })
       log({ kind: 'wait', by: 'jia', title: '交接给乙', detail: '请乙补一份倒 U 型检验', at: s.now })
       return s
     }
@@ -384,6 +392,8 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.as !== 'yi' || s.utest !== 'added') return prev
       tick('周三 16:40')
       s.utest = 'done'
+      s.declined = false
+      log({ kind: 'decide', by: 'yi', title: '批准运行倒 U 型检验', detail: '', at: s.now })
       finishTasks('robust')
       // 乙自己先补上了，甲还没发出的草稿就不用发了
       s.cards = s.cards.filter((c) => !(c.kind === 'handoff' && c.status === 'draft'))
@@ -391,11 +401,26 @@ export function reduce(prev: AppState, a: Action): AppState {
         log({ node: n, kind: 'code', by: 'yi', title: '倒 U 型检验', detail: `乙运行，${DATASET.file} 生成表 3（#7c02）`, at: '周三 16:40，0.6 秒' })
       log({ node: 'utest', kind: 'recheck', title: '另一套算法复算', detail: '两套算法结果一致', at: '16:40，0.4 秒' })
       return s
+    case 'declineRun':
+      if (a.as !== 'yi' || s.phase !== 'blocked' || s.utest === 'done' || s.declined || !find('handoff') || !a.note.trim()) return prev
+      s.declined = true
+      s.messages.push({ id: `m${++s.seq}`, from: 'yi', to: 'jia', text: a.note, at: s.now })
+      log({ kind: 'decide', by: 'yi', title: '没批准运行检验', detail: '', quote: a.note, at: s.now })
+      return s
+    case 'grant':
+      if (s.grants[a.id] || GRANTS[a.id].by !== a.as) return prev
+      s.grants[a.id] = { by: a.as, at: s.now }
+      return s
+    case 'revoke':
+      if (!s.grants[a.id] || (GRANTS[a.id].by !== a.as && a.as !== 'pi')) return prev
+      delete s.grants[a.id]
+      return s
     case 'returnHandoff': {
       const c = find('handoff')
       if (a.as !== 'yi' || s.phase !== 'blocked' || s.utest !== 'done' || !c) return prev
       tick('周三 16:45')
       close(c, '已回传，等甲更新正文')
+      log({ kind: 'decide', by: 'yi', title: s.grants['stat-return'] ? '给过长期许可，检验结果直接回传给甲' : '批准把检验结果回传给甲', detail: '', at: s.now })
       push({
         type: 'handoff', kind: 'handoffReturn', from: 'yi', to: 'jia', at: s.now, title: '乙补好了倒 U 型检验',
         body: '表 3 已生成，两套算法结果一致。重跑结果解读后，正文会引用表 3 的数字。',
@@ -425,7 +450,6 @@ export function reduce(prev: AppState, a: Action): AppState {
       s.reviewedByPeer = true
       s.adopted = 'v2'
       s.phase = 'signoff'
-      close(find('override'), '复核时看过了')
       close(find('abReview'), '同意，已送张老师')
       log({ kind: 'decide', by: 'yi', title: '乙复核通过', detail: '没有改判，直接送张老师定稿', at: s.now })
       pushSignoff()
@@ -438,7 +462,6 @@ export function reduce(prev: AppState, a: Action): AppState {
       const hit = replayRejudge(base.decisions, reason)
       s.drafts.push(makeDraft(s, 'B', 'B', hit.segs, hit.decisions, '周四 15:21'))
       s.phase = 'forked'
-      close(find('override'), '复核时看过了')
       s.utterances.push({ id: `u${++s.seq}`, by: 'yi', text: reason, at: '周四 15:20', where: '改判规范', slots: [] })
       close(find('abReview'), '不同意，另写了一版')
       log({ kind: 'rejudge', branch: 'B', by: 'yi', title: '改判一条规范', detail: `「${SNIPPETS[a.snippet].name}」从建议改为挂载。`, quote: reason, at: '周四 15:20' })
@@ -538,14 +561,12 @@ export function reduce(prev: AppState, a: Action): AppState {
     }
     case 'resolveCard': {
       const c = s.cards.find((x) => x.id === a.card && x.status === 'open' && x.to === a.as)
-      if (!c || !['override', 'stale'].includes(c.kind)) return prev
-      if (c.kind === 'stale') {
-        const id = c.nodeId!
-        if (a.result === RERUN) (s.anchorStale[id] ? s.anchorStale : s.stale)[id] = 'rerun'
-        // 锚点变了，旧结果不能靠“核对过”继续当证据
-        else if (s.anchorStale[id]) return prev
-        else delete s.stale[id]
-      }
+      if (c?.kind !== 'stale') return prev
+      const id = c.nodeId!
+      if (a.result === RERUN) (s.anchorStale[id] ? s.anchorStale : s.stale)[id] = 'rerun'
+      // 锚点变了，旧结果不能靠“核对过”继续当证据
+      else if (s.anchorStale[id]) return prev
+      else delete s.stale[id]
       close(c, a.result)
       return s
     }
@@ -560,10 +581,13 @@ export function reduce(prev: AppState, a: Action): AppState {
       m.task = 'done'
       return s
     }
-    case 'chat':
+    case 'chat': {
       if (!a.text.trim()) return prev
+      const keep = toRemember(a.text)
+      if (keep && mayTeach(a.as, a.bot)) applyMemo(s, { type: 'memoAdd', as: a.as, bot: a.bot, text: keep })
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now }, { id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now })
       return s
+    }
     case 'see':
       if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
       s.seen[a.as][a.thread] = a.upto

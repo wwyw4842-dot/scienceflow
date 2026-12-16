@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { answer } from '../src/domain/answer'
+import { UNKNOWN, answer, isQuestion } from '../src/domain/answer'
 import { asks, type Ask } from '../src/domain/asks'
 import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, skillsOf, usedIn } from '../src/domain/bots'
 import { SNIPPET_IDS } from '../src/domain/copy'
@@ -66,7 +66,7 @@ describe('一次只问一件事', () => {
   it('先标成待检验，之后仍然能补', () => {
     let s = stateAt(1)
     s = apply(s, asks(s, 'jia')[0].options[1].run(''))
-    expect(asks(s, 'jia')[0].options.map((o) => o.label)).toEqual(['发给乙'])
+    expect(asks(s, 'jia')[0].options.map((o) => o.label)).toEqual(['批准，发给乙'])
   })
   it('附言一字不改地带给乙', () => {
     const s = apply(stateAt(1), asks(stateAt(1), 'jia')[0].options[0].run('周四前给我就行！'))
@@ -105,11 +105,13 @@ describe('每个 Bot 都是小组长', () => {
   const soul = (id: string) => readFileSync(join(import.meta.dirname, `../src/bots/${id}/soul.md`), 'utf8')
   it.each(BOT_IDS)('%s 的 soul.md 写明：自己做、派子 Agent、找别的 Bot、谁来收尾', (id) => {
     const part = soul(id).split('## 我怎么带小组')[1].split('\n## ')[0]
-    for (const k of ['自己做', '派子 Agent', '找别的 Bot', '我来收尾']) expect(part).toContain(`- **${k}**：`)
+    for (const k of ['自己做', '派子 Agent', '找别的 Bot', '卡住了', '我来收尾']) expect(part).toContain(`- **${k}**：`)
     expect(part).toContain('不用你安排')
     expect(part).toContain('不能再往下派')
-    // 让别的 Bot 开新的活，要它的主人同意
-    expect(soul(id)).toMatch(/开新的活，(先请它的主人|得乙)点头/)
+    expect(part).toContain('写明怎样算做好')
+    expect(part).toContain('三次还不成')
+    // 让别的 Bot 开新的活，要它的主人批准
+    expect(soul(id)).toMatch(/开新的活，先请(它的主人|乙)批准|跑新的检验、把结果发给别人，都要乙批准/)
     expect(skillsOf(id).map((k) => k.id)).toContain('crew')
     expect(skillsOf(id).some((k) => k.id === 'askBot' || k.id === 'dispatch')).toBe(true)
   })
@@ -153,8 +155,8 @@ describe('每个 Bot 都是小组长', () => {
   })
   it('稳健性检验没跑完时，分得清哪个子 Agent 还在跑', () => {
     const robust = (i: number) => runs(stateAt(i)).find((r) => r.id === 'r-robust')!.calls.map((c) => !!c.wait)
-    expect(robust(0)).toEqual([false, true, true])
-    expect(robust(9)).toEqual([false, false, false])
+    expect(robust(0)).toEqual([false, true, true, true])
+    expect(robust(9)).toEqual([false, false, false, false, false])
   })
   it('两边都看得到协作：统计 Bot 的表被谁用了', () => {
     const s = stateAt(5)
@@ -162,9 +164,36 @@ describe('每个 Bot 都是小组长', () => {
     expect(fateOf(stateAt(4), runs(stateAt(4)).find((r) => r.id === 'r-utest')!)).toBeNull()
   })
   it('问它怎么分工，答的是真实记录', () => {
-    expect(answer('stat', '你派了几个子 Agent', stateAt(5))).toContain('派了 3 个子 Agent')
-    expect(answer('main', '大家怎么分工？', stateAt(1))).toContain('检查 Bot 没派过')
-    expect(answer('gate', '你怎么分工？', stateAt(0))).toContain('还没有干过活')
+    expect(answer('stat', '你派了几个子 Agent', stateAt(5), 'jia')).toContain('派了 3 个子 Agent')
+    expect(answer('main', '大家怎么分工？', stateAt(1), 'jia')).toContain('检查 Bot 没派过')
+    expect(answer('gate', '你怎么分工？', stateAt(0), 'jia')).toContain('还没有干过活')
+  })
+})
+
+describe('派活、卡住、验收', () => {
+  it.each(stages)('第 %i 步：派出去的每一步都写明怎样算做好', (i) => {
+    for (const r of runs(stateAt(i))) for (const c of r.calls) if (c.sub || c.help) expect(c.need, `${r.id} ${c.tool}`).toBeTruthy()
+  })
+  it('有一次问组长、有一次没做成再补救的记录', () => {
+    const calls = runs(stateAt(9)).flatMap((r) => r.calls)
+    expect(calls.filter((c) => c.asked)).toHaveLength(1)
+    expect(calls.filter((c) => c.tries).map((c) => c.tries!.length)).toEqual([1])
+  })
+  it('复算的子 Agent 只交自己的结果，由组长核对', () => {
+    for (const id of ['r-base', 'r-utest', 'r-robust']) {
+      const { calls } = runs(stateAt(9)).find((r) => r.id === id)!
+      const at = calls.findIndex((c) => c.code === 'recompute')
+      expect(calls[at].got, id).not.toContain('一致')
+      expect(calls[at + 1], id).toMatchObject({ code: 'compare_results' })
+      expect(calls[at + 1].sub, id).toBeUndefined()
+    }
+  })
+  it('写作要求里的“分工”“几个子样本”，不当成在问 Bot', () => {
+    for (const t of ['结论写得鲜明，再分几个子样本讨论', '从专业化分工的角度来写', '按课题小组的口径写', '你写写行业分工']) {
+      expect(isQuestion(t), t).toBe(false)
+      expect(answer('main', t, initialState(), 'jia').startsWith(UNKNOWN), t).toBe(true)
+    }
+    expect(answer('main', '你派了几个子 Agent', stateAt(5), 'jia')).toContain('总管没派过')
   })
 })
 
@@ -202,13 +231,13 @@ describe('消息', () => {
 
 describe('问 Bot', () => {
   it('只说已经发生的事', () => {
-    expect(answer('stat', '拐点是多少？', stateAt(1))).toContain('还没跑')
-    expect(answer('stat', '拐点是多少？', stateAt(4))).toContain('1.11')
-    expect(answer('check', '哪条红线没过？', stateAt(1))).toContain('强论断必须有检验')
-    expect(answer('main', '现在到哪一步了？', stateAt(6))).toContain('张老师')
-    expect(answer('gate', '两版差在哪里？', stateAt(5))).toBe('现在只有一版。')
+    expect(answer('stat', '拐点是多少？', stateAt(1), 'jia')).toContain('还没跑')
+    expect(answer('stat', '拐点是多少？', stateAt(4), 'jia')).toContain('1.11')
+    expect(answer('check', '哪条红线没过？', stateAt(1), 'jia')).toContain('强论断必须有检验')
+    expect(answer('main', '现在到哪一步了？', stateAt(6), 'jia')).toContain('张老师')
+    expect(answer('gate', '两版差在哪里？', stateAt(5), 'jia')).toBe('现在只有一版。')
   })
-  it('答不上来就直说', () => expect(answer('write', '帮我订机票', stateAt(3))).toContain('还不会处理'))
+  it('答不上来就直说', () => expect(answer('write', '帮我订机票', stateAt(3), 'jia')).toContain('还不会处理'))
 })
 
 describe('复核发现过的问题，不能再出现', () => {
@@ -240,7 +269,10 @@ describe('复核发现过的问题，不能再出现', () => {
   it('处理过的事不再算未读；全部做完后，谁都没有未读的任务', () => {
     const s = stateAt(9)
     for (const r of ROLES) for (const t of threads(s, r)) for (const p of t.posts) if (p.to === r && p.task && p.id === 'm1') expect(p.task).toBe('done')
-    expect(threads(s, 'pi').find((t) => t.key === 'gate')!.unread).toBe(0)
+    // 只剩把关 Bot 想记的那一条；回了就没有了
+    expect(threads(s, 'pi').find((t) => t.key === 'gate')!.unread).toBe(1)
+    const done = reduce(s, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
+    expect(threads(done, 'pi').find((t) => t.key === 'gate')!.unread).toBe(0)
   })
   it('老师可以先不定稿，意见会发给甲，之后还能定稿', () => {
     const q = asks(stateAt(8), 'pi').find((a) => a.id === 'signoff')!

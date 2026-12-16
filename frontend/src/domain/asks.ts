@@ -2,11 +2,14 @@
  * 现在要问这个人什么。一次只显示第一件，其余排队。
  * 选项背后就是状态机的动作，这里不做任何判断以外的事。
  */
+import { BOTS, spaced } from './bots'
 import { JIA_WORDS, PI_NOTE, YI_REASON, canReplayNote, detectSlots } from '../replay/fakeAi'
-import { MEMBERS, SNIPPETS } from './copy'
+import { MEMBERS } from './copy'
 import { RERUN, changedAnchor, draftOf, inbox, jiaWords, nextStep, piNote, type Action } from './state'
 import { closeTip, type Output } from './runs'
-import type { AppState, Card, Party, Role, Slot } from './types'
+import { DATASET } from './stats'
+import { proposals } from './memory'
+import type { AppState, BotId, Card, Party, Role, Slot } from './types'
 
 export interface Option {
   label: string
@@ -30,6 +33,8 @@ export interface Ask {
   short?: string
   q: string
   more?: string
+  /** 批准卡片：哪个 Bot 想做什么、会影响什么、能不能撤回 */
+  permit?: { bot: BotId; does: string; affects: string; undo: string }
   /** 检查 Bot 的建议，放在问题下面 */
   tip?: string
   /** 示例原话：单独摆出来，旁边就是按钮 */
@@ -56,8 +61,21 @@ export function asks(s: AppState, role: Role): Ask[] {
   list.push(...cards.filter((a) => a.urgent))
   if (turn?.role === role) list.push(mainAsk(s, role))
   list.push(...cards.filter((a) => !a.urgent))
+  for (const p of proposals(s))
+    if (p.to === role && !p.answer)
+      list.push({
+        id: p.id, from: p.bot, main: false, short: `${spaced(BOTS[p.bot].name)}想记住一条，等你批准`, q: '以后都照这条做吗？',
+        permit: { bot: p.bot, does: `记住一条：“${p.text}”`, affects: '它以后干活前都会先看这一条', undo: '可以。在它的 memory.md 里点“忘掉”' }, more: p.why,
+        options: [
+          { label: '批准，记住', rec: true, done: '记住了，在它的 memory.md 里', run: (t) => [{ type: 'memoAnswer', as: role, id: p.id, keep: true, text: t }] },
+          { label: '不批准', run: () => [{ type: 'memoAnswer', as: role, id: p.id, keep: false, text: '' }] },
+        ],
+        input: { hint: '想改一改再记，就写在这里' },
+      })
   return list
 }
+
+const RUN_JOB = '统计 Bot 派了 3 个子 Agent，正在算（播放录好的示例）'
 
 function mainAsk(s: AppState, role: Role): Ask {
   const card = (k: Card['kind']) => s.cards.find((c) => c.kind === k && c.status !== 'done')
@@ -78,26 +96,31 @@ function mainAsk(s: AppState, role: Role): Ask {
       if (s.utest !== 'done' && role === 'jia') {
         const drafted = card('handoff')
         return {
-          id: 'need-test', from: 'check', main: true, card: drafted?.id, q: '要请乙补一份倒 U 型检验吗？',
+          id: 'need-test', from: 'check', main: true, card: drafted?.id, q: '可以请乙补一份倒 U 型检验吗？',
           more: s.hypothesis ? '已标成“待检验”。正式成文前还是要补。' : '初稿说有倒 U 型关系，可是还没有检验。你的话不用改，补上检验就行。', show: { t: 'handoff' },
+          permit: { bot: 'main', does: '把交接单发给乙', affects: '乙会收到一条消息。你的正文不变', undo: '发出去就不能撤回' },
           options: [
-            { label: '发给乙', rec: true, done: '已发给乙', run: (t) => [...(drafted ? [] : [{ type: 'draftHandoff', as: 'jia' } as const]), ...(t.trim() ? [{ type: 'editHandoff', as: 'jia', note: t } as const] : []), { type: 'sendHandoff', as: 'jia' }] },
-            ...(s.hypothesis ? [] : [{ label: '先标成“待检验”', run: () => [{ type: 'markHypothesis', as: 'jia' } as const] }]),
+            { label: '批准，发给乙', rec: true, done: '已发给乙', run: (t) => [...(drafted ? [] : [{ type: 'draftHandoff', as: 'jia' } as const]), ...(t.trim() ? [{ type: 'editHandoff', as: 'jia', note: t } as const] : []), { type: 'sendHandoff', as: 'jia' }] },
+            ...(s.hypothesis ? [] : [{ label: '先不发，标成“待检验”', run: () => [{ type: 'markHypothesis', as: 'jia' } as const] }]),
           ],
           input: { hint: '想对乙多说一句？可以不写' },
         }
       }
       if (s.utest !== 'done') {
         const h = card('handoff')
+        const runTest: Action[] = [...(s.utest === 'none' ? [{ type: 'addUTest', as: 'yi' } as const] : []), { type: 'runUTest', as: 'yi' }]
         return {
-          id: 'run-test', from: 'jia', main: true, card: h?.id, q: '甲请你补一份倒 U 型检验。现在跑吗？', more: `看绿色专利申请数（green_pat）怎样随数字经济指数（dig_index）变化，控制企业和年份，样本是 ${s.anchors.find((x) => x.id === 'sample')!.value}。${h?.note ? `\n甲还说：“${h.note}”` : ''}`, quotes: quote,
+          id: 'run-test', from: 'jia', main: true, card: h?.id, q: s.declined ? '你说过先不跑。现在可以跑了吗？' : '甲请你补一份倒 U 型检验。现在跑吗？', permit: { bot: 'stat', does: `用 ${DATASET.file} 跑倒 U 型检验，再算一遍核对`, affects: '多出一张表 3，原来的结果不动', undo: '可以不用这个结果。没有你批准，不会发给甲' }, more: `看绿色专利申请数（green_pat）怎样随数字经济指数（dig_index）变化，控制企业和年份，样本是 ${s.anchors.find((x) => x.id === 'sample')!.value}。${h?.note ? `\n甲还说：“${h.note}”` : ''}`, quotes: quote,
           options: [
-            { label: '运行', rec: true, job: '统计 Bot 派了 3 个子 Agent，正在算（播放录好的示例）', run: () => [...(s.utest === 'none' ? [{ type: 'addUTest', as: 'yi' } as const] : []), { type: 'runUTest', as: 'yi' }] },
+            { label: '批准，开始运行', rec: true, job: RUN_JOB, run: () => runTest },
+            { label: '批准，以后跑完都直接回传', job: RUN_JOB, done: '已回传给甲。这条许可在统计 Bot 的 permissions.md 里，可以收回', run: () => [{ type: 'grant', as: 'yi', id: 'stat-return' }, ...runTest, { type: 'returnHandoff', as: 'yi' }] },
+            ...(s.declined ? [] : [{ label: '不批准，告诉甲原因', needs: '先写一句原因', done: '原因已发给甲', run: (t: string) => [{ type: 'declineRun', as: 'yi', note: t } as const] }]),
             { label: '换一份数据', open: 'data', run: () => [] },
           ],
+          input: s.declined ? undefined : { hint: '不批准的话，写一句原因' },
         }
       }
-      if (role === 'yi') return { id: 'return-test', from: 'stat', main: true, card: card('handoff')?.id, q: '检验支持倒 U 型。回传给甲吗？', more: '两套算法结果一致。', show: { t: 'table', id: 't3' }, options: [{ label: '回传给甲', rec: true, done: '已回传给甲', run: () => [{ type: 'returnHandoff', as: 'yi' }] }] }
+      if (role === 'yi') return { id: 'return-test', from: 'stat', main: true, card: card('handoff')?.id, q: '检验支持倒 U 型。可以回传给甲吗？', more: '两套算法结果一致。', permit: { bot: 'stat', does: '把表 3 发给甲', affects: '甲会用它更新正文', undo: '发出去就不能撤回' }, show: { t: 'table', id: 't3' }, options: [{ label: '批准，回传给甲', rec: true, done: '已回传给甲', run: () => [{ type: 'returnHandoff', as: 'yi' }] }] }
       return {
         id: 'rewrite', from: 'stat', main: true, card: card('handoffReturn')?.id, q: '检验有了。用它更新正文吗？', more: '结果支持倒 U 型，两套算法一致。', show: { t: 'table', id: 't3' },
         options: [{ label: '更新正文', rec: true, job: '写作 Bot 派了 2 个子 Agent，正在改（播放录好的示例）', run: () => [{ type: 'rewrite', as: 'jia' }] }],
@@ -137,9 +160,10 @@ function mainAsk(s: AppState, role: Role): Ask {
       return {
         id: 'signoff', from: 'gate', main: true, card: card('signoff')?.id, q: s.held ? '你说过先不定稿。现在可以定稿了吗？' : '这一段可以定稿吗？',
         more: s.held ? '意见已经发给甲。演示版没有录制对应的改写，正文还没变。' : card('signoff')?.body, show: { t: 'draft', id: s.adopted! },
+        permit: { bot: 'gate', does: '把这一段定稿', affects: '定稿以后，正文不再改', undo: '不能撤回' },
         options: [
-          { label: '定稿', rec: true, done: '已定稿', run: () => [{ type: 'signoff', as: 'pi' }] },
-          ...(s.held ? [] : [{ label: '先不定稿，把意见发给甲', needs: '先写一句意见', done: '意见已发给甲', run: (t: string) => [{ type: 'hold', as: 'pi', note: t } as const] }]),
+          { label: '批准定稿', rec: true, done: '已定稿', run: () => [{ type: 'signoff', as: 'pi' }] },
+          ...(s.held ? [] : [{ label: '不批准，把意见发给甲', needs: '先写一句意见', done: '意见已发给甲', run: (t: string) => [{ type: 'hold', as: 'pi', note: t } as const] }]),
         ],
         input: s.held ? undefined : { hint: '还不行的话，写下要改什么' },
       }
@@ -154,8 +178,6 @@ function cardAsk(s: AppState, c: Card): Ask | null {
   const done = (text: string, result: string, rec = false): Option => ({ label: text, rec, run: () => [{ type: 'resolveCard', as, card: c.id, result }] })
   const base = { id: c.id, card: c.id, main: false }
   switch (c.kind) {
-    case 'override':
-      return { ...base, from: 'write', short: '有一条写作规范这次没用，告诉你一声', q: `甲要求语气鲜明，所以这次没用「${SNIPPETS.conservative.name}」。`, more: '复核时如果不同意，可以要求另写一版。', options: [done('知道了', '已知悉', true)] }
     case 'stale':
       return s.anchorStale[c.nodeId!]
         ? { ...base, from: 'pi', short: c.title, q: `${c.title}。`, more: '现有结果先别用。Bot 不会自己重做。', options: [done(RERUN, RERUN, true)] }
@@ -164,9 +186,9 @@ function cardAsk(s: AppState, c: Card): Ask | null {
       const pi = c.change!.anchor === 'sample' ? s.utterances.find((u) => u.by === 'pi' && u.where === '锚点确认') : undefined
       const pick = (text: string, choice: 'keep' | 'approve' | 'parallel'): Option => ({ label: text, run: () => [{ type: 'decideAnchor', as: 'pi', card: c.id, choice }] })
       return {
-        ...base, urgent: true, from: c.from, q: c.type === 'conflict' ? `甲这句话里的年份和主样本对不上，要把主样本改成 ${c.change!.after}吗？` : `${MEMBERS[c.from].name}想把${label(s, c)}从 ${c.change!.before}，改成 ${c.change!.after}，同意吗？`,
-        more: '同意的话，现有结果全部作废，要重新算，后面的步骤先停下。建议先定这件事。', quotes: [...(pi ? [{ by: 'pi' as const, text: pi.text }] : []), { by: c.from, text: c.change!.reason }],
-        options: [pick('不改', 'keep'), pick('同意改', 'approve'), pick('另开一条支线试试', 'parallel')],
+        ...base, urgent: true, from: c.from, q: c.type === 'conflict' ? `甲这句话里的年份和主样本对不上，要把主样本改成 ${c.change!.after}吗？` : `${MEMBERS[c.from].name}想改${label(s, c)}，批准吗？`,
+        permit: { bot: 'main', does: `把${label(s, c)}从 ${c.change!.before}，改成 ${c.change!.after}`, affects: '现有结果全部作废，要重新算，后面的步骤先停下', undo: '可以改回来' }, more: '建议先定这件事，再看别的。', quotes: [...(pi ? [{ by: 'pi' as const, text: pi.text }] : []), { by: c.from, text: c.change!.reason }],
+        options: [pick('不批准，保持原样', 'keep'), pick('批准修改', 'approve'), pick('另开一条支线试试', 'parallel')],
       }
     }
     default:

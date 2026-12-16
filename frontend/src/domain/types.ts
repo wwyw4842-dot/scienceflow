@@ -82,7 +82,6 @@ export interface StepEdge {
 export type CardType = 'review' | 'signoff' | 'conflict' | 'handoff' | 'stale'
 export type CardKind =
   | 'review'
-  | 'override'
   | 'abReview'
   | 'applyNote'
   | 'signoff'
@@ -152,6 +151,9 @@ export interface Message {
   nodeId?: string
 }
 
+/** 长期许可：批准过一次，以后同样的事不用再问 */
+export type GrantId = 'stat-return'
+
 export interface AppState {
   schema: number
   /** 每次跳转或重来都会换一个值，用来作废还没落地的回放 */
@@ -176,6 +178,15 @@ export interface AppState {
   cards: Card[]
   trace: TraceEvent[]
   messages: Message[]
+  /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
+  memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
+  /** 停用的记忆，不删除 */
+  memoOff: Record<string, { at: string; why: string; undo: boolean }>
+  /** Bot 想记的几条，批准了没有 */
+  memoAsk: Record<string, 'yes' | 'no'>
+  grants: Partial<Record<GrantId, { by: Role; at: string }>>
+  /** 乙说先不跑检验 */
+  declined: boolean
   /** 每个人在每个会话里看到第几条 */
   seen: Record<Role, Record<string, number>>
   seq: number

@@ -74,7 +74,8 @@ describe('主故事线', () => {
     const c = draftOf(s, 'v1')!.decisions.find((d) => d.snippet === 'conservative')!
     expect(c).toMatchObject({ strength: 'suggest', by: 'code', overridden: true })
     expect(draftOf(s, 'v1')!.checks.map((x) => x.ok)).toEqual([true, false, true])
-    expect(inbox(s, 'yi').map((x) => x.kind)).toContain('override')
+    // 只是告诉乙一声，不出要处理的卡片
+    expect(inbox(s, 'yi')).toEqual([])
   })
   it('乙算完不等于交接闭环，甲重跑通过后才闭环', () => {
     const run = reduce(stateAt(4), { type: 'returnHandoff', as: 'yi' })
