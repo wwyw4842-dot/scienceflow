@@ -2,7 +2,7 @@ import { BOTS } from '../domain/bots'
 import { isOver } from '../domain/live'
 import { moodOf, type Mood } from '../domain/mood'
 import type { BotId } from '../domain/types'
-import { useLive, useStore } from '../store'
+import { useLive, useRuns, useStore } from '../store'
 
 const FACES = import.meta.glob<string>('../assets/avatars/*.{jpg,webp}', { eager: true, query: '?url', import: 'default' })
 const faceOf = (m: Mood, ext: 'jpg' | 'webp') => FACES[`../assets/avatars/${m}.${ext}`]
@@ -14,7 +14,9 @@ const faceOf = (m: Mood, ext: 'jpg' | 'webp') => FACES[`../assets/avatars/${m}.$
 export function BotFace({ bot, size }: { bot: BotId; size?: 'lg' }) {
   const { s, role } = useStore()
   const live = useLive()
-  const mood = moodOf(s, bot, role, live.length > 0, live.some((x) => x.r.bot === bot && !isOver(x.r, x.t)))
+  const runs = useRuns()
+  const now = [...live.filter((x) => !isOver(x.r, x.t)).map((x) => x.r), ...runs.filter((r) => r.began && r.status === 'run')]
+  const mood = moodOf(s, bot, role, live.length > 0 || now.length > 0, now.some((r) => r.bot === bot), runs)
   return (
     <span className={`av face a-${bot} ${size ?? ''}`} data-mood={mood} aria-hidden="true">
       <picture key={mood}>

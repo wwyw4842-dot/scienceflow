@@ -10,10 +10,12 @@ MCPS: dict = _DATA["mcps"]
 BOTS: dict = _DATA["bots"]
 WRITES = frozenset(_DATA["writes"])
 MCP_OF = {t: m for m, x in MCPS.items() for t in x["tools"]}
+PEOPLE = {"pi": "张老师", "jia": "甲", "yi": "乙"}
+OWNER = {"write": "jia", "stat": "yi", "gate": "pi"}     # 哪个 Bot 归谁。总管和检查 Bot 没有主人
 
-# 组长交结果用的。算 Bot 自带，不归哪个 MCP，子 Agent 用不了
-DISPATCH, MERGE, PARAGRAPH = "dispatch", "merge_results", "write_paragraph"
-HAND_IN = frozenset({DISPATCH, MERGE, PARAGRAPH})
+# Bot 自带的，不归哪个 MCP，由 crew 接。开工是聊天用的，其余是组长用的，子 Agent 都用不了
+BUILT_IN = frozenset(_DATA["built_in"])
+START, DISPATCH, COLLECT, MERGE, PARAGRAPH = _DATA["built_in"]
 
 
 def tools_of(bot: str) -> frozenset:
@@ -22,12 +24,17 @@ def tools_of(bot: str) -> frozenset:
 
 
 def for_lead(bot: str) -> frozenset:
-    return tools_of(bot) | (HAND_IN if bot == "write" else HAND_IN - {PARAGRAPH})
+    return tools_of(bot) | BUILT_IN - {START} - (set() if bot == "write" else {PARAGRAPH})
 
 
 def for_sub(bot: str) -> frozenset:
     """子 Agent 只查不写，也不能找人、不能再往下派"""
     return tools_of(bot) - WRITES - frozenset(MCPS["messages"]["tools"])
+
+
+def for_chat(bot: str) -> frozenset:
+    """私下聊天：能查，能开工，能做技能、接 MCP、装插件"""
+    return for_sub(bot) | {START, *MCPS["toolbox"]["tools"]}
 
 
 def _obj(need: str = "", /, **props) -> dict:
@@ -45,7 +52,15 @@ def _list(item: dict, what: str, **more) -> dict:
 _DRAFT = _s("哪一稿，比如 v1")
 _TEXT = _s("正文")
 _RESULT = _s("哪次计算的编号")
-_REF = _obj("ref", ref={"type": "string", "pattern": r"^[a-z0-9]+\.[A-Za-z0-9]+$", "description": "表里的数字，比如 t2.b"})
+_REF = _obj("ref", ref=_s("表里的数字，比如 t2.b"))
+_BOT = {"type": "string", "enum": sorted(BOTS)}
+_YES = {"type": "boolean"}
+_ASKED = {**_YES, "description": "人点名要的填 true，名字照人说的写。你自己找来的不填"}
+
+
+def _about(tool: str) -> str:
+    return _DATA["about"][tool]["does"]
+
 
 # 工具名 → (说明, 参数)
 INPUTS: dict[str, tuple[str, dict]] = {
@@ -76,13 +91,28 @@ INPUTS: dict[str, tuple[str, dict]] = {
     "send_message": ("发一条消息。没有批准记录会先去问人", _obj("to text", to=_s("发给谁"), text=_s("内容"))),
     "ask_person": ("出一张批准卡片，等人决定", _obj(
         "who does affects undo", who=_s("问谁"), does=_s("要做什么"), affects=_s("会影响什么"), undo=_s("能不能撤回"))),
-    DISPATCH: ("交出安排。互不影响的事，一件派一个子 Agent；小活不派，jobs 留空", _obj(
+    START: (_about(START), _obj(
+        "bot line task", bot={**_BOT, "description": "交给谁。拿不准就交给总管 main"}, line=_s("给人看的一句话"),
+        task=_s("要做什么，把需要的材料和对方的原话都写上，单看这一段就能懂"))),
+    DISPATCH: (_about(DISPATCH), _obj(
         "why jobs", why=_s("为什么这样安排，一句话"),
-        jobs=_list(_obj("name do done", name=_s("几个字的名字"), do=_s("做什么，给它需要的材料"), done=_s("怎样算做好")),
-                   "派给子 Agent 的活，最多 4 件", maxItems=4))),
-    MERGE: ("验收子 Agent 交的活，每一份都要说收不收", _obj(
-        "results", results=_list(_obj("n ok", n={"type": "integer", "description": "第几个子 Agent"},
-                                      ok={"type": "boolean"}, why=_s("退回的原因，说清怎么改")), "每个子 Agent 一条"))),
-    PARAGRAPH: ("交正文。遇到数字写 {\"ref\": \"t2.b\"}，不能写数字本身", _obj(
-        "segs", segs=_list({"anyOf": [{"type": "string"}, _REF]}, "一段一段的，文字和引用交替", minItems=1))),
+        jobs=_list(_obj("name do", name=_s("几个字的名字"), do=_s("做什么，给它需要的材料"), done=_s("怎样算做好"),
+                        bot={**_BOT, "description": "交给哪个 Bot 的小组。只有总管能填，不填就是自己的子 Agent"},
+                        n={"type": "integer", "description": "让第几个接着改。新的活不填"}), "一件一条，互不影响的一起派"))),
+    COLLECT: (_about(COLLECT), _obj(wait={"type": "number", "description": "最多等几秒，不填就是 50"})),
+    MERGE: (_about(MERGE), _obj(
+        "results", results=_list(_obj("n ok", n={"type": "integer", "description": "第几个"}, ok=_YES, why=_s("不能用的原因")), "一份一条"))),
+    PARAGRAPH: (_about(PARAGRAPH), _obj(
+        "segs", segs=_list({"anyOf": [{"type": "string"}, _REF]}, "一段一段的，文字和引用交替。数字写 {\"ref\": \"t2.b\"}", minItems=1))),
+    "save_skill": (_about("save_skill"), _obj(
+        "name when body", name=_s("短名字，一看就知道做什么"), when={**_s("什么时候用，一句话"), "maxLength": 500},
+        body={**_s("正文：分几步，每步做什么，怎样算做好。只写做法，不写私下的话，不写密钥"), "maxLength": 20000},
+        share={**_YES, "description": "给不给全组用。不填：私下做的只给本人，公开的活里做的给全组"},
+        replace={**_YES, "description": "存成同名那个的新版，旧版留着"})),
+    "add_mcp": (_about("add_mcp"), _obj(
+        "name kind why", name=_s("英文短名字"), kind={"type": "string", "enum": ["http", "stdio"]}, url=_s("http 的填地址"),
+        command=_s("stdio 的填命令"), args=_list(_s("一个参数"), "stdio 的参数"), why=_s("接来做什么，一句话"),
+        key=_s("要用密钥的，只写引用名，SF_MCP_ 开头。不写密钥本身"), asked=_ASKED, replace={**_YES, "description": "换掉同名的那个"})),
+    "add_plugin": (_about("add_plugin"), _obj(
+        "name source why", name=_s("插件名"), source=_s("从哪里装：owner/repo、https 地址，或本机文件夹"), why=_s("装来做什么，一句话"), asked=_ASKED)),
 }

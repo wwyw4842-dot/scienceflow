@@ -1,10 +1,9 @@
 import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { homeOf, ideaOf } from '../domain/ideas'
-import { runsFor } from '../domain/runs'
 import { nodeStatus } from '../domain/state'
 import type { Role } from '../domain/types'
-import { useStore } from '../store'
+import { useRuns, useStore } from '../store'
 import { IdeaReplies } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
 import { RunView } from '../ui/blocks'
@@ -18,9 +17,10 @@ const RUNS: Record<string, (id: string) => boolean> = {
 export function StepPanel() {
   const { s, role, route, go } = useStore()
   const n = s.nodes.find((x) => x.id === route.id) ?? s.nodes.find((x) => x.id === 'interpret')!
-  const st = nodeStatus(s, n)
+  const runs = useRuns()
+  const st = nodeStatus(s, n, runs.find((r) => r.id === n.run))
   const idea = ideaOf(s, n.idea)
-  const done = runsFor(s, role).filter((r) => RUNS[n.id]?.(r.id)).reverse()
+  const done = runs.filter((r) => RUNS[n.id]?.(r.id) || (n.run && r.id.split('/')[0] === n.run)).reverse()
   return (
     <aside className="insp" aria-label={n.title}>
       <h2>{n.title}</h2>

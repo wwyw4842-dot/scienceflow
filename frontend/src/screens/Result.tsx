@@ -1,19 +1,12 @@
 import { useState } from 'react'
-import { asks } from '../domain/asks'
 import { ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
 import type { ArtifactId } from '../domain/types'
-import { useStore } from '../store'
-import { useOption } from '../ui/AskCard'
 import { Icon } from '../ui/Icon'
 import { UChart } from './UChart'
 
 /** 乙换一份数据。文件只在浏览器里读表头；离线版算不了别的数据，要说清楚 */
 export function DataPicker() {
-  const { s, role, setPanel } = useStore()
-  const run = useOption()
   const [data, setData] = useState<Loaded | null>(null)
-  const ask = asks(s, role).find((a) => a.id === 'run-test')
-  const sample = () => { setPanel(null); if (ask) run(ask.options[0]) }
   return (
     <div className="data">
       <h2>换一份数据</h2>
@@ -26,7 +19,6 @@ export function DataPicker() {
         </div>
       )}
       <p className="mut">示例数据：{DATASET.file}，{DATASET.firms.toLocaleString('en-US')} 家企业，{DATASET.years}，{DATASET.obs.toLocaleString('en-US')} 条观测。</p>
-      {ask && <button className="btn pri" onClick={sample}>用示例数据运行</button>}
     </div>
   )
 }

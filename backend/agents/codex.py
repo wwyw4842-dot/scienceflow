@@ -4,14 +4,16 @@ import logging
 import os
 import shlex
 import tempfile
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 
 from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process
 from acp.schema import (
-    AgentMessageChunk, AllowedOutcome, ClientCapabilities, DeniedOutcome, HttpHeader, HttpMcpServer,
-    RequestPermissionResponse, SystemPrompt, TextContentBlock, ToolCallStart,
+    AgentMessageChunk, AgentThoughtChunk, AllowedOutcome, ClientCapabilities, DeniedOutcome, EnvVariable, HttpHeader, HttpMcpServer,
+    McpServerStdio, RequestPermissionResponse, SystemPrompt, TextContentBlock, ToolCallProgress, ToolCallStart,
 )
 
 from . import keys, lock
@@ -21,7 +23,7 @@ log_ = logging.getLogger(__name__)
 logging.getLogger("acp.connection").addFilter(lambda r: not str(r.msg).startswith("Unhandled error while handling notification"))
 COMMAND = "npx -y @agentclientprotocol/codex-acp@2.16.0"
 SERVER = "scienceflow"
-# Codex 自带的，只列出 MCP 里有哪些资料。我们的 MCP 没放资料，看了也是空的
+# Codex 自带的，只看 MCP 里有哪些资料。我们的 MCP 没放资料，看了也是空的；看外面的，算用了那个 MCP
 HARMLESS = {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
 # 声明这一项，删会话才是真删。不声明的话，适配器只是把它归档，原话还留在本机
 REALLY_DELETE = {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionIndex"]}}}
@@ -45,6 +47,19 @@ class Turn:
     text: str
 
 
+@dataclass(frozen=True)
+class Kit:
+    """开会话时额外带上的，由工具箱给：技能放在哪几个文件夹，接哪几个外面的 MCP"""
+    dirs: tuple[str, ...] = ()
+    servers: tuple[dict, ...] = ()                 # {"name", "url", "secret"} 或 {"name", "command", "args", "key", "secret"}
+    names: frozenset = frozenset()                 # 登记过的 MCP，包括插件带来的。别的一律不放行
+
+
+def adapter() -> list[str]:
+    """怎么启动适配器"""
+    return shlex.split(os.environ.get("SF_ACP_COMMAND") or COMMAND)
+
+
 def _text(words: str) -> list:
     return [TextContentBlock(type="text", text=words)]
 
@@ -54,15 +69,19 @@ class Codex(Client):
 
     wait = 60                                      # 开会话最多等几秒
 
-    def __init__(self, mcp_url: str, model: str | None = None, command: str | None = None, home: Path | None = None):
-        self.mcp_url = mcp_url
-        self.model = model or os.environ.get("SF_MODEL") or None
-        self.command = shlex.split(command or os.environ.get("SF_ACP_COMMAND") or COMMAND)
-        self.home = home
+    def __init__(self, mcp_url: str, command: str | None = None, home: Path | None = None, plugins: dict[str, bool] | None = None,
+                 outside: Callable = lambda token, kind, **data: None):
+        """outside：用了外面的 MCP 就告诉它一声，见 Tools.outside"""
+        self.mcp_url, self.home, self.plugins, self.outside = mcp_url, home, plugins or {}, outside
+        self.command = shlex.split(command) if command else adapter()
+        self.model = os.environ.get("SF_MODEL") or None
         self.gone = asyncio.Event()                # 进程退出了
         self.strays: list[str] = []                # 它用过的、不是我们给的工具。正常应该是空的
         self._said: dict[str, list[str]] = {}
-        self._mine: set[tuple[str, str]] = set()   # 正在用我们的工具的那几次，按（会话，编号）记
+        self._moved: dict[str, asyncio.Event] = {}
+        self._with: dict[str, tuple[str, frozenset]] = {}        # 会话 → 通行证、能用哪些外面的 MCP
+        self._fine: set[tuple[str, str]] = set()                 # 正在用我们的、登记过的工具的那几次，按（会话，编号）记
+        self._out: dict[tuple[str, str], tuple[float, dict]] = {}    # 正在用外面的 MCP 的那几次
         self._stack = AsyncExitStack()
 
     async def __aenter__(self):
@@ -72,7 +91,7 @@ class Codex(Client):
         self.cwd = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="sf-empty-"))
         try:
             self.conn, process = await self._stack.enter_async_context(spawn_agent_process(
-                self, self.command[0], *self.command[1:], env=lock.env(home, self.model, self.key), cwd=self.cwd,
+                self, *self.command, env=lock.env(home, self.model, self.key, self.plugins), cwd=self.cwd,
                 # 日志没人读会把管道堵死；默认一行最多 64 KB，长一点的结果就断了
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "limit": 32 * 1024 * 1024}))
             self._watch = asyncio.create_task(self._wait(process))
@@ -112,25 +131,30 @@ class Codex(Client):
 
     # ---------- 给 crew 用的动作 ----------
 
-    async def open(self, instructions: str, token: str) -> str:
+    async def open(self, instructions: str, token: str, kit: Kit = Kit()) -> str:
         """开一个会话，返回编号。编号要存下来，重启后靠它接着做"""
-        s = await self._call(self.conn.new_session(cwd=self.cwd, **self._setup(instructions, token)), self.wait)
+        s = await self._call(self.conn.new_session(cwd=self.cwd, **self._setup(instructions, token, kit)), self.wait)
         lock.check_mode(s.modes)
+        self._with[s.session_id] = token, kit.names
         return s.session_id
 
-    async def resume(self, session: str, instructions: str, token: str) -> None:
-        """重启以后接着用原来的会话。身份和工具要重新带上"""
-        s = await self._call(self.conn.resume_session(session_id=session, cwd=self.cwd, **self._setup(instructions, token)), self.wait)
+    async def resume(self, session: str, instructions: str, token: str, kit: Kit = Kit()) -> None:
+        """接着用原来的会话：重启以后，或者多接了 MCP。身份和工具要重新带上"""
+        s = await self._call(self.conn.resume_session(session_id=session, cwd=self.cwd, **self._setup(instructions, token, kit)), self.wait)
         lock.check_mode(s.modes)
+        self._with[session] = token, kit.names
 
-    async def ask(self, session: str, words: str) -> Turn:
-        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管"""
-        self._said[session] = [""]
+    async def ask(self, session: str, words: str, moved: asyncio.Event | None = None) -> Turn:
+        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管，一有动静就点亮 moved"""
+        self._said[session], self._moved[session] = [""], moved or asyncio.Event()
         try:
             done = await self._call(self.conn.prompt(session_id=session, prompt=_text(words)))
         finally:
             # 用工具之前说的是“我先去查……”，用完之后说的才是结果
             said = [x.strip() for x in self._said.pop(session, []) if x.strip()]
+            self._moved.pop(session, None)
+            for key in [k for k in self._out if k[0] == session]:
+                self._back(key, False, "停了，没等到结果")
         return Turn(done.stop_reason, said[-1] if said else "")
 
     async def stop(self, session: str) -> None:
@@ -149,36 +173,60 @@ class Codex(Client):
         """删掉会话和它存在本机的记录"""
         await self._call(self.conn.delete_session(session_id=session), 20)
 
-    def _setup(self, instructions: str, token: str) -> dict:
+    def _setup(self, instructions: str, token: str, kit: Kit) -> dict:
         return dict(
-            system_prompt=SystemPrompt(mode="append", content=_text(instructions)),
-            mcp_servers=[HttpMcpServer(name=SERVER, url=self.mcp_url, headers=[HttpHeader(name="Authorization", value=f"Bearer {token}")])])
+            system_prompt=SystemPrompt(mode="append", content=_text(instructions)), additional_directories=list(kit.dirs),
+            mcp_servers=[_server({"name": SERVER, "url": self.mcp_url, "secret": token}), *map(_server, kit.servers)])
 
     # ---------- Codex 找我们的时候 ----------
 
     async def session_update(self, session_id, update, **_):
-        # 只收它说的话。用了什么工具由工具自己记，更准；思考过程不存也不显示
+        # 只收它说的话。用了什么工具由我们的工具自己记，更准；思考过程不存也不显示
+        if session_id in self._moved and isinstance(update, (AgentMessageChunk, AgentThoughtChunk, ToolCallStart)):
+            self._moved[session_id].set()
         if isinstance(update, AgentMessageChunk) and session_id in self._said and isinstance(update.content, TextContentBlock):
             self._said[session_id][-1] += update.content.text
         elif isinstance(update, ToolCallStart):
             if session_id in self._said:
                 self._said[session_id].append("")
-            server, tool = _which(update)
-            if server == SERVER:
-                self._mine.add((session_id, update.tool_call_id))
-            elif not (server == "codex" and tool in HARMLESS):
-                self.strays.append(update.title)
-                log_.warning("Codex 用了不是我们给的工具：%s", update.title)
+            self._uses(session_id, update)
+        elif isinstance(update, ToolCallProgress) and update.status in ("completed", "failed"):
+            self._back((session_id, update.tool_call_id), *_result(update))
+
+    def _uses(self, session: str, call) -> None:
+        """它开始用一个工具。我们的放行；登记过的外面的 MCP 也放行，并且记下来；别的不放行"""
+        key, raw = (session, call.tool_call_id), call.raw_input if isinstance(call.raw_input, dict) else {}
+        server, tool, args = str(raw.get("server", "")), str(raw.get("tool", "")), raw.get("arguments") or {}
+        harmless = server == "codex" and tool in HARMLESS
+        if harmless and isinstance(args, dict):
+            server = args.get("server") or server
+        token, names = self._with.get(session, ("", frozenset()))
+        if server == SERVER:
+            self._fine.add(key)
+        elif server in names:
+            about = dict(id=call.tool_call_id, tool=tool, mcp=server, args=args, outside=True)
+            self._fine.add(key)
+            self._out[key] = perf_counter(), about
+            self.outside(token, "use", **about)
+        elif not harmless:
+            self.strays.append(call.title)
+            log_.warning("Codex 用了没登记的工具：%s", call.title)
+
+    def _back(self, key: tuple[str, str], ok: bool, line: str) -> None:
+        """外面的 MCP 回话了"""
+        if got := self._out.pop(key, None):
+            start, about = got
+            self.outside(self._with[key[0]][0], "step", **about, ok=ok, ms=round((perf_counter() - start) * 1000), line=line, source=about["mcp"])
 
     async def request_permission(self, session_id, tool_call, options, **_):
-        # 请求里只有编号，要和前面“开始用工具”那条对上，才知道是不是我们的。对不上一律拒绝
+        # 请求里只有编号，要和前面“开始用工具”那条对上，才知道是哪个 MCP 的。对不上一律拒绝
         key = (session_id, tool_call.tool_call_id)
         for _ in range(20):
-            if key in self._mine:
+            if key in self._fine:
                 break
             await asyncio.sleep(0.05)
-        want = "allow_once" if key in self._mine else "reject_once"
-        self._mine.discard(key)
+        want = "allow_once" if key in self._fine else "reject_once"
+        self._fine.discard(key)
         pick = next((o for o in options if o.kind == want), None)
         # 不能直接回“取消”，那样整轮都会停。实在没有“拒绝”可选，才取消
         return RequestPermissionResponse(outcome=AllowedOutcome(option_id=pick.option_id) if pick else DeniedOutcome())
@@ -190,7 +238,17 @@ class Codex(Client):
         raise RequestError.method_not_found(method)
 
 
-def _which(call) -> tuple[str, str]:
-    """哪个 MCP 的哪个工具"""
-    raw = call.raw_input if isinstance(call.raw_input, dict) else {}
-    return str(raw.get("server", "")), str(raw.get("tool", ""))
+def _server(s: dict) -> HttpMcpServer | McpServerStdio:
+    secret = s.get("secret")
+    if url := s.get("url"):
+        return HttpMcpServer(name=s["name"], url=url, headers=[HttpHeader(name="Authorization", value=f"Bearer {secret}")] if secret else [])
+    return McpServerStdio(name=s["name"], command=s["command"], args=s["args"], env=[EnvVariable(name=s["key"], value=secret)] if secret else [])
+
+
+def _result(update) -> tuple[bool, str]:
+    """外面的 MCP 成没成，说了什么。只留开头一段，给人看"""
+    raw = update.raw_output if isinstance(update.raw_output, dict) else {}
+    result, error = raw.get("result") or {}, raw.get("error") or {}
+    said = " ".join(x["text"] for x in result.get("content") or [] if isinstance(x, dict) and isinstance(x.get("text"), str))
+    ok = update.status == "completed" and not error and not result.get("isError")
+    return ok, (said or str(error.get("message", "")) or ("做完了" if ok else "没成"))[:300]

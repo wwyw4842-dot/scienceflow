@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { MEMBERS, ROLES } from '../domain/copy'
-import { nextStep } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 import { Avatar } from './bits'
 
 /** 右上角的账号：平时只显示自己，点开才有别的 */
 export function AccountMenu() {
-  const { s, role, setRole, signOut, go } = useStore()
+  const { role, setRole, signOut, go } = useStore()
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const btn = useRef<HTMLButtonElement>(null)
-  const turn = nextStep(s)
   const items = () => [...box.current!.querySelectorAll<HTMLElement>('[role^=menuitem]')]
   const pick = (then: () => void) => { setOpen(false); btn.current?.focus(); then() }
 
@@ -50,7 +48,7 @@ export function AccountMenu() {
             <p id="acct-sw">切换身份</p>
             {ROLES.map((r) => (
               <button key={r} role="menuitemradio" aria-checked={r === role} tabIndex={-1} onClick={() => pick(() => r !== role && setRole(r))}>
-                <Avatar who={r} /><span><b>{MEMBERS[r].name}</b>{turn?.role === r && <span className="warn-t">轮到了：{turn.text}</span>}</span>{r === role && <Icon name="check" small />}
+                <Avatar who={r} /><span><b>{MEMBERS[r].name}</b></span>{r === role && <Icon name="check" small />}
               </button>
             ))}
           </div>

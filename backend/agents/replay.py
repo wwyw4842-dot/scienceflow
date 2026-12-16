@@ -7,13 +7,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .crew import Failed, Order, ended
+from .crew import Failed, Order, begin, ended
 from .events import Event, Log, load
 
 
 @dataclass
 class _Show:
-    on: set[int] = field(default_factory=set)        # 派出去了、还没交活的
+    on: set[int] = field(default_factory=lambda: {0})    # 派出去了、还没交活的。0 是组长
     stopped: set[int] = field(default_factory=set)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -25,8 +25,9 @@ class Replay:
 
     async def run(self, o: Order, started: bool = False) -> dict:
         """started：外面已经记过“开始”，比如真跑失败换过来的"""
+        self.log.only(o.run, o.only)
         if not started:
-            self.log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or "接到一趟活", recorded=True)
+            begin(self.log, o, recorded=True)
         path = self.folder / f"{o.recording}.jsonl"
         if not o.recording or not path.is_file():
             out = ended(False, "没有录制过这一段，现在也连不上 Codex")
@@ -36,7 +37,7 @@ class Replay:
         try:
             return await self._play(o.run, show, load(path))
         except BaseException as e:
-            self.log.add(o.run, "end", **ended(False, "被取消了" if isinstance(e, asyncio.CancelledError) else "后端出错了"))
+            self.log.add(o.run, "end", **ended(False, "没做完就停了" if isinstance(e, asyncio.CancelledError) else "后端出错了"))
             raise
         finally:
             del self._shows[o.run]
@@ -47,10 +48,11 @@ class Replay:
             if e.kind in ("start", "stop", "say", "go"):   # 录的时候谁插过话，不跟着放
                 continue
             await asyncio.sleep(self.pace)
-            if e.sub is None or e.kind == "accept":
-                while show.stopped:                        # 组长要等停着的那个
-                    show.wake.clear()
-                    await show.wake.wait()
+            lead = e.sub is None or e.kind == "accept"
+            while 0 in show.stopped or (lead and show.stopped):     # 录好的没法改先后，组长要等停着的那个
+                show.wake.clear()
+                await show.wake.wait()
+            if lead:
                 ready, held = held, []
             elif e.sub in show.stopped:
                 held.append(e)                             # 这一个停着，别的照做
@@ -76,24 +78,23 @@ class Replay:
         show = self._live(run, n)
         if n not in show.stopped:
             show.stopped.add(n)
-            self.log.add(run, "stop", n, who=who)
+            self.log.add(run, "stop", n or None, who=who)
 
     async def go(self, run: str, n: int, who: str) -> None:
         show = self._live(run, n)
         if n in show.stopped:
             show.stopped.discard(n)
-            self.log.add(run, "go", n, who=who)
+            self.log.add(run, "go", n or None, who=who)
             show.wake.set()
 
-    async def say(self, run: str, n: int, who: str, words: str) -> str | None:
+    async def say(self, run: str, n: int, who: str, words: str) -> str:
         """话会留下，但结果是录好的，不会变"""
         show = self._live(run, n)
-        why = self.guard(words)
-        self.log.add(run, "say", n, who=who, words=words, recorded=True, **({"refused": why} if why else {}))
-        if not why:
-            show.stopped.discard(n)
-            show.wake.set()
-        return why
+        warn = self.guard(words) or ""
+        self.log.add(run, "say", n or None, who=who, words=words, recorded=True, **({"warn": warn} if warn else {}))
+        show.stopped.discard(n)
+        show.wake.set()
+        return warn
 
     def _live(self, run: str, n: int) -> _Show:
         if not (show := self._shows.get(run)):

@@ -2,13 +2,13 @@
  * 把已经发生的事展开成每个 Bot 的工具调用：用了什么工具、查了什么、得到什么、来自哪里。
  * 全部从状态推导，不另存一份，所以和正文、卡片不会对不上。
  */
-import { JIA_WORDS, RECORDED_ANCHORS, canReplayNote } from '../replay/fakeAi'
+import { JIA_WORDS, RECORDED_ANCHORS } from '../replay/fakeAi'
 import { BOTS, spaced } from './bots'
 import { hedgesIn, refsOf } from './checks'
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
-import { changedAnchor, comparePair, draftOf, jiaWords, piNote, isStopped, robust } from './state'
+import { comparePair, currentDraft, draftName, draftOf, lacksOf, isStopped, robust, whoFor, wordsOf } from './state'
 import { ARTIFACTS, DATASET, U, U_ESTIMATE, num } from './stats'
-import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, TraceEvent } from './types'
+import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, Seg, Steer, TraceEvent } from './types'
 
 export interface CallItem { k: string; v?: string; note?: string; ref?: NumRef; bad?: boolean }
 export interface Call {
@@ -36,14 +36,26 @@ export interface Call {
   asked?: { q: string; a: string }
   /** 没做成的几次，和组长怎么补救 */
   tries?: { got: string; then: string; say: string }[]
+  /* 下面几样只有真跑的才有 */
+  /** 子 Agent 用过的工具 */
+  steps?: Call[]
+  /** 人对它说过的话 */
+  notes?: Steer[]
+  /** 组长收不收。空字是收下，写了字是先不用的原因 */
+  verdict?: string
+  warn?: string
+  /** 外面接进来的是哪个 MCP */
+  mcp?: string
 }
-export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair' } | { t: 'handoff' }
+export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair'; a: Draft['id'] }
 export interface Run {
   id: string
   order: number
   bot: BotId
   /** 谁派的 */
   by: Party
+  /** 替谁做的。他和 Bot 的主人都能打断、插话 */
+  who?: Role | null
   task: string
   /** 组长为什么这样安排：自己做、派子 Agent，还是找别的 Bot 帮忙 */
   why: string
@@ -54,7 +66,24 @@ export interface Run {
   status: 'ok' | 'warn' | 'run'
   calls: Call[]
   out?: Output
+  /* 下面几样只有真跑的才有 */
+  /** 哪一刻开始的 */
+  began?: number
+  /** 只有本人看得到 */
+  only?: boolean
+  /** 从跟哪个 Bot 的私下聊天里派出来的 */
+  chat?: BotId
+  /** 连不上 Codex，放的是录制 */
+  recorded?: boolean
+  /** 人对组长说过的话，管一整趟 */
+  notes?: Steer[]
+  /** 交回的正文 */
+  segs?: Seg[]
+  /** 还缺什么、要留意什么。只提醒 */
+  lacks?: string[]
 }
+/** Bot 的主人、派这趟活的人，能打断、插话 */
+export const maySteer = (r: Pick<Run, 'bot' | 'who'>, as: Role) => BOTS[r.bot].owner === as || r.who === as
 
 /** 这趟活派了几个子 Agent、找了哪些 Bot。数目从调用记录里数，不另写，所以不会对不上 */
 export const crewOf = (r: Pick<Run, 'calls'>) => new Set(r.calls.flatMap((c) => c.sub ?? [])).size
@@ -82,19 +111,18 @@ const recorded = (s: AppState): CallItem[] => s.anchors.map((a) => ({ k: a.label
 const readMemo = (ask: string, got: string, items?: CallItem[]): Call => ({ tool: '读记忆', code: 'read_memory', ask, got, items, from: ['memory.md'] })
 
 function writeCalls(s: AppState, d: Draft): Call[] {
-  const words = jiaWords(s)
-  const note = piNote(s)
+  const words = wordsOf(s, d)
   const base: Call[] = [
     { tool: '读记忆', code: 'read_memory', ask: '和这一段有关的几条', got: '甲的原话和四个锚点', items: [...(words ? [{ k: '甲的原话', note: `“${words.text}”` }] : []), ...recorded(s)], from: ['memory.md'] },
     { tool: '查规范库', code: 'search_skills', ask: '这一步能用哪些写作规范', got: `找到 ${d.decisions.length} 条，逐条决定用不用`, items: decisionItems(d.decisions), from: ['规范库'], need: '每条都写明用不用，并给出理由' },
   ]
-  if (d.id === 'v1') base.push(LIT)
-  if (d.id === 'B') {
+  if (d.cause === 'say') base.push(LIT)
+  if (d.cause === 'peer') {
     const why = d.decisions.find((x) => x.by === 'human')!
     base.splice(1, 0, { tool: '读复核意见', code: 'read_review', ask: '乙要改什么，为什么', got: `乙要求用上「${SNIPPETS[why.snippet].name}」。理由：“${why.reason}”`, from: ['原话记录'] })
   }
-  if (d.id === 'v3' && note) base.splice(1, 0, { tool: '读批注', code: 'read_note', ask: '张老师的批注', got: `“${note.text}”`, from: ['原话记录'] })
-  if (d.id === 'v2') base.splice(1, 0, { tool: '核对表 3', code: 'ask_bot', ask: '表 3 是不是最新的，能不能引用', got: '是最新的，两套算法结果一致，可以引用', from: ['统计 Bot 的记录'], help: 'stat', need: '说清是不是最新，两次算的是否一致' })
+  if (d.cause === 'note') base.splice(1, 0, { tool: '读批注', code: 'read_note', ask: '张老师的批注', got: `“${noteOf(s, d)!.text}”`, from: ['原话记录'] })
+  if (d.cause === 'test') base.splice(1, 0, { tool: '核对表 3', code: 'ask_bot', ask: '表 3 是不是最新的，能不能引用', got: '是最新的，两套算法结果一致，可以引用。乙还没看过', from: ['统计 Bot 的记录'], help: 'stat', need: '说清是不是最新，两次算的是否一致' })
   for (const t of tablesOf(d)) {
     const refs = [...new Set(refsOf(d.segs))].filter((r) => r.startsWith(t)) as NumRef[]
     base.push({
@@ -102,20 +130,25 @@ function writeCalls(s: AppState, d: Draft): Call[] {
       items: refs.map((r) => ({ k: ARTIFACTS[t].fields[r.split('.')[1]].label, v: num(r), ref: r })), from: [`${ARTIFACTS[t].name}（${ARTIFACTS[t].hash}）`], need: '每个数字都能点回表里的那一格',
     })
   }
-  base.push({ tool: '写正文', code: 'write_paragraph', ask: d.id === 'v1' ? '写初稿' : d.id === 'B' ? '另写一版，A 版不动' : '改写', got: d.id === 'B' ? '写好了 B 版' : `写好了${DRAFT_NAME[d.id]}`, from: ['录制回放'] })
-  // 初稿和第二稿要查好几样，互不影响，一样派一个子 Agent；B 版和第三稿只改一处，自己做
-  if (d.id !== 'v1' && d.id !== 'v2') return base
+  base.push({ tool: '写正文', code: 'write_paragraph', ask: d.branch === 'B' ? '另写一版，A 版不动' : '写新的一稿，旧的不动', got: `写好了${sp(draftName(d.id))}`, from: ['录制回放'] })
+  // 甲说了一句、补上了检验，要查好几样，互不影响，一样派一个子 Agent；另外两种只改一处，自己做
+  if (d.cause !== 'say' && d.cause !== 'test') return base
   let n = 0
   return base.map((c) => (/^(search_|read_table)/.test(c.code) ? { ...c, sub: ++n } : c))
 }
+/** 这一稿照的是哪条批注：写它之前，张老师写的最后一条 */
+const noteOf = (s: AppState, d: Draft) => {
+  const e = s.trace.find((x) => x.draft === d.id)!
+  return s.utterances.findLast((u) => u.where === '批注' && orderOf(u.id) < orderOf(e.id))
+}
 const sp = (x: string) => (/^[A-Za-z]/.test(x) ? ` ${x}` : x)
-export const DRAFT_NAME: Record<Draft['id'], string> = { v1: '初稿', v2: '第二稿', B: 'B 版', v3: '第三稿' }
 
-const WRITE_WHY: Record<Draft['id'], string> = {
-  v1: '规范、文献和数字互不影响，分头查更快。',
-  v2: '规范和数字分头查。表 3 是统计 Bot 出的，先问它能不能用。',
-  B: '只换语气这一条要求，数据和表都不变，自己改更稳。',
-  v3: '只照批注改一处，自己改更稳。',
+const WRITE_WHY: Record<Draft['cause'], string> = {
+  say: '规范、文献和数字互不影响，分头查更快。',
+  test: '规范和数字分头查。表 3 是统计 Bot 出的，先问它能不能用。',
+  peer: '只换语气这一条要求，数据和表都不变，自己改更稳。',
+  note: '只照批注改一处，自己改更稳。',
+  codex: '',
 }
 
 /** 42 篇笔记分给三个子 Agent 读，组长合并去重 */
@@ -138,14 +171,14 @@ function checkCalls(s: AppState, d: Draft): Call[] {
   const ok = (id: 'backlink' | 'claim' | 'unit') => d.checks.find((c) => c.id === id)!.ok
   const hedges = hedgesIn(d.segs)
   const strong = d.branch === 'A'
-  const words = jiaWords(s)
+  const words = wordsOf(s, d)
   return [
     readMemo('这一段有哪些要求', '甲的原话', words && [{ k: '甲的原话', note: `“${words.text}”` }]),
     { tool: '查数字出处', code: 'trace_numbers', ask: `正文里的 ${refs.length} 个数字`, got: ok('backlink') ? '每个都能找到出处' : '有数字找不到出处', from: tablesOf(d).map((t) => ARTIFACTS[t].name), bad: !ok('backlink') },
-    { tool: '查强论断', code: 'check_claims', ask: strong ? '“呈现显著的倒 U 型关系”有没有检验支持' : '有没有缺检验的强论断', got: ok('claim') ? (strong ? '有，表 3 支持' : '没有') : '没有找到倒 U 型检验的结果', from: ['统计结果'], bad: !ok('claim') },
+    { tool: '查强论断', code: 'check_claims', ask: strong ? '“呈现显著的倒 U 型关系”有没有检验支持' : '有没有缺检验的强论断', got: ok('claim') ? (strong ? '有，表 3 支持' : '没有') : '没有找到倒 U 型检验的结果。总管去派人补了', from: ['统计结果'], bad: !ok('claim') },
     { tool: '查单位读法', code: 'check_units', ask: '有没有把没取对数的变量读成百分比', got: ok('unit') ? '没有' : '有', from: ['变量说明'], bad: !ok('unit') },
     {
-      tool: '对照原话', code: 'check_words', ask: jiaWords(s)?.slots.some((x) => x.id === 'strength' && x.value === '强') ? '甲要求语气鲜明，正文有没有弱化词' : '正文有没有偏离原话',
+      tool: '对照原话', code: 'check_words', ask: words?.slots.some((x) => x.id === 'strength' && x.value === '强') ? '甲要求语气鲜明，正文有没有弱化词' : '正文有没有偏离原话',
       got: d.adherence === 'ok' ? '没有偏离' : d.adherence === 'rejudged' ? `有“${hedges.join('”“')}”，但这是乙复核后的要求` : `出现了“${hedges.join('”“')}”`, from: ['原话记录'], bad: d.adherence === 'drift',
     },
   ]
@@ -178,86 +211,81 @@ export function runs(s: AppState): Run[] {
   add(
     robust(s).over
       ? { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '三组稳健性检验都跑完了，结论不变', at: '周三', status: 'ok', calls: ROBUST, why: ROBUST_WHY }
-      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: `稳健性检验跑了 ${robust(s).done} 组，还有 ${3 - robust(s).done} 组`, at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 || (i < 3 && s.utest === 'done' && !isStopped(s, `r-robust-${i + 1}`)) ? c : i < 3 ? { ...c, got: '还没跑完', wait: isStopped(s, `r-robust-${i + 1}`) ? '被叫停了' : '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
+      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: `稳健性检验跑了 ${robust(s).done} 组，还有 ${3 - robust(s).done} 组`, at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 || (i < 3 && s.tested && !isStopped(s, `r-robust-${i + 1}`)) ? c : i < 3 ? { ...c, got: '还没跑完', wait: isStopped(s, `r-robust-${i + 1}`) ? '被叫停了' : '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
   )
 
   // 甲说过的每一句都留记录，包括没有录制、碰到锚点的
   for (const u of s.utterances.filter((x) => x.where === '结果解读与成文')) {
-    const clash = u.outcome === 'conflict'
+    const { clash } = u
     add({
-      id: `r-say-${u.id}`, order: orderOf(u.id) + 0.1, bot: 'main', by: 'jia', task: '读懂甲的原话', at: u.at, status: clash ? 'warn' : 'ok',
-      line: clash ? '这句话和主样本对不上，已请张老师决定' : '记下了原话，交给写作 Bot',
-      why: clash ? '原话不能转手。对不上锚点，就先不往下派。' : '原话不能转手，记好了再交给写作 Bot。',
+      id: `r-say-${u.id}`, order: orderOf(u.id) + 0.1, bot: 'main', by: 'jia', who: 'jia', task: '读懂甲的原话', at: u.at, status: clash ? 'warn' : 'ok',
+      line: clash ? '记下了原话。和主样本对不上，也告诉了张老师' : '记下了原话，交给写作 Bot',
+      why: clash ? '锚点不动，活照甲说的做，同时告诉张老师。' : '原话不能转手，记好了再交给写作 Bot。',
       calls: [
         { tool: '记一条记忆', code: 'remember', ask: '甲刚说的话', got: `${s.utterances.some((x) => x.where === u.where && orderOf(x.id) < orderOf(u.id)) ? '换掉上一句' : '新增一条'}：“${u.text}”，一字不改`, from: ['原话记录'] },
         { tool: '认要求', code: 'detect_slots', ask: '这句话里有哪些要求', got: u.slots.length ? u.slots.map((x) => `${x.label}：${x.value}`).join('，') : '没有认出要求', from: ['关键词规则'] },
-        { tool: '核对锚点', code: 'check_anchors', ask: '和四个锚点有没有冲突', got: clash ? '和主样本不一致' : '没有冲突', items: (u.anchors ?? s.anchors).map((x) => ({ k: x.label, v: x.value })), from: ['课题锚点'], bad: clash },
-        ...(clash ? [] : [{ tool: '派活', code: 'dispatch', ask: '该谁来做，谁先谁后', got: '写作 Bot 先写，检查 Bot 再查。后面的排在计划里' }]),
+        { tool: '核对锚点', code: 'check_anchors', ask: '和四个锚点对不对得上', got: clash ? '和主样本不一致，提醒一句' : '对得上', items: (u.anchors ?? s.anchors).map((x) => ({ k: x.label, v: x.value })), from: ['课题锚点'], bad: clash },
+        { tool: '派活', code: 'dispatch', ask: '该谁来做', got: '写作 Bot 先写，检查 Bot 再查。缺什么，直接派人补' },
       ],
     })
     if (u.rule)
       add({
-        id: `r-rule-${u.id}`, order: orderOf(u.id) + 0.2, bot: 'write', by: 'main', task: '按甲的原话写初稿', line: '这句话没有录制过，没有写出正文', at: u.at, status: 'warn', why: '先挑好规范。写的时候发现没有录制，就停下。',
+        id: `r-rule-${u.id}`, order: orderOf(u.id) + 0.2, bot: 'write', by: 'main', who: 'jia', task: '照甲的原话写', line: '这句话没有录制过，没有写出正文', at: u.at, status: 'warn', why: '先挑好规范。写的时候发现没有录制，就照实说。',
         calls: [
           { tool: '查规范库', code: 'search_skills', ask: '这一步能用哪些写作规范', got: '离线时按默认规则挑选', items: decisionItems(u.rule), from: ['规范库'] },
-          { tool: '写正文', code: 'write_paragraph', ask: '写初稿', got: changedAnchor(s) ? '锚点改过，没有对应的录制' : `没有录制。示例原话是“${JIA_WORDS}”`, bad: true },
+          { tool: '写正文', code: 'write_paragraph', ask: '写正文', got: `没有录制。示例原话是“${JIA_WORDS}”`, bad: true },
         ],
       })
   }
 
   for (const d of s.drafts) {
-    const e = s.trace.findLast((x) => x.draft === d.id && (x.kind === 'write' || x.kind === 'recheck') && !x.title.startsWith('红线'))
-    if (!e) continue
-    const n = d.checks.filter((c) => c.ok).length
-    const at = d.at
+    if (d.cause === 'codex') continue
+    const e = s.trace.find((x) => x.draft === d.id && x.kind === 'write')!
+    const { at } = d
     const o = orderOf(e.id)
+    const name = draftName(d.id)
+    const bad = d.checks.filter((c) => !c.ok)
+    const by = { by: 'main', who: whoFor('r-w'), at } as const
     add({
-      id: `r-w-${d.id}`, order: o, bot: 'write', by: 'main', at, cost: cost(e), status: 'ok', out: { t: 'draft', id: d.id }, calls: writeCalls(s, d), why: WRITE_WHY[d.id],
-      task: d.id === 'v1' ? '按甲的原话写初稿' : d.id === 'v2' ? '用表 3 更新正文' : d.id === 'B' ? '按乙的意见另写一版' : '按张老师的批注改正文',
-      line: d.id === 'B' ? '另写了 B 版，甲的 A 版没有动' : `写好了${DRAFT_NAME[d.id]}`,
+      id: `r-w-${d.id}`, order: o, bot: 'write', ...by, cost: cost(e), status: 'ok', out: { t: 'draft', id: d.id }, calls: writeCalls(s, d), why: WRITE_WHY[d.cause],
+      task: { say: '照甲的原话写', test: '用表 3 写新的一稿', peer: '按乙的意见另写一版', note: '照张老师的批注写新的一稿', codex: '' }[d.cause],
+      line: d.branch === 'B' ? '另写了 B 版，甲的 A 版没有动' : `写好了${name}${d.base ? '，上一稿留着' : ''}`,
     })
     add({
-      id: `r-c-${d.id}`, order: o + 0.1, bot: 'check', by: 'main', at, cost: '0.1 秒', status: n === 3 ? 'ok' : 'warn', out: { t: 'checks', id: d.id }, calls: checkCalls(s, d), why: '只有一段，代码一下就查完。',
-      task: `检查${sp(DRAFT_NAME[d.id])}`, line: n === 3 ? `${DRAFT_NAME[d.id]}的三条红线都过了` : `${DRAFT_NAME[d.id]}有 ${3 - n} 条红线没过：${d.checks.filter((c) => !c.ok).map((c) => REDLINES[c.id].name).join('、')}`,
+      id: `r-c-${d.id}`, order: o + 0.1, bot: 'check', ...by, cost: '0.1 秒', status: bad.length ? 'warn' : 'ok', out: { t: 'checks', id: d.id }, calls: checkCalls(s, d), why: '只有一段，代码一下就查完。',
+      task: `检查${sp(name)}`, line: bad.length ? `${name}有一句还没有检验，已经告诉总管去补` : `${name}的三条红线都过了`,
     })
-    if (d.id === 'B' && comparePair(s))
+    const pair = d.branch === 'B' && comparePair(s)
+    if (pair)
       add({
-        id: 'r-g-pair', order: o + 0.2, bot: 'gate', by: 'main', at: '周四 15:24', status: 'ok', task: '把两版摆给张老师', line: '把两版摆在了一起，等张老师选', out: { t: 'pair' }, why: '两边各看各的，免得偏向一边。',
+        id: 'r-g-pair', order: o + 0.2, bot: 'gate', ...by, status: 'ok', task: '把两版摆给张老师', line: '把两版摆在了一起，送给张老师', out: { t: 'pair', a: pair.a.id }, why: '两边各看各的，免得偏向一边。',
         calls: [
-          readMemo('双方各说过什么', '甲和乙的原话各一句', [{ k: '甲', note: `“${jiaWords(s)?.text}”` }, { k: '乙', note: `“${s.utterances.findLast((u) => u.by === 'yi' && u.where === '改判规范')?.text}”` }]),
+          readMemo('双方各说过什么', '甲和乙的原话各一句', [{ k: '甲', note: `“${wordsOf(s, d)?.text}”` }, { k: '乙', note: `“${d.decisions.find((x) => x.by === 'human')!.reason}”` }]),
           { tool: '对比输入', code: 'compare_inputs', ask: 'A、B 两版的数据、表和写作要求', got: '数据和表都一样，写作要求只差一条：语气要不要保守', from: ['原话记录', '规范库', '表 3'] },
           { tool: '收 A 版的依据', code: 'collect_evidence', ask: '甲为什么这样写', got: '甲的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 1, need: '只看 A 版，原话一字不改' },
           { tool: '收 B 版的依据', code: 'collect_evidence', ask: '乙为什么要改', got: '乙的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 2, need: '只看 B 版，原话一字不改' },
-          { tool: '送去决定', code: 'ask_person', ask: '张老师选哪一版', got: '已发到张老师的消息里' },
+          { tool: '送去决定', code: 'ask_person', ask: '两版都给张老师', got: '已发到张老师的消息里' },
+        ],
+      })
+    // 缺检验的那一稿马上会有新的，不单独送
+    else if (!bad.length)
+      add({
+        id: `r-g-${d.id}`, order: o + 0.2, bot: 'gate', ...by, status: 'ok', task: `把${name}送给张老师`, line: `把${name}送给了张老师`, why: '红线过没过，检查 Bot 最清楚。',
+        calls: [
+          { tool: '核对红线', code: 'check_ready', ask: '三条红线各过没过', got: `${d.checks.map((c) => `${REDLINES[c.id].name}：${c.ok ? '过了' : '没过'}`).join('；')}`, from: ['检查结果'], help: 'check', need: '三条逐条说过没过' },
+          { tool: '整理变化', code: 'collect_digest', ask: '这周有哪些变化要告诉张老师', got: `${digest(s).length} 条`, items: digest(s).map((x) => ({ k: x.text, note: x.at })), from: ['各个 Bot 的记录'] },
+          { tool: '送去决定', code: 'ask_person', ask: '随时能定稿', got: '已发到张老师的消息里' },
         ],
       })
   }
-  for (const e of ev((x) => x.kind === 'wait' && x.title === '交接给乙'))
-    add({
-      id: 'r-hand', order: orderOf(e.id), bot: 'main', by: 'jia', task: '请乙补检验', line: '把交接单发给了乙', at: when(e), status: 'ok', out: { t: 'handoff' }, why: '要发给人的东西，不转手。',
-      calls: [
-        { tool: '写交接单', code: 'draft_handoff', ask: '缺什么，怎样算完成', got: '附上甲的原话和两条完成标准', from: ['原话记录', '检查结果'] },
-        { tool: '发消息', code: 'send_message', ask: '甲批准了，发给乙', got: '已发到乙的消息里' },
-      ],
-    })
   for (const e of ev((x) => x.node === 'utest' && x.kind === 'code'))
-    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '做倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), why: '甲在等，手上的做完就先做它。回归出来以后，检验、区间和复算同时做。', out: { t: 'table', id: 't3' } })
-  for (const e of ev((x) => x.node === 'signoff'))
+    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'main', who: whoFor('r-utest'), task: '补倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), why: '总管直接派来的。回归出来以后，检验、区间和复算同时做。', out: { t: 'table', id: 't3' } })
+  for (const u of s.utterances.filter((x) => x.where === '批注'))
     add({
-      id: 'r-g-sign', order: orderOf(e.id), bot: 'gate', by: 'main', at: when(e), status: 'ok', task: '送老师定稿', line: '把正文送给张老师定稿', why: '红线过没过，它最清楚。',
+      id: `r-note-${u.id}`, order: orderOf(u.id) + 0.1, bot: 'gate', by: 'pi', who: 'pi', task: '记下张老师的批注', line: u.outcome === 'unrecorded' ? '记下了批注。这句没有录制过，正文没有变' : '记下了批注，交给写作 Bot', at: u.at, status: u.outcome === 'unrecorded' ? 'warn' : 'ok', why: '批注要一字不改，不转手。',
       calls: [
-        { tool: '核对红线', code: 'check_ready', ask: '三条红线都过了吗', got: '都过了', from: ['检查结果'], help: 'check', need: '三条逐条说过没过' },
-        { tool: '整理变化', code: 'collect_digest', ask: '这周有哪些变化要告诉张老师', got: `${digest(s, 'pi').length} 条`, items: digest(s, 'pi').map((x) => ({ k: x.text, note: x.at })), from: ['各个 Bot 的记录'] },
-        { tool: '送去决定', code: 'ask_person', ask: '能不能定稿', got: '已发到张老师的消息里' },
-      ],
-    })
-  const note = piNote(s)
-  if (note)
-    add({
-      id: 'r-note', order: orderOf(note.id) + 0.1, bot: 'gate', by: 'pi', task: '记下张老师的批注', line: '记下了批注，交给写作 Bot', at: note.at, status: 'ok', why: '批注要一字不改，不转手。',
-      calls: [
-        { tool: '记一条记忆', code: 'remember', ask: '张老师写的批注', got: `新增一条：“${note.text}”，一字不改`, from: ['原话记录'] },
-        { tool: '找录制', code: 'find_recording', ask: '有没有按这条批注改写的录制', got: canReplayNote(note.text, draftOf(s, 'v3')?.branch ?? draftOf(s, s.adopted)?.branch ?? 'A') ? '有' : '没有，正文不会变' },
+        { tool: '记一条记忆', code: 'remember', ask: '张老师写的批注', got: `新增一条：“${u.text}”，一字不改`, from: ['原话记录'] },
+        { tool: '找录制', code: 'find_recording', ask: '有没有照这条批注改写的录制', got: u.outcome === 'unrecorded' ? '没有，正文不会变' : '有' },
       ],
     })
   return out.sort((a, b) => a.order - b.order)
@@ -274,48 +302,40 @@ ROBUST.push(
 )
 
 /** 把关 Bot 给张老师的“这周有什么变化”。只列真实发生过的 */
-export function digest(s: AppState, role: Role): { text: string; at: string; bot: BotId }[] {
+export function digest(s: AppState): { text: string; at: string; bot: BotId }[] {
   const out: { text: string; at: string; bot: BotId }[] = [{ text: '基准回归跑完了，数字经济和绿色创新正相关', at: '周二', bot: 'stat' }]
-  if (s.utest === 'done') out.push({ text: sealed(s, role) ? '倒 U 型检验跑完了，等乙批准回传' : `倒 U 型检验做完了，结果支持，拐点 ${num('t3.turning')}`, at: '周三', bot: 'stat' }, ...(robust(s).over ? [{ text: '三组稳健性检验都跑完了，结论不变', at: '周三', bot: 'stat' as const }] : []))
-  else if (s.phase === 'blocked') out.push({ text: '「结果解读」写了初稿，还缺一份检验，甲和乙在补', at: '周三', bot: 'check' })
-  if (draftOf(s, 'v2')) out.push({ text: '「结果解读」第二稿的三条红线都过了', at: '周三', bot: 'check' })
+  const d = currentDraft(s)
+  if (s.tested) out.push({ text: `倒 U 型检验做完了，结果支持，拐点 ${num('t3.turning')}${s.looked ? '' : '。乙还没看过'}`, at: '周三', bot: 'stat' }, ...(robust(s).over ? [{ text: '三组稳健性检验都跑完了，结论不变', at: '周三', bot: 'stat' as const }] : []))
+  if (d) {
+    const bad = lacksOf(s, d).filter((x) => x.startsWith('没过'))
+    out.push({ text: `「结果解读」${draftName(d.id)}写好了，${bad.length ? bad.join('、') : '三条红线都过了'}`, at: d.at.split(' ')[0], bot: 'check' })
+  }
   if (draftOf(s, 'B')) out.push({ text: '乙觉得语气太满，写作 Bot 另写了 B 版', at: '周四', bot: 'write' })
   return out
 }
 
-/** 复核前的提醒：拐点离样本边界有多近 */
+/** 给乙的提醒：拐点离样本边界有多近 */
 export const closeTip = () => `拐点 ${num('t3.turning')} 离样本上界 ${num('t3.xMax')} 只差 ${(U_ESTIMATE.xMax - U.turning).toFixed(2)}，可以看看语气是不是太满。`
 
 /** 一趟活交出去以后怎样了 */
 export function fateOf(s: AppState, r: Run): string | null {
   if (r.out?.t === 'table') {
     const { id } = r.out
-    const used = s.drafts.filter((d) => tablesOf(d).includes(id)).map((d) => DRAFT_NAME[d.id])
+    const used = s.drafts.filter((d) => tablesOf(d).includes(id)).map((d) => draftName(d.id))
     return used.length ? `写作 Bot 在${used.join('、').replace(/^B/, ' B')}里用了它的数字` : null
   }
-  if (r.out?.t !== 'draft') return null
-  const adopted = draftOf(s, s.adopted)
-  switch (r.out.id) {
-    case 'v1':
-      return draftOf(s, 'v2') ? '缺一份检验，补好以后改成了第二稿' : '缺一份倒 U 型检验，还不能用'
-    case 'v2':
-      return adopted?.id === 'v2' ? (s.phase === 'final' ? '张老师已定稿' : '采用了这一稿') : draftOf(s, 'v3')?.branch === 'A' ? '张老师采用，又按批注改成了第三稿' : adopted ? '张老师用了 B 版，这一稿留着' : draftOf(s, 'B') ? '乙不同意，另写了 B 版，等张老师选' : '等乙复核'
-    case 'B':
-      return adopted?.branch === 'B' ? (s.phase === 'final' ? '张老师已定稿' : '张老师采用了 B 版') : adopted ? '从第二稿分出来。张老师用了 A 版，这一版留着' : '从第二稿分出来，等张老师选'
-    case 'v3':
-      return s.phase === 'final' ? '张老师已定稿' : '等张老师定稿'
-  }
+  const d = r.out?.t === 'draft' && draftOf(s, r.out.id)
+  if (!d) return null
+  const signed = s.trace.some((e) => e.kind === 'final' && e.draft === d.id)
+  const picked = draftOf(s, s.adopted)
+  const next = s.drafts.find((x) => x.base === d.id)
+  const then = d.branch === 'B' ? (signed ? '' : picked ? (picked === d ? '张老师选了这一版' : '张老师用了 A 版，这一版留着') : '张老师还没选')
+    : next ? { test: `补上检验以后，写了${draftName(next.id)}`, note: `张老师写了批注，又写了${draftName(next.id)}`, peer: '乙不同意，另写了 B 版', say: '', codex: '' }[next.cause] : signed ? '' : '还没定稿'
+  return [signed && '张老师用它定了稿', then && (next ? `${then}，这一稿留着` : then)].filter(Boolean).join('。')
 }
 
 /** Bot 现在的一句话状态 */
-/** 检验跑完了，乙还没批准回传。这时甲看不到结果 */
-export const sealed = (s: AppState, role: Role) => role === 'jia' && s.utest === 'done' && s.cards.some((c) => c.kind === 'handoff' && c.status === 'open')
-/** 这个人看得到的记录 */
-export const runsFor = (s: AppState, role: Role): Run[] =>
-  runs(s).map((r) => (r.id === 'r-utest' && sealed(s, role) ? { ...r, line: '检验跑完了，等乙批准回传', out: undefined, calls: r.calls.map((c) => ({ ...c, got: '乙批准回传以后才能看', items: undefined })) } : r))
-
-export function botLine(s: AppState, bot: BotId, role: Role): { text: string; tone: 'run' | 'warn' | 'ok' | 'idle' } {
-  const last = runsFor(s, role).filter((r) => r.bot === bot).at(-1)
-  if (!last) return { text: '还没有活', tone: 'idle' }
-  return { text: last.line, tone: last.status }
+export function botLine(list: Run[], bot: BotId): { text: string; tone: 'run' | 'warn' | 'ok' | 'idle' } {
+  const last = list.filter((r) => r.bot === bot).at(-1)
+  return last ? { text: last.line, tone: last.status } : { text: '还没有活', tone: 'idle' }
 }

@@ -4,9 +4,9 @@ import {
 } from '@xyflow/react'
 import { useEffect, useMemo, useState } from 'react'
 import { MEMBERS, ZONE } from '../domain/copy'
-import { nodeStatus } from '../domain/state'
+import { autoStep, nodeStatus } from '../domain/state'
 import type { Anchor, AppState, BotId, StepNode } from '../domain/types'
-import { useStore } from '../store'
+import { useRuns, useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar, Dialog, Quote } from '../ui/bits'
 import { StepPanel } from './StepPanel'
@@ -32,7 +32,7 @@ type AnchorData = { onPick: (id: Anchor['id']) => void }
 function StepCard({ data }: NodeProps<Node<StepData>>) {
   const { s } = useStore()
   const { step, selected } = data
-  const st = nodeStatus(s, step)
+  const st = nodeStatus(s, step, useRuns().find((r) => r.id === step.run))
   return (
     <a href={`#/map/${step.id}`} draggable={false} aria-current={selected ? 'true' : undefined} className={`node ${selected ? 'sel' : ''} ${st.tone === 'idea' ? 'idea' : ''}`}>
       <Handle type="target" id="t" position={Position.Top} />
@@ -78,7 +78,7 @@ function Ghost() {
   return (
     <a href="#/bot/main" draggable={false} className="node ghost">
       <Handle type="target" id="l" position={Position.Left} />
-      <div className="node-st warn">还没有这一步</div>
+      <div className="node-st warn">正在补</div>
       <div className="node-t">倒 U 型检验</div>
       <div className="node-d">结论要说“倒 U 型”，需要它</div>
       <Handle type="source" id="r" position={Position.Right} />
@@ -136,7 +136,7 @@ function ZoomBar({ ids }: { ids: string }) {
 function Canvas() {
   const { s, route } = useStore()
   const [anchor, setAnchor] = useState<Anchor['id'] | null>(null)
-  const ghost = s.phase === 'blocked' && s.utest === 'none'
+  const ghost = autoStep(s) === 'test'
   const selected = route.id ?? 'interpret'
 
   const built = useMemo<Node[]>(() => [
@@ -178,7 +178,7 @@ function Canvas() {
         <Panel position="bottom-left" className="float legend">
           <span className="k"><i className="dot g" />已完成</span>
           <span className="k"><i className="dot b" />运行中</span>
-          <span className="k"><i className="dot a" />需要处理</span>
+          <span className="k"><i className="dot a" />要留意</span>
           <span className="k"><i className="dot x" />未开始</span>
           <span className="k"><Avatar who="jia" size="sm" />负责人</span>
           <span className="k"><Avatar who="write" size="sm" />干活的 Bot</span>
@@ -209,9 +209,10 @@ function AnchorInfo({ id, onClose }: { id: Anchor['id']; onClose: () => void }) 
 /** 手机上画布太小，改成一列步骤 */
 function StepList() {
   const { s, route } = useStore()
+  const runs = useRuns()
   return (
     <ol className="step-list">
-      {s.nodes.map((n) => { const st = nodeStatus(s, n); return <li key={n.id}><a href={`#/map/${n.id}`} className={(route.id ?? 'interpret') === n.id ? 'on' : ''}><i className={`dot ${TONE[st.tone]}`} /><b>{n.title}</b><span>{st.label}</span></a></li> })}
+      {s.nodes.map((n) => { const st = nodeStatus(s, n, runs.find((r) => r.id === n.run)); return <li key={n.id}><a href={`#/map/${n.id}`} className={(route.id ?? 'interpret') === n.id ? 'on' : ''}><i className={`dot ${TONE[st.tone]}`} /><b>{n.title}</b><span>{st.label}</span></a></li> })}
     </ol>
   )
 }

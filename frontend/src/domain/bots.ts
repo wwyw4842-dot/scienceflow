@@ -3,7 +3,7 @@
  * 每个技能都归进至少一条配方的某一步；配方的每一步都写明由哪个 Bot 做。
  */
 import { REDLINES, SNIPPETS } from './copy'
-import type { BotId, GrantId, Role, SnippetId } from './types'
+import type { BotId, Role, SnippetId } from './types'
 
 export const BOT_IDS: BotId[] = ['main', 'write', 'stat', 'check', 'gate']
 export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string; mine?: string }> = {
@@ -19,38 +19,31 @@ export const spaced = (name: string) => (/[A-Za-z]$/.test(name) ? `${name} ` : n
 export const jobOf = (b: BotId, me: Role) => (BOTS[b].owner === me && BOTS[b].mine) || BOTS[b].job
 export const isBot = (p: string): p is BotId => p in BOTS
 
-/** 每个 Bot 能做什么。做之前要问的，会出一张批准卡片 */
-export const RIGHTS: Record<BotId, { free: string[]; ask: { what: string; who: string }[]; never: string[] }> = {
+/** 每个 Bot 能做什么、不做什么。做之前要问一句的只有 STOPS 那四种 */
+export const RIGHTS: Record<BotId, { free: string[]; never: string[] }> = {
   main: {
-    free: ['记下原话，核对锚点', '给别的 Bot 派活，排好先后', '起草交接单，但不发出去'],
-    ask: [{ what: '把交接单发给同学', who: '请人帮忙的那个人' }, { what: '改锚点', who: '张老师' }],
-    never: ['替人拍板', '删掉或改动原话', '把一个人私下问的话告诉别人'],
+    free: ['记下原话，核对锚点', '直接给别的 Bot 派活，同时派几件也行', '你说了“让乙补一下”，就把你的原话发过去', '缺技能自己做，缺工具自己接'],
+    never: ['改锚点，那只有张老师能改', '删掉或改动原话', '把一个人私下说的话告诉别人'],
   },
   write: {
-    free: ['查规范、查文献、取表里的数字', '写新的一稿', '复核的人不同意时，另写一版'],
-    ask: [{ what: '把甲的习惯记下来，以后都照着做', who: '甲' }],
+    free: ['查规范、查文献、取表里的数字', '有新结果、有批注、有人不同意，就写新的一稿', '把看出来的习惯记下来，甲点“忘掉”就不用了'],
     never: ['自己编数字', '覆盖旧的一稿', '把甲私下说的话告诉别人'],
   },
   stat: {
-    free: ['回答已经算好的结果', '把结果再算一遍核对'],
-    ask: [{ what: '跑一项新的检验', who: '乙' }, { what: '把结果发给别人', who: '乙' }, { what: '把经验记下来，以后都照着做', who: '乙' }],
+    free: ['跑新的检验，结果另存一份，跑完告诉乙', '把结果再算一遍核对，两次不一样也照实写', '把经验记下来，乙点“忘掉”就不用了'],
     never: ['上传数据', '自己换变量或样本', '把乙私下说的话告诉别人'],
   },
   check: {
-    free: ['检查每一稿', '给出建议'],
-    ask: [],
-    never: ['改正文', '放过没过的红线'],
+    free: ['检查每一稿，没过的写在那句旁边', '告诉总管派人去补'],
+    never: ['改正文', '拦住不让写、不让定稿'],
   },
   gate: {
-    free: ['整理这周的变化', '把两版并排摆好', '把要决定的事送给张老师'],
-    ask: [{ what: '定稿', who: '张老师' }, { what: '把批注记成以后都照做的要求', who: '张老师' }],
-    never: ['替张老师选', '说哪一版更好', '把张老师私下说的话告诉别人'],
+    free: ['整理这周的变化', '把两版并排摆好', '把写好的稿子和没过的几条送给张老师', '把批注记下来，张老师点“忘掉”就不用了'],
+    never: ['替张老师选，替张老师定稿', '说哪一版更好', '把张老师私下说的话告诉别人'],
   },
 }
-/** 可以给的长期许可。只有 by 这个人能给、能收回，张老师也能收回 */
-export const GRANTS: Record<GrantId, { bot: BotId; by: Role; text: string }> = {
-  'stat-return': { bot: 'stat', by: 'yi', text: '检验跑完，直接回传给请它做的人' },
-}
+/** 只有这四种事，做之前停下来问一句。只停那一件，别的接着做 */
+export const STOPS = ['把没公开的想法、私下的话给别人看', '发到课题组外面', '花钱、登录、用密钥', '在这台电脑上跑 Bot 自己找来的程序']
 
 export type Category = 'check' | 'norm' | 'method' | 'team'
 export const CATEGORIES: { id: Category; name: string }[] = [
@@ -81,16 +74,16 @@ export const SKILLS: Skill[] = [
   { id: 'twfe', name: '双向固定效应回归', desc: '同时控制企业和年份的差异。', cat: 'method', tools: ['read_memory', 'run_regression'] },
   { id: 'sasabuchi', name: 'Sasabuchi 检验', desc: '看曲线两端的斜率方向是否相反，判断有没有倒 U 型。', cat: 'method', tools: ['sasabuchi_test'] },
   { id: 'fieller', name: '拐点置信区间', desc: '用 Fieller 法算出拐点可能落在哪一段。', cat: 'method', tools: ['fieller_interval'] },
-  { id: 'recompute', name: '另一套算法复算', desc: '换一套程序再算一遍，两次一致才算数。', cat: 'method', tools: ['recompute', 'compare_results'] },
-  { id: 'table', name: '出三线表与曲线图', desc: '把结果存成表和图，给正文引用。', cat: 'method', tools: ['save_table'] },
+  { id: 'recompute', name: '另一套算法复算', desc: '换一套程序再算一遍，两次不一样也照实写。', cat: 'method', tools: ['recompute', 'compare_results'] },
+  { id: 'table', name: '出三线表与曲线图', desc: '把结果存成新的表和图，旧的不动，再告诉用得上的人。', cat: 'method', tools: ['save_table', 'send_message'] },
   { id: 'slots', name: '识别原话标签', desc: '从一句话里认出要求，比如“结论强度：强”。', cat: 'team', tools: ['detect_slots'] },
-  { id: 'remember', name: '记住原话和批注', desc: '一条记一件事，原话一字不改。Bot 自己总结的，要人批准才记。', cat: 'team', tools: ['remember', 'read_memory', 'read_note'] },
-  { id: 'anchorGuard', name: '核对锚点', desc: '原话和锚点对不上时，去问张老师，不直接改。', cat: 'team', tools: ['read_memory', 'check_anchors'] },
+  { id: 'remember', name: '记住原话和批注', desc: '一条记一件事，原话一字不改。Bot 自己总结的也直接记，不合适就点“忘掉”。', cat: 'team', tools: ['remember', 'read_memory', 'read_note'] },
+  { id: 'anchorGuard', name: '核对锚点', desc: '原话和锚点对不上时，锚点不动，活照做，标出哪里不同，再告诉张老师。', cat: 'team', tools: ['read_memory', 'check_anchors'] },
   { id: 'dispatch', name: '派活给 Bot', desc: '看这件事该谁做，交给对应的 Bot。', cat: 'team', tools: ['dispatch'] },
   { id: 'crew', name: '派子 Agent 分头做', desc: '几件事互不影响时，一件派一个，同时做，组长核对后合起来。', cat: 'team', tools: ['merge_results'] },
-  { id: 'askBot', name: '找别的 Bot 帮忙', desc: 'Bot 之间互相问已经有的结果。要对方开新的活，先请它的主人批准。', cat: 'team', tools: ['ask_bot'] },
-  { id: 'handoff', name: '起草交接单', desc: '附上原话和完成标准，等人点发送。', cat: 'team', tools: ['draft_handoff', 'send_message'] },
-  { id: 'approve', name: '请人批准', desc: '做之前出一张批准卡片，写明要做什么、会影响什么、能不能撤回。', cat: 'team', tools: ['ask_person'] },
+  { id: 'askBot', name: '找别的 Bot 帮忙', desc: 'Bot 之间直接问、直接派活，不用先问对方的主人。主人看得到，随时能叫停。', cat: 'team', tools: ['ask_bot'] },
+  { id: 'handoff', name: '起草交接单', desc: '附上原话和完成标准，直接发给要帮忙的人。', cat: 'team', tools: ['draft_handoff', 'send_message'] },
+  { id: 'approve', name: '请人批准', desc: '只有改锚点和要停下来问的那四种事，才出一张批准卡片，写明要做什么、会影响什么、能不能撤回。', cat: 'team', tools: ['ask_person'] },
   { id: 'branch', name: '另写一版', desc: '有人不同意时另写一版，原来那版不动。', cat: 'team', tools: ['read_review', 'write_paragraph'] },
   { id: 'compare', name: '并排对比两版', desc: '指出两版到底差在哪里，其余是否相同。', cat: 'team', tools: ['compare_inputs', 'collect_evidence'] },
   { id: 'digest', name: '整理本周变化', desc: '只挑张老师需要知道的事。', cat: 'team', tools: ['collect_digest'] },
@@ -105,10 +98,10 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
       { name: '读懂原话', bot: 'main', skills: ['slots', 'remember', 'anchorGuard', 'crew', 'dispatch'] },
       { name: '挑规范，写正文', bot: 'write', skills: ['conservative', 'coefReport', 'threeLine', 'turningPoint', 'logUnit', 'litExpand', 'crew', 'askBot'] },
       { name: '查红线和原话', bot: 'check', skills: ['backlink', 'claim', 'unit', 'adherence', 'crew', 'askBot'] },
-      { name: '缺证据就交接', bot: 'main', human: '发起人批准', skills: ['handoff', 'approve'] },
-      { name: '意见不同就另写一版', bot: 'write', human: '同学复核', skills: ['branch'] },
+      { name: '缺什么就派人补', bot: 'main', skills: ['handoff', 'approve'] },
+      { name: '意见不同就另写一版', bot: 'write', human: '谁都能说', skills: ['branch'] },
       { name: '把两版摆在一起', bot: 'gate', skills: ['compare', 'crew'] },
-      { name: '送老师定稿', bot: 'gate', human: '张老师批准', skills: ['digest', 'askBot', 'approve', 'remember'] },
+      { name: '送老师定稿', bot: 'gate', human: '张老师定稿', skills: ['digest', 'askBot', 'approve', 'remember'] },
     ],
   },
   {
@@ -125,7 +118,7 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
     id: 'utest', name: '倒 U 型检验', uses: ['utest'],
     steps: [
       { name: '认数据', bot: 'stat', skills: ['probe'] },
-      { name: '加二次项回归', bot: 'stat', human: '乙批准', skills: ['approve', 'twfe'] },
+      { name: '加二次项回归', bot: 'stat', skills: ['twfe'] },
       { name: '检验形状', bot: 'stat', skills: ['sasabuchi', 'crew'] },
       { name: '算拐点区间', bot: 'stat', skills: ['fieller', 'turningPoint', 'crew'] },
       { name: '再算一遍', bot: 'stat', skills: ['recompute', 'crew'] },

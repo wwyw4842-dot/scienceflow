@@ -24,12 +24,12 @@
 - [ScienceFlow UI 功能设计说明（v3 定稿，供 UI 设计师）](docs/ScienceFlow_UI功能设计说明_v3定稿_供UI设计师.md)
 - [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
 - [ScienceFlow 架构与交接](docs/ScienceFlow_架构与交接.md)：先看这份。整体怎么搭、研究地图是什么、要接哪些接口、MCP 和技能怎么找
-- [ScienceFlow Agent 桥接方案](docs/ScienceFlow_Agent桥接方案.md)：后端怎么用 Codex 让五个 Bot 真的动起来。框架在 `backend/agents/`、`backend/tools/`，已经跑通
-- [ScienceFlow 后端功能需求（给队员）](docs/ScienceFlow_后端功能需求_给队员.md)
+- [ScienceFlow Agent 桥接方案](docs/ScienceFlow_Agent桥接方案.md)：后端怎么用 Codex 让五个 Bot 真的动起来。框架在 `backend/agents/`、`backend/tools/`
+- [ScienceFlow 后端功能需求（给队员）](docs/ScienceFlow_后端功能需求_给队员.md)：开头的[总则](docs/ScienceFlow_后端功能需求_给队员.md#总则)写明 Bot 怎么放开干、什么时候才停下来问人，别的说明和它对不上的，以它为准
 
 ## 前端
 
-`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。现在是离线版，只回放录制好的示例，不接真模型，也不跑真统计。
+`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。不开后端时只回放录好的示例；开了本机后端、登录或填了 key，自己打的话就真的派活。统计还没接真的。
 
 ```bash
 cd frontend && npm ci && npm run dev

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BOTS, BOT_IDS, spaced } from '../domain/bots'
 import { MEMBERS, PROJECT } from '../domain/copy'
 import { unreadTotal } from '../domain/feed'
+import { asks } from '../domain/asks'
 import { botLine } from '../domain/runs'
-import { PROGRESS, STAGES, changedAnchor, nextStep, stageOf } from '../domain/state'
+import { OLD, PROGRESS, STAGES, changedAnchor, interpretStatus, stageOf } from '../domain/state'
 import { lookup } from '../domain/stats'
 import type { BotId } from '../domain/types'
 import { DataPicker, Result } from '../screens/Result'
 import { isOver } from '../domain/live'
-import { useLive, useStore, type Panel } from '../store'
+import { useLive, useRuns, useStore, type Panel } from '../store'
 import { Icon, type IconName } from './Icon'
 import { BotFace } from './Face'
 import { LiveBar } from './Live'
@@ -19,7 +20,6 @@ import { useModal } from './bits'
 /** 一个 Bot：点名字进主聊天。下面能展开当前这趟活的副聊天；一开新的活，旧的就收走，在过程追溯里看 */
 function BotRow({ b }: { b: BotId }) {
   const { s, role, route } = useStore()
-  const turn = nextStep(s)
   const { here: subs, busy } = useSubs(b)
   const here = route.page === 'bot' && (route.id ?? 'main') === b
   const sub = here && route.sub?.startsWith('sub-') ? route.sub.slice(4) : null
@@ -29,7 +29,11 @@ function BotRow({ b }: { b: BotId }) {
   const open = subs.length > 0 && (mine ?? here)
   const live = useLive()
   const doing = live.findLast((x) => x.r.bot === b && !isOver(x.r, x.t))?.r
-  const line = live.length && (b === 'main' || doing) ? { text: doing ? `正在做：${doing.task}` : '正在安排', tone: doing ? 'run' : 'ok' } : b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
+  const runs = useRuns()
+  // 真跑的活：在做就写在做什么，刚做完就写结果
+  const real = runs.findLast((r) => r.bot === b && r.began && r.status === 'run')
+  const told = b !== 'main' || !!runs.findLast((r) => r.bot === b)?.began
+  const line: ReturnType<typeof botLine> = real ? { text: `正在做：${real.task}`, tone: 'run' } : live.length && (b === 'main' || doing) ? { text: doing ? `正在做：${doing.task}` : '正在安排', tone: doing ? 'run' : 'ok' } : told ? botLine(runs, b) : { text: interpretStatus(s).label, tone: asks(s, role).some((a) => a.main) ? 'warn' : 'ok' }
   // 手上有两趟活时，分开写明各是为了什么
   const many = new Set(subs.map((x) => x.run)).size > 1
   return (
@@ -38,7 +42,7 @@ function BotRow({ b }: { b: BotId }) {
         <a href={`#/bot/${b}`} className="bot-row" aria-current={here && !sub ? 'page' : undefined} title={BOTS[b].name}>
           <BotFace bot={b} />
           <span className="bot-b"><b>{BOTS[b].name}{BOTS[b].owner && BOTS[b].owner !== role && <i>{MEMBERS[BOTS[b].owner!].name}的</i>}</b><span>{line.text}</span></span>
-          {(line.tone === 'ask' || line.tone === 'warn') && <span className="pip" title="需要留意" />}
+          {line.tone === 'warn' && <span className="pip" title="需要留意" />}
           {line.tone === 'run' && <span className="spin sm" title="进行中" />}
         </a>
         {subs.length > 0 && <button className="chev" aria-label={`${open ? '收起' : '展开'}${spaced(BOTS[b].name)}的副聊天`} aria-expanded={open} onClick={() => setMine(!open)}><Icon name="down" small /></button>}
@@ -60,7 +64,7 @@ function BotRow({ b }: { b: BotId }) {
 function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const box = useRef<HTMLElement>(null)
   useEffect(() => { if (open) box.current?.querySelector<HTMLElement>('a')?.focus() }, [open])
-  const { s, role, route, jump, setRole } = useStore()
+  const { s, role, route, jump, setRole, agent, events } = useStore()
   const mine = BOT_IDS.filter((b) => b === 'main' || BOTS[b].owner === role)
   const rest = BOT_IDS.filter((b) => !mine.includes(b))
   const unread = unreadTotal(s, role)
@@ -72,7 +76,7 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   ]
   return (
     <aside ref={box} className={open ? 'side open' : 'side'} id="side" onClick={(e) => (e.target as Element).closest('a') && onClose()}>
-      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div><em>演示版</em></div>
+      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div><em>{agent === 'codex' ? '已接 Codex' : events.length ? '断开了' : '演示版'}</em></div>
       <nav aria-label="Bot">
         <div className="cap">我的 Bot</div>{mine.map((b) => <BotRow key={b} b={b} />)}
         <div className="cap">课题组的 Bot</div>{rest.map((b) => <BotRow key={b} b={b} />)}
@@ -89,7 +93,7 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
         <label htmlFor="stage">跳到哪一步</label>
         <select id="stage" value={stageOf(s)} onChange={(e) => jump(+e.target.value)}>{STAGES.map((x, i) => <option key={x.name} value={i}>{i + 1}. {x.name}</option>)}</select>
         <button className="btn sec" onClick={() => { jump(0); setRole('jia', 'bot/main') }}>从头开始</button>
-        <p>对话和结果都是录好的，数字是示例数据，没有接真的模型。</p>
+        <p>这几步和数字都是录好的示例。</p>
       </details>
     </aside>
   )
@@ -141,11 +145,11 @@ function Drawer({ panel }: { panel: NonNullable<Panel> }) {
   )
 }
 
-/** 锚点改过之后，录制结果不能再当证据，所以停下来说清楚 */
-function Paused() {
-  const { s, role } = useStore()
+/** 锚点改过：旧结果照样能用，旁边标出来。张老师能一下改回来 */
+function Moved() {
+  const { s, role, act } = useStore()
   const a = changedAnchor(s)
-  return a ? <div className="paused" role="status"><Icon name="warn" small />{a.label}改成了 {a.value}，旧结果不能再用，后面的步骤先停下。{role !== 'pi' && '张老师可以改回来。'}</div> : null
+  return a ? <div className="paused" role="status"><Icon name="warn" small /><span>{a.label}改成了 {a.value}，旧结果标着“{OLD}”。</span>{role === 'pi' && <button className="link" onClick={() => act({ type: 'restoreAnchors', as: role })}>改回原来的锚点</button>}</div> : null
 }
 
 export function Shell({ title, icon, extra, children }: { title: string; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
@@ -172,7 +176,7 @@ export function Shell({ title, icon, extra, children }: { title: string; icon?: 
           {extra}
           <AccountMenu />
         </header>
-        <Paused />
+        <Moved />
         <section className="stage">{children}</section>
       </main>
       {panel && <Drawer panel={panel} />}

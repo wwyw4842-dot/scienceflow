@@ -2,17 +2,18 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { UNKNOWN, answer, isQuestion } from '../src/domain/answer'
-import { asks, type Ask } from '../src/domain/asks'
-import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, skillsOf, usedIn } from '../src/domain/bots'
+import { asks } from '../src/domain/asks'
+import { BOTS, BOT_IDS, CATEGORIES, FLOWS, RIGHTS, SKILLS, STOPS, skillsOf, usedIn } from '../src/domain/bots'
 import { SNIPPET_IDS } from '../src/domain/copy'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
 import { crewOf, fateOf, helpersOf, planOf, runs } from '../src/domain/runs'
-import { STAGES, currentDraft, initialState, nextStep, reduce, stateAt, type Action } from '../src/domain/state'
+import { STAGES, autoStep, currentDraft, initialState, lacksOf, phaseOf, reduce, stateAt, type Action } from '../src/domain/state'
 import type { AppState, Role } from '../src/domain/types'
 
 const ROLES: Role[] = ['pi', 'jia', 'yi']
 const apply = (s: AppState, list: Action[]) => list.reduce((x, a) => { const n = reduce(x, a); expect(n, a.type).not.toBe(x); return n }, s)
 const stages = STAGES.map((_, i) => i)
+const settle = (s: AppState): AppState => { const step = autoStep(s); return step ? settle(reduce(s, { type: 'auto', step })) : s }
 
 describe('技能都归进流程配方', () => {
   it.each(SKILLS.map((k) => [k.name, k.id]))('%s 至少用在一条配方里，并且有 Bot 负责', (_, id) => {
@@ -38,43 +39,52 @@ describe('技能都归进流程配方', () => {
   })
 })
 
-describe('一次只问一件事', () => {
-  it.each(stages)('第 %i 步：主线只问轮到的那个人，除了要先定的锚点都排在它后面', (i) => {
+describe('谁都不用等谁', () => {
+  it.each(stages)('第 %i 步：每个人最多一件主要的事，除了锚点提议都排在它后面，编号不重复', (i) => {
     const s = stateAt(i)
-    const turn = nextStep(s)?.role
     for (const r of ROLES) {
       const list = asks(s, r)
-      expect(list.filter((a) => a.main)).toHaveLength(r === turn ? 1 : 0)
-      if (r === turn) expect(list.filter((a) => !a.urgent)[0].main).toBe(true)
+      expect(list.filter((a) => a.main).length, r).toBeLessThanOrEqual(1)
+      if (list.some((a) => a.main)) expect(list.filter((a) => !a.urgent)[0].main).toBe(true)
       expect(new Set(list.map((a) => a.id)).size).toBe(list.length)
     }
   })
-  const walk = (pick: (a: Ask) => number, note = '') => {
-    let s = initialState()
-    for (let n = 0; n < 20 && nextStep(s); n++) {
-      const a = asks(s, nextStep(s)!.role)[0]
-      s = apply(s, a.options[pick(a)].run(note))
-    }
-    return s
-  }
-  it('每次都选第一个，能一路走到定稿', () => expect(walk(() => 0).phase).toBe('final'))
-  it('乙要求改语气、老师选 A 版并写批注，也能定稿', () => {
-    const s = walk((a) => (a.id === 'peer' ? 1 : 0), '保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来')
-    expect(s.phase).toBe('final')
+  it('有了第二稿，乙和张老师同时都能说，不用排先后；乙一句不说，张老师照样定稿', () => {
+    const s = stateAt(3)
+    expect([asks(s, 'yi')[0].id, asks(s, 'pi')[0].id]).toEqual(['peer', 'signoff'])
+    expect(phaseOf(apply(s, asks(s, 'pi')[0].options[0].run('')))).toBe('final')
+  })
+  it('甲说一句以后，一次都不用再点，就能到第二稿', () => {
+    const s = settle(apply(initialState(), asks(initialState(), 'jia')[0].options[0].run('')))
+    expect(currentDraft(s)!.id).toBe('v2')
+    expect(asks(s, 'jia').some((a) => a.main)).toBe(false)
+  })
+  it('乙要求改语气、老师选 A 版并写批注，批注自动照着改，也能定稿', () => {
+    let s = apply(stateAt(3), asks(stateAt(3), 'yi')[0].options[1].run(''))
+    s = settle(apply(s, asks(s, 'pi')[0].options[0].run('保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来')))
     expect(currentDraft(s)!.id).toBe('v3')
+    expect(phaseOf(apply(s, asks(s, 'pi')[0].options[0].run('')))).toBe('final')
   })
-  it('先标成待检验，之后仍然能补', () => {
-    let s = stateAt(1)
-    s = apply(s, asks(s, 'jia')[0].options[1].run(''))
-    expect(asks(s, 'jia')[0].options.map((o) => o.label)).toEqual(['批准，发给乙'])
+  it('定稿卡如实列出还没过的几条，不写“都过了”', () => {
+    for (const i of [1, 3, 6]) expect(asks(stateAt(i), 'pi').find((a) => a.id === 'signoff')!.lacks).toEqual(lacksOf(stateAt(i), currentDraft(stateAt(i))!))
+    expect(asks(stateAt(1), 'pi')[0].lacks).toEqual(['没过「强论断必须有检验」'])
+    expect(asks(stateAt(3), 'pi')[0].lacks).toEqual(['表 3 乙还没看过'])
   })
-  it('附言一字不改地带给乙', () => {
-    const s = apply(stateAt(1), asks(stateAt(1), 'jia')[0].options[0].run('周四前给我就行！'))
-    expect(asks(s, 'yi')[0].more).toContain('周四前给我就行！')
+  it('写了字又点定稿：先定这一稿，再照这句另写，写的字不会丢', () => {
+    const s = apply(stateAt(3), asks(stateAt(3), 'pi')[0].options[0].run('保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来'))
+    expect(s.final).toBe('v2')
+    expect(currentDraft(settle(s))!.id).toBe('v3')
   })
-  it.each(stages)('第 %i 步：排队的每件事，每个选项都真的能执行', (i) => {
+  it.each(stages)('第 %i 步：每件事，每个选项都真的能执行', (i) => {
     const s = stateAt(i)
-    for (const r of ROLES) for (const a of asks(s, r)) for (const o of a.options) if (!o.open) apply(s, o.run(o.needs ? '先改第二句' : ''))
+    for (const r of ROLES) for (const a of asks(s, r)) for (const o of a.options) if (!o.open) apply(s, o.run(o.typed ? '先改第二句' : ''))
+  })
+  it('只有四种事先停下来问；别的都写在“自己就能做”里', () => {
+    expect(STOPS).toHaveLength(4)
+    for (const b of BOT_IDS) {
+      expect(RIGHTS[b].free.length && RIGHTS[b].never.length, b).toBeTruthy()
+      expect([...RIGHTS[b].free, ...SKILLS.map((k) => k.desc)].join(), b).not.toMatch(/批准(才|以后)|先请.*批准/)
+    }
   })
 })
 
@@ -93,7 +103,13 @@ describe('过程追溯', () => {
     const bad = runs(stateAt(1)).find((r) => r.id === 'r-c-v1')!
     expect(bad.status).toBe('warn')
     expect(bad.calls.filter((c) => c.bad).map((c) => c.code)).toEqual(['check_claims'])
-    expect(runs(stateAt(5)).find((r) => r.id === 'r-c-v2')!.calls.some((c) => c.bad)).toBe(false)
+    expect(runs(stateAt(3)).find((r) => r.id === 'r-c-v2')!.calls.some((c) => c.bad)).toBe(false)
+  })
+  it('把关 Bot 送稿子时，三条红线过没过照真实结果写', () => {
+    const s = stateAt(3)
+    const call = runs(s).find((r) => r.id === 'r-g-v2')!.calls.find((c) => c.code === 'check_ready')!
+    expect(call.got.match(/过了/g)).toHaveLength(currentDraft(s)!.checks.filter((c) => c.ok).length)
+    expect(runs(stateAt(1)).some((r) => r.id === 'r-g-v1')).toBe(false)
   })
   it('没有录制的原话：写作 Bot 说明没写出来', () => {
     const s = reduce(initialState(), { type: 'say', as: 'jia', text: '写得更有文采', slots: [] })
@@ -110,8 +126,9 @@ describe('每个 Bot 都是小组长', () => {
     expect(part).toContain('不能再往下派')
     expect(part).toContain('写明怎样算做好')
     expect(part).toContain('三次还不成')
-    // 让别的 Bot 开新的活，要它的主人批准
-    expect(soul(id)).toMatch(/开新的活，先请(它的主人|乙)批准|跑新的检验、把结果发给别人，都要乙批准/)
+    // 派活直接派，检查只提醒：不许再写“先请谁批准”“没过就不能定稿”
+    expect(soul(id)).toMatch(/直接派/)
+    expect(soul(id)).not.toMatch(/先请.{1,6}批准|要乙批准|不能定稿|越不过/)
     expect(skillsOf(id).map((k) => k.id)).toContain('crew')
     expect(skillsOf(id).some((k) => k.id === 'askBot' || k.id === 'dispatch')).toBe(true)
   })
@@ -129,42 +146,28 @@ describe('每个 Bot 都是小组长', () => {
     }
   })
   it('大活派出去，小活自己做，需要时找别的 Bot', () => {
-    const list = runs(stateAt(9))
+    const list = runs(stateAt(7))
     const of = (id: string) => list.find((r) => r.id === id)!
     expect(crewOf(of('r-w-v1'))).toBe(3)
     expect(helpersOf(of('r-w-v2'))).toEqual(['stat'])
     expect(crewOf(of('r-w-B'))).toBe(0)
     expect(crewOf(of('r-c-v1'))).toBe(0)
     expect(crewOf(of('r-g-pair'))).toBe(2)
-    expect(helpersOf(of('r-g-sign'))).toEqual(['check'])
+    expect(helpersOf(of('r-g-v2'))).toEqual(['check'])
     expect(of('r-utest').calls.at(-1)!.sub).toBeUndefined()
-  })
-  it('进度提示里说的子 Agent 数，和做完以后的记录一致', () => {
-    let seen = 0
-    // “更新正文”那一步不在跳转点里，单独加上
-    const states = [...stages.map(stateAt), apply(stateAt(4), [{ type: 'returnHandoff', as: 'yi' }])]
-    for (const s of states) for (const r of ROLES) for (const o of asks(s, r).flatMap((a) => a.options)) {
-      const n = o.job?.match(/派了 (\d) 个子 Agent/)?.[1]
-      if (!n) continue
-      const before = new Set(runs(s).map((x) => x.id))
-      const made = runs(apply(s, o.run(''))).filter((x) => !before.has(x.id) && ['write', 'stat'].includes(x.bot))
-      expect(made.map(crewOf), o.label).toEqual([Number(n)])
-      seen++
-    }
-    expect(seen).toBeGreaterThanOrEqual(3)
   })
   it('稳健性检验没跑完时，分得清哪个子 Agent 还在跑', () => {
     const robust = (i: number) => runs(stateAt(i)).find((r) => r.id === 'r-robust')!.calls.map((c) => !!c.wait)
     expect(robust(0)).toEqual([false, true, true, true])
-    expect(robust(9)).toEqual([false, false, false, false, false])
+    expect(robust(7)).toEqual([false, false, false, false, false])
   })
   it('两边都看得到协作：统计 Bot 的表被谁用了', () => {
-    const s = stateAt(5)
+    const s = stateAt(3)
     expect(fateOf(s, runs(s).find((r) => r.id === 'r-utest')!)).toBe('写作 Bot 在第二稿里用了它的数字')
-    expect(fateOf(stateAt(4), runs(stateAt(4)).find((r) => r.id === 'r-utest')!)).toBeNull()
+    expect(fateOf(stateAt(2), runs(stateAt(2)).find((r) => r.id === 'r-utest')!)).toBeNull()
   })
   it('问它怎么分工，答的是真实记录', () => {
-    expect(answer('stat', '你派了几个子 Agent', stateAt(5), 'jia')).toContain('派了 3 个子 Agent')
+    expect(answer('stat', '你派了几个子 Agent', stateAt(3), 'jia')).toContain('派了 3 个子 Agent')
     expect(answer('main', '大家怎么分工？', stateAt(1), 'jia')).toContain('检查 Bot 没派过')
     expect(answer('gate', '你怎么分工？', stateAt(0), 'jia')).toContain('还没有干过活')
   })
@@ -175,13 +178,13 @@ describe('派活、卡住、验收', () => {
     for (const r of runs(stateAt(i))) for (const c of r.calls) if (c.sub || c.help) expect(c.need, `${r.id} ${c.tool}`).toBeTruthy()
   })
   it('有一次问组长、有一次没做成再补救的记录', () => {
-    const calls = runs(stateAt(9)).flatMap((r) => r.calls)
+    const calls = runs(stateAt(7)).flatMap((r) => r.calls)
     expect(calls.filter((c) => c.asked)).toHaveLength(1)
     expect(calls.filter((c) => c.tries).map((c) => c.tries!.length)).toEqual([1])
   })
   it('复算的子 Agent 只交自己的结果，由组长核对', () => {
     for (const id of ['r-base', 'r-utest', 'r-robust']) {
-      const { calls } = runs(stateAt(9)).find((r) => r.id === id)!
+      const { calls } = runs(stateAt(7)).find((r) => r.id === id)!
       const at = calls.findIndex((c) => c.code === 'recompute')
       expect(calls[at].got, id).not.toContain('一致')
       expect(calls[at + 1], id).toMatchObject({ code: 'compare_results' })
@@ -193,16 +196,16 @@ describe('派活、卡住、验收', () => {
       expect(isQuestion(t), t).toBe(false)
       expect(answer('main', t, initialState(), 'jia').startsWith(UNKNOWN), t).toBe(true)
     }
-    expect(answer('main', '你派了几个子 Agent', stateAt(5), 'jia')).toContain('总管没派过')
+    expect(answer('main', '你派了几个子 Agent', stateAt(3), 'jia')).toContain('总管没派过')
   })
 })
 
 describe('消息', () => {
   it('有老师的任务、同学的话、别人的 Bot 和检查 Bot 的建议', () => {
-    const t = threads(stateAt(5), 'yi')
+    const t = threads(stateAt(3), 'yi')
     const kinds = t.flatMap((x) => x.posts.filter((p) => p.to === 'yi').map((p) => `${p.from}:${p.kind}`))
     expect(kinds).toEqual(expect.arrayContaining(['pi:task', 'jia:msg', 'write:work', 'check:suggest']))
-    expect(threads(stateAt(4), 'jia').map((x) => x.key)).toContain('stat')
+    expect(threads(stateAt(2), 'jia').find((x) => x.key === 'stat')!.last!.text).toContain('乙还没看过')
   })
   it('发消息、派任务，对方都能收到；只有老师能派任务', () => {
     let s = apply(initialState(), [{ type: 'message', as: 'jia', to: 'yi', text: '明天几点碰？' }, { type: 'assign', as: 'pi', to: 'yi', text: '补一张描述统计表' }])
@@ -232,68 +235,63 @@ describe('消息', () => {
 describe('问 Bot', () => {
   it('只说已经发生的事', () => {
     expect(answer('stat', '拐点是多少？', stateAt(1), 'jia')).toContain('还没跑')
-    // 乙还没批准回传，甲问不到；乙自己问得到。回传以后甲也问得到
-    expect(answer('stat', '拐点是多少？', stateAt(4), 'jia')).not.toContain('1.11')
-    expect(answer('main', '拐点是多少？', stateAt(4), 'jia')).not.toContain('1.11')
-    expect(answer('stat', '拐点是多少？', stateAt(4), 'yi')).toContain('1.11')
-    expect(answer('stat', '拐点是多少？', stateAt(5), 'jia')).toContain('1.11')
+    // 算完大家就能看，乙没看过的照实说
+    for (const r of ROLES) expect(answer('stat', '拐点是多少？', stateAt(2), r)).toMatch(/1\.11.*乙还没看过/)
+    expect(answer('stat', '拐点是多少？', apply(stateAt(2), [{ type: 'looked', as: 'yi' }]), 'jia')).not.toContain('还没看过')
     expect(answer('check', '哪条红线没过？', stateAt(1), 'jia')).toContain('强论断必须有检验')
-    expect(answer('main', '现在到哪一步了？', stateAt(6), 'jia')).toContain('张老师')
-    expect(answer('gate', '两版差在哪里？', stateAt(5), 'jia')).toBe('现在只有一版。')
+    expect(answer('main', '现在到哪一步了？', stateAt(4), 'jia')).toContain('张老师还没选')
+    expect(answer('gate', '两版差在哪里？', stateAt(3), 'jia')).toBe('现在只有一版。')
+  })
+  it('锚点改了，只说旧结果怎么标，不说停下', () => {
+    const s = apply(stateAt(3), [{ type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' }])
+    const t = answer('main', '现在到哪一步了？', s, 'jia')
+    expect(t).toContain('按旧锚点算的')
+    expect(t).not.toContain('停下')
   })
   it('答不上来就直说', () => expect(answer('write', '帮我订机票', stateAt(3), 'jia')).toContain('还不会处理'))
 })
 
 describe('复核发现过的问题，不能再出现', () => {
-  const peer = () => asks(stateAt(5), 'yi').find((a) => a.id === 'peer')!
+  const peer = () => asks(stateAt(3), 'yi').find((a) => a.id === 'peer')!
   it('乙随手写一句“可以”，只转给甲，不会被当成反对', () => {
-    const s = apply(stateAt(5), peer().options[0].run('可以，写得不错'))
-    expect(s.phase).toBe('signoff')
+    const s = apply(stateAt(3), peer().options[0].run('可以，写得不错'))
+    expect(s.looked).toBe(true)
     expect(s.drafts.some((d) => d.id === 'B')).toBe(false)
     expect(threads(s, 'jia').find((t) => t.key === 'yi')!.posts.some((p) => p.text === '可以，写得不错')).toBe(true)
   })
   it('乙自己写的话，不会变成另写一版的理由', () => {
-    const s = apply(stateAt(5), peer().options[1].run('第二句再看看'))
+    const s = apply(stateAt(3), peer().options[1].run('第二句再看看'))
     expect(s.utterances.findLast((u) => u.where === '改判规范')!.text).not.toContain('第二句再看看')
   })
   it('在消息里问 Bot，问题和回答都留在那个会话里，而且不算未读', () => {
-    const before = unreadTotal(stateAt(5), 'jia')
-    const s = apply(stateAt(5), [{ type: 'chat', as: 'jia', bot: 'stat', text: '拐点是多少？', reply: '1.11' }])
+    const before = unreadTotal(stateAt(3), 'jia')
+    const s = apply(stateAt(3), [{ type: 'chat', as: 'jia', bot: 'stat', text: '拐点是多少？', reply: '1.11' }])
     expect(threads(s, 'jia').find((t) => t.key === 'stat')!.posts.slice(-2).map((p) => p.text)).toEqual(['拐点是多少？', '1.11'])
     expect(unreadTotal(s, 'jia')).toBe(before)
     expect(threads(s, 'yi').flatMap((t) => t.posts).some((p) => p.text === '拐点是多少？')).toBe(false)
   })
   it('“待处理”只标给收到的人，发出去的不算', () => {
-    const s = stateAt(3)
-    expect(threads(s, 'yi').find((t) => t.key === 'jia')!.waiting).toBe(true)
-    expect(threads(s, 'jia').find((t) => t.key === 'yi')!.posts.some((p) => p.from === 'jia' && p.ask)).toBe(true)
+    const s = apply(initialState(), [{ type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' }])
+    expect(threads(s, 'pi').find((t) => t.key === 'yi')!.waiting).toBe(true)
+    expect(threads(s, 'yi').find((t) => t.key === 'pi')!.posts.some((p) => p.from === 'yi' && p.ask)).toBe(true)
     const only = apply(initialState(), [{ type: 'assign', as: 'pi', to: 'yi', text: '补一张表' }])
     expect(threads(only, 'pi').find((t) => t.key === 'yi')!.waiting).toBe(false)
   })
-  it('处理过的事不再算未读；全部做完后，谁都没有未读的任务', () => {
-    const s = stateAt(9)
-    for (const r of ROLES) for (const t of threads(s, r)) for (const p of t.posts) if (p.to === r && p.task && p.id === 'm1') expect(p.task).toBe('done')
-    // 只剩把关 Bot 想记的那一条；回了就没有了
-    expect(threads(s, 'pi').find((t) => t.key === 'gate')!.unread).toBe(1)
-    const done = reduce(s, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
-    expect(threads(done, 'pi').find((t) => t.key === 'gate')!.unread).toBe(0)
+  it('处理过的事不再算未读；定稿以后，派的任务跟着完成', () => {
+    const s = stateAt(7)
+    expect(s.messages.find((m) => m.id === 'm1')!.task).toBe('done')
+    expect(threads(s, 'pi').find((t) => t.key === 'gate')!.posts.filter((p) => p.result === '已定稿')).toHaveLength(1)
   })
-  it('老师可以先不定稿，意见会发给甲，之后还能定稿', () => {
-    const q = asks(stateAt(8), 'pi').find((a) => a.id === 'signoff')!
-    const no = q.options.find((o) => o.needs)!
-    expect(reduce(stateAt(8), no.run('')[0]).held).toBe(false)
-    let s = apply(stateAt(8), no.run('第二句太长了，拆开'))
-    expect(s.phase).toBe('signoff')
-    expect(threads(s, 'jia').find((t) => t.key === 'pi')!.last).toMatchObject({ text: '第二句太长了，拆开', task: 'open' })
-    s = apply(s, asks(s, 'pi').find((a) => a.id === 'signoff')!.options[0].run(''))
-    expect(s.phase).toBe('final')
-    expect(s.messages.filter((m) => m.task === 'open' && m.nodeId === 'interpret')).toEqual([])
+  it('张老师写的批注，甲在消息里也收得到，一字不改', () => {
+    const s = apply(stateAt(3), [{ type: 'note', as: 'pi', text: '第二句太长了，拆开' }])
+    expect(threads(s, 'jia').find((t) => t.key === 'pi')!.last!.text).toBe('第二句太长了，拆开')
+    expect(phaseOf(apply(s, asks(s, 'pi').find((a) => a.id === 'signoff')!.options[0].run('')))).toBe('final')
   })
   it('甲说过的每一句都有记录，后一句不会盖掉前一句', () => {
     let s = initialState()
     for (const text of ['写得更有文采', '样本改成 2015-2022 再写']) s = reduce(s, { type: 'say', as: 'jia', text, slots: [] })
     expect(runs(s).filter((r) => r.id.startsWith('r-say-'))).toHaveLength(2)
-    expect(runs(s).filter((r) => r.id.startsWith('r-rule-'))).toHaveLength(1)
+    expect(runs(s).filter((r) => r.id.startsWith('r-rule-'))).toHaveLength(2)
   })
   it('老师对锚点做的决定留在记录里', () => {
     let s = reduce(initialState(), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
@@ -301,7 +299,7 @@ describe('复核发现过的问题，不能再出现', () => {
     expect(s.trace.at(-1)).toMatchObject({ node: 'anchors', by: 'pi', kind: 'decide' })
   })
   it('改锚点的提议排在选版本前面', () => {
-    const s = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
+    const s = reduce(stateAt(4), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
     expect(asks(s, 'pi').map((a) => a.urgent ?? false).slice(0, 2)).toEqual([true, false])
   })
 })

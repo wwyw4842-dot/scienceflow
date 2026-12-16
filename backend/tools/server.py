@@ -20,7 +20,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
-from .catalog import HAND_IN, INPUTS, MCP_OF, WRITES
+from .catalog import BUILT_IN, COLLECT, DISPATCH, INPUTS, MCP_OF, MERGE, WRITES
 
 if TYPE_CHECKING:
     from ..agents.events import Log
@@ -33,7 +33,7 @@ class Pass:
     who: str                           # 替谁干活：pi / jia / yi
     tools: frozenset
     sub: int | None = None
-    # 私下聊天时才是 True。没公开的想法、私下的话、教 Bot 记的，只有这时能给。
+    # 只有本人看得到时才是 True：私下聊天，和从聊天里派出去的活。没公开的想法、私下的话、教 Bot 记的，只有这时能给。
     # 公开的活大家都看得到过程，就算替本人干，也只能给大家都能看的
     private: bool = False
 
@@ -44,7 +44,8 @@ class Answer:
     got: Any
     line: str = ""                     # 一句话结果
     source: str = ""                   # 来自哪里
-    waiting: str = ""                  # 在等谁批准。有这一项，Agent 会停下来
+    waiting: str = ""                  # 在等谁点头。只有这一件先放着，别的照做
+    warn: str = ""                     # 检查出来的问题。只提醒，事情照样做成
 
 
 class Refused(Exception):
@@ -58,15 +59,16 @@ Handler = Callable[..., Awaitable[Answer] | Answer]
 class Tools:
     log: "Log"
     handlers: dict[str, Handler] = field(default_factory=dict)
-    # 组长交东西的三个工具归哪一趟活收，由 crew 登记
+    # Bot 自带的工具归哪一趟活收，由 crew 登记
     receivers: dict[str, dict[str, Handler]] = field(default_factory=dict)
-    waiting: dict[str, str] = field(default_factory=dict)     # 哪趟活在等谁批准
+    waiting: dict[str, list[str]] = field(default_factory=dict)   # 哪趟活在等谁点头
+    heard: dict[str, str] = field(default_factory=dict)           # 哪趟活里，人亲口说过什么。用来核对是不是人点名要的
     _passes: dict[str, Pass] = field(default_factory=dict)
     _count: int = 0
 
     def on(self, name: str):
         """接上一个工具：`@tools.on("read_table")`，函数第一个参数是通行证，其余是 catalog.py 里写的参数"""
-        if name not in INPUTS or name in HAND_IN:
+        if name not in INPUTS or name in BUILT_IN:
             raise ValueError(f"清单里没有这个工具：{name}")
 
         def put(fn: Handler) -> Handler:
@@ -91,13 +93,18 @@ class Tools:
         return [t for t in INPUTS if t in p.tools and self._handler(p, t)]
 
     def _handler(self, p: Pass, name: str) -> Handler | None:
-        return self.receivers.get(p.run, {}).get(name) if name in HAND_IN else self.handlers.get(name)
+        return self.receivers.get(p.run, {}).get(name) if name in BUILT_IN else self.handlers.get(name)
+
+    def outside(self, token: str, kind: str, **data) -> None:
+        """Agent 用了外面的 MCP：开始、结果都记一条。它不经过这里，由 codex.py 从协议里看到后告诉我们"""
+        if p := self._passes.get(token):
+            self.log.add(p.run, kind, p.sub, **data)
 
     async def call(self, p: Pass, name: str, args: dict) -> tuple[str, bool]:
         """返回给 Agent 的话，和成没成"""
         start = perf_counter()
         self._count += 1
-        show = name not in HAND_IN and not p.private          # 组长交东西由 crew 自己记；私下聊天不记
+        show = name not in (DISPATCH, COLLECT, MERGE)          # 派活、收活由 crew 自己记
         # 写进去、发出去的正文不记：教 Bot 记的、还没批准的消息，不能从过程里漏出来
         seen_args = {k: v for k, v in args.items() if k in ("to", "who")} if name in WRITES else args
         about = dict(id=self._count, tool=name, mcp=MCP_OF.get(name, ""), args=seen_args)
@@ -113,14 +120,18 @@ class Tools:
                     raise Refused(f"参数不对，{'.'.join(map(str, e.absolute_path)) or '整体'}：{e.message}")
             if inspect.iscoroutinefunction(handler):
                 answer = await handler(p, **args)
-            elif name in HAND_IN:
+            elif name in BUILT_IN:
                 answer = handler(p, **args)
             else:                                              # 普通函数放到线程里，跑回归这种慢活不会卡住别人
                 answer = await asyncio.to_thread(handler, p, **args)
-            if answer.waiting and not p.private:
-                self.waiting[p.run] = answer.waiting
-            ok, text = True, f"等{answer.waiting}批准。这一轮到此为止，不要再试。" if answer.waiting else _text(answer.got)
-            seen = dict(line=answer.line, source=answer.source, **({"waiting": answer.waiting} if answer.waiting else {}))
+            ok, says = True, [] if answer.got is None else [_text(answer.got)]
+            if answer.waiting:
+                self.waiting.setdefault(p.run, []).append(answer.waiting)
+                says.append(f"等{answer.waiting}点头。这一件先放着，别的接着做，不要换办法绕过去。")
+            if answer.warn:
+                says.append(f"提醒：{answer.warn}。不挡，改不改你定。")
+            text = "\n".join(says)
+            seen = dict(line=answer.line, source=answer.source, **{k: v for k in ("waiting", "warn") if (v := getattr(answer, k))})
         except Refused as e:
             ok, text, seen = False, str(e), dict(line=str(e))
         except Exception as e:  # 工具自己坏了：告诉 Agent 没成，但不把内部细节给它
@@ -166,6 +177,7 @@ async def serve(tools: Tools, port: int = 0):
             stateless_http=True, json_response=True,
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[]))
         web = uvicorn.Server(uvicorn.Config(gate(app), log_level="warning", lifespan="on", timeout_graceful_shutdown=3))
+        web.capture_signals = contextlib.nullcontext      # Ctrl+C 归外面的服务管，不然先停的是工具，手上的活会当成出错
         task = asyncio.create_task(web.serve(sockets=[s]))
         try:
             while not web.started:

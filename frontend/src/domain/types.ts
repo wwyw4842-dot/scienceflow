@@ -38,13 +38,18 @@ export type ArtifactId = 't2' | 't3'
 export interface Check {
   id: 'backlink' | 'claim' | 'unit'
   ok: boolean
-  /** 作者把论断标成待检验假说后，红线不再阻断，但也不算通过 */
-  deferred?: boolean
 }
 
 export interface Draft {
-  id: 'v1' | 'v2' | 'B' | 'v3'
+  /** A 版按先后是 v1、v2、v3……，乙另写的是 B。新的往后加，旧的都留着 */
+  id: string
   branch: 'A' | 'B'
+  /** 为什么有这一稿：甲说了一句、补上了检验、乙另写、张老师写了批注、Codex 写的 */
+  cause: 'say' | 'test' | 'peer' | 'note' | 'codex'
+  /** 照哪一句写的 */
+  said?: string
+  /** 从哪一稿改来的 */
+  base?: string
   segs: Seg[]
   decisions: Decision[]
   checks: Check[]
@@ -59,8 +64,10 @@ export interface Utterance {
   at: string
   where: string
   slots: Slot[]
-  /** 甲说想法后的结果。没有录制、碰到锚点时，也随这句话留着，不会因为再说一句就丢掉 */
-  outcome?: 'ok' | 'unrecorded' | 'conflict'
+  /** 写出来了，还是没有录制。张老师的批注没有这一项，就是还没照着改 */
+  outcome?: 'ok' | 'unrecorded'
+  /** 和主样本对不上。照样记、照样写，另外告诉张老师 */
+  clash?: boolean
   /** 说这句话时的锚点。之后锚点改了，记录也不跟着变 */
   anchors?: { label: string; value: string }[]
   rule?: Decision[]
@@ -81,6 +88,8 @@ export interface StepNode {
   task?: string
   /** 由哪个想法来的 */
   idea?: string
+  /** 接了 Codex，这一步是后端的哪趟活 */
+  run?: string
 }
 export interface StepEdge {
   id: string
@@ -88,32 +97,17 @@ export interface StepEdge {
   target: string
 }
 
-export type CardType = 'review' | 'signoff' | 'conflict' | 'handoff' | 'stale'
-export type CardKind =
-  | 'review'
-  | 'abReview'
-  | 'applyNote'
-  | 'signoff'
-  | 'anchor'
-  | 'abConflict'
-  | 'handoff'
-  | 'handoffReturn'
-  | 'stale'
-
 export interface Card {
   id: string
-  type: CardType
-  kind: CardKind
+  kind: 'review' | 'anchor' | 'stale'
   from: Role
   to: Role
   title: string
-  body: string
   at: string
-  status: 'draft' | 'open' | 'done'
+  status: 'open' | 'done'
   result?: string
-  doneAt?: string
-  /** handoff：发起人补充的一句话 */
-  note?: string
+  /** anchor：甲的原话带出来的，不是专门提议的 */
+  said?: boolean
   /** anchor：变更提议 */
   change?: { anchor: Anchor['id']; before: string; after: string; reason: string; beforeAt?: string; approvedAt?: string }
   /** stale：受影响的步骤 */
@@ -136,15 +130,8 @@ export interface TraceEvent {
   only?: Role[]
 }
 
-export type Phase =
-  | 'empty'
-  | 'unrecorded'
-  | 'blocked'
-  | 'passed'
-  | 'forked'
-  | 'decided'
-  | 'signoff'
-  | 'final'
+/** 这一段走到哪了。从稿子推出来，只用来显示，不用来拦人 */
+export type Phase = 'empty' | 'untested' | 'ready' | 'forked' | 'chosen' | 'final'
 
 export type BotId = 'main' | 'write' | 'stat' | 'check' | 'gate'
 /** 能发消息的一方：人或 Bot */
@@ -160,10 +147,12 @@ export interface Message {
   task?: 'open' | 'done'
   /** 任务对应地图上的哪一步。那一步完成，任务自动完成 */
   nodeId?: string
+  /** 说这句话时，后端的事件收到第几号。后来开工的排在它后面 */
+  after?: number
 }
 
-/** no：和锚点对不上，没有照做 */
-export interface Steer { by: Role; kind: 'stop' | 'say' | 'go'; text: string; at: string; no?: boolean }
+/** warn：照做了，附一句提醒，比如和锚点对不上 */
+export interface Steer { by: Role; kind: 'stop' | 'say' | 'go'; text: string; at: string; warn?: string }
 
 /** 新写的想法给谁看，由张老师定：只有本人、本人和张老师、大家 */
 export type IdeaView = 'self' | 'pi' | 'all'
@@ -186,26 +175,24 @@ export interface Idea {
   nodeId?: string
 }
 
-/** 长期许可：批准过一次，以后同样的事不用再问 */
-export type GrantId = 'stat-return'
-
 export interface AppState {
   schema: number
   /** 每次跳转或重来都会换一个值，用来作废还没落地的回放 */
   epoch: number
   now: string
-  phase: Phase
   anchors: Anchor[]
   nodes: StepNode[]
   edges: StepEdge[]
   utterances: Utterance[]
   drafts: Draft[]
+  /** 张老师选的那一稿。又写了新的，就清空，等他再选；没选时看最新一稿 */
   adopted: Draft['id'] | null
-  hypothesis: boolean
-  utest: 'none' | 'added' | 'done'
-  reviewedByPeer: boolean
-  /** 张老师说先不定稿 */
-  held: boolean
+  /** 最近一次定稿的是哪一稿。以后再改也不动它 */
+  final: Draft['id'] | null
+  /** 倒 U 型检验跑过了，表 3 已经有了 */
+  tested: boolean
+  /** 乙看过表 3 和正文了 */
+  looked: boolean
   /** 上游更新后受影响的步骤：check 等主责人核对，rerun 主责人已决定重跑 */
   stale: Record<string, 'check' | 'rerun'>
   /** 因锚点变更受影响的步骤，锚点改回时一起清掉 */
@@ -217,15 +204,10 @@ export interface AppState {
   ideaView: IdeaView
   /** 人对子 Agent 说过的话：打断、引导、接着做。键是副聊天的编号 */
   steer: Record<string, Steer[]>
-  /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
-  memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
+  /** 人手动加的记忆。其余的从原话、决定和结果推导 */
+  memos: { id: string; bot: BotId; text: string; by: Role; at: string }[]
   /** 停用的记忆，不删除 */
   memoOff: Record<string, { at: string; why: string; undo?: Role }>
-  /** Bot 想记的几条，批准了没有 */
-  memoAsk: Record<string, { keep: boolean; text: string }>
-  grants: Partial<Record<GrantId, { by: Role; at: string }>>
-  /** 乙说先不跑检验 */
-  declined: boolean
   /** 每个人在每个会话里看到第几条 */
   seen: Record<Role, Record<string, number>>
   seq: number

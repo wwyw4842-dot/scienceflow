@@ -3,7 +3,7 @@
 后端重启、换 key、Codex 重新起以后，靠它接着聊；“忘掉”时也靠它找到要删的。
 """
 import json
-import os
+from collections import defaultdict
 from pathlib import Path
 
 from . import lock
@@ -14,6 +14,7 @@ class Chats:
 
     def __init__(self, path: Path | None = None):
         self._path = path
+        self.news: dict[tuple[str, str], list[str]] = defaultdict(list)   # 从这段聊天派出去的活做完了，还没说给 Bot 听的
 
     @property
     def path(self) -> Path:
@@ -39,8 +40,4 @@ class Chats:
         data[f"{who}/{bot}"] = sessions
         if not sessions:
             del data[f"{who}/{bot}"]
-        tmp = self.path.with_suffix(".tmp")
-        tmp.unlink(missing_ok=True)
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf8") as f:
-            json.dump(data, f)
-        os.replace(tmp, self.path)
+        lock.write(self.path, json.dumps(data))

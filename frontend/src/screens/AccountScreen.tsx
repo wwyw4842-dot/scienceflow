@@ -1,4 +1,4 @@
-import { asksOf, linkOf } from '../domain/account'
+import { PI_ONLY, linkOf } from '../domain/account'
 import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS, ROLES } from '../domain/copy'
 import { VIEW, homeOf } from '../domain/ideas'
@@ -46,7 +46,7 @@ export function AccountScreen() {
                   <Avatar who={r} size="lg" /><div><b>{MEMBERS[r].name}{r === role && <i>你</i>}</b><span>{MEMBERS[r].duty}，{spaced(BOTS[homeOf(r)].name)}归{r === role ? '你' : MEMBERS[r].name}管</span></div>
                   {role === 'pi' && r !== 'pi' && <button className="btn sec" onClick={() => copy(r)}>复制{MEMBERS[r].name}的链接</button>}
                 </div>
-                <div className="acct-ask"><span>这些事要先问{r === role ? '你' : MEMBERS[r].name}</span><ul>{asksOf(r).map((t) => <li key={t}>{t}</li>)}</ul></div>
+                {r === 'pi' && <div className="acct-ask"><span>只有{r === role ? '你' : MEMBERS[r].name}能定</span><ul>{PI_ONLY.map((t) => <li key={t}>{t}</li>)}</ul></div>}
               </li>
             ))}
           </ul>
