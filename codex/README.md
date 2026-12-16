@@ -1,0 +1,24 @@
+# codex/ · Bot 背后的 Codex
+
+这里是别人写的开源程序，原样放着，**不要改，也不用读**。两份都是 Apache-2.0 许可，许可原文在各自目录的 `LICENSE`。
+
+| 目录 | 是什么 | 从哪来 | 版本 |
+| --- | --- | --- | --- |
+| `source/` | Codex 的全部源码 | `github.com/openai/codex` | `rust-v0.178.0` |
+| `acp/` | 让我们的后端用 ACP 跟 Codex 说话的桥 | `github.com/agentclientprotocol/codex-acp` | `v2.16.1` |
+
+## 实际跑的是哪一份
+
+`python3 start.py` 会用 `acp/` 的源码打包出桥，桥再去开 Codex。开的是官方编好的同一个版本（0.178.0），由 `acp/package-lock.json` 锁定，第一次启动时自动下载。
+
+`source/` 是同版本的源码，用来看、用来以后改，**平时不参与运行**。从源码编译要装 Rust 工具，时间长，我们没有编译成功过。真要换成自己编译的，编好后把环境变量 `CODEX_PATH` 指过去。
+
+## 少了三个文件
+
+`source/codex-rs/http-client/tests/fixtures/` 里的三个 `.pem` 没有放进来。它们是 Codex 自己测试用的假证书，仓库规定不收 `.pem`，不影响运行。
+
+## 换版本
+
+1. 把两个目录整个换成新版本的源码，照样去掉 `.pem`。
+2. 改这张表里的版本号，和 `backend/agents/codex.py` 里的版本号。
+3. 跑 `python3 -m backend.agents.check`，真的跟 Codex 走一遍。

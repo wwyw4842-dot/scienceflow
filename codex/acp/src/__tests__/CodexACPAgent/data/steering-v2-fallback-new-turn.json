@@ -1,0 +1,74 @@
+[
+  {
+    "codexRequest": "turn/start",
+    "params": {
+      "threadId": "thread-1",
+      "input": [
+        {
+          "type": "text",
+          "text": "start fresh",
+          "text_elements": []
+        }
+      ],
+      "runtimeWorkspaceRoots": [
+        "/workspace"
+      ],
+      "summary": "auto",
+      "effort": "medium",
+      "model": "gpt-5",
+      "serviceTier": null,
+      "clientUserMessageId": "<messageId>"
+    }
+  },
+  {
+    "codexResponse": "turn/start"
+  },
+  {
+    "codexNotification": "turn/started"
+  },
+  {
+    "sessionUpdate": {
+      "background": [],
+      "state": "running",
+      "sessionUpdate": "state_update"
+    }
+  },
+  {
+    "codexNotification": "item/completed"
+  },
+  {
+    "sessionUpdate": {
+      "messageId": "<messageId>",
+      "content": {
+        "text": "start fresh",
+        "type": "text"
+      },
+      "sessionUpdate": "user_message_chunk"
+    }
+  },
+  {
+    "codexNotification": "turn/completed"
+  },
+  {
+    "sessionUpdate": {
+      "cursorId": "after:turn-1",
+      "capabilities": {
+        "fork": {}
+      },
+      "anchor": {
+        "messageId": "<messageId>",
+        "position": "after",
+        "type": "user_message"
+      },
+      "sessionUpdate": "cursor_update"
+    }
+  },
+  {
+    "sessionUpdate": {
+      "stopReason": "end_turn",
+      "background": [],
+      "state": "idle",
+      "sessionUpdate": "state_update"
+    }
+  }
+]
