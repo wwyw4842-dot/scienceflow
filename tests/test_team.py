@@ -26,6 +26,21 @@ def free() -> int:
         return s.getsockname()[1]
 
 
+class Placed(unittest.TestCase):
+    def test_own_paragraph_takes_the_servers_place(self):
+        """自己写的一段，从服务器转回来时记一笔排在哪；别的不记"""
+        from backend.agents.events import Log
+        from backend.team.link import Link
+        log = Log()
+        link = Link.__new__(Link)
+        link.log, link.note = log, {"person": {"id": "jia"}, "refresh": "x", "machine": "3f2a"}
+        para = log.add("r1", "para", n=1, how="add", segs=["一"])
+        log.add("r1", "talk", text="好")
+        for kind, seq in (("para", para.seq), ("talk", 2)):
+            link._take({"seq": 1, "id": "x", "who": "jia", "kind": "event", "at": "", "data": {"run": "jia-3f2a-r1", "kind": kind, "at": "", "data": {}, "from": "3f2a", "seq": seq}})
+        self.assertEqual([(e.run, e.kind, e.data) for e in log.events[2:]], [("r1", "placed", {"seq": para.seq})])
+
+
 @unittest.skipUnless(READY, "没装 services/requirements.txt")
 class Team(unittest.TestCase):
     @classmethod

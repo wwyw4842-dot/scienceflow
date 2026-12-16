@@ -7,6 +7,7 @@ import { botOf } from './bots'
 import { when, type Ev } from './fold'
 import { homeOf, ideaWhyNot, toIdea } from './ideas'
 import { mayTeach, toRemember } from './memory'
+import { LATE } from './paper'
 import { initialState, reduce, type Action } from './state'
 import type { AppState, BotId, Role } from './types'
 
@@ -43,7 +44,7 @@ export function take(x: Shared, e: Ev, me: Role): Shared {
   return d.act ? step(x, d.act, me, !!d.own, e.seq, when(e.at)) : x
 }
 /** 现在该显示的：确定了的，加上自己刚做、还没回话的 */
-export const ahead = (x: Shared, list: Waiting[], me: Role, after: number): Shared => list.reduce((y, w) => step(y, w.act, me, !!w.private, after), x)
+export const ahead = (x: Shared, list: Waiting[], me: Role, after: number): Shared => list.reduce((y, w) => step(y, w.act, me, !!w.private, after + LATE), x)
 
 /** 这条要不要放出来。登录以前这台电脑上的，公开的、稿子都不算，自己的对话还在。没连服务器，别人的就不放 */
 export const counts = (e: Ev, on: boolean, from: number): boolean => on ? e.seq > from || e.kind === 'bots' || (!!e.to && e.kind !== 'para' && (e.kind !== 'act' || !!(e.data as unknown as Data).own)) : e.kind !== 'act' && !e.data.from

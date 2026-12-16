@@ -61,6 +61,22 @@ describe('连了课题组服务器', () => {
     const parts = paperOf(initialState(), 'pi', [p(1, 'jia-3f2a-r1', { n: 1, how: 'add', segs: ['一'] }), p(2, 'jia-3f2a-r1', { n: 2, how: 'add', segs: ['二'] }), p(3, 'jia-3f2a-r2', { n: 2, how: 'set', segs: ['新的二'], ids: ['jia-3f2a-r1:1', 'jia-3f2a-r1:2'] })], [], true)
     expect(parts.map((x) => [x.name, x.versions.map((v) => v.paras.map((y) => y.segs[0]))])).toEqual([['结论', [['一', '二'], ['一', '新的二']]]])
   })
+  it('两个人同时改一段：甲的电脑和张老师的电脑，最后是同一句', () => {
+    const at = '2026-12-16T06:00:00Z'
+    const para = (seq: number, run: string, text: string, how: string, far = false): Ev => ({ seq, run, kind: 'para', at, sub: null, data: { n: 1, how, part: '结论', segs: [text], bot: 'write', ...(far && { from: 'jia' }), ...(how === 'set' && { ids: [far ? 'jia-3f2a-r1:1' : 'r1:1'] }) } })
+    const pen = (seq: number, slot: string) => take(blank(), { seq, run: 'act-all', kind: 'act', at, sub: null, data: { id: 'p', who: 'pi', act: { type: 'pen', as: 'pi', part: '结论', slot, text: '张老师改的' } } }, 'jia').s
+    const start = (seq: number, run: string): Ev => ({ seq, run, kind: 'start', at, sub: null, data: { bot: 'write', ...(run === 'r2' && { ids: ['r1:1'] }) } })
+    const placed = (seq: number, of: number): Ev => ({ seq, run: 'r', kind: 'placed', at, sub: null, data: { seq: of } })
+    const now = (s: ReturnType<typeof pen>, events: Ev[]) => paperOf({ ...s, epoch: 0 }, 'jia', events, [], true)[0].versions.at(-1)!.paras.map((x) => x.segs[0])
+    // 服务器的先后：第一稿，张老师改，Bot 又改。甲的电脑上，Bot 那一条写得比收到张老师的早
+    const jia = [start(1, 'r1'), para(2, 'r1', '初稿', 'add'), placed(3, 2), start(4, 'r2'), para(5, 'r2', 'Bot 改的', 'set')]
+    const s = pen(6, 'r1:1')
+    expect(now(s, jia)).toEqual(['Bot 改的'])
+    expect(now(s, [...jia, placed(7, 5)])).toEqual(['Bot 改的'])
+    expect(now(pen(2, 'jia-3f2a-r1:1'), [para(1, 'jia-3f2a-r1', '初稿', 'add', true), para(3, 'jia-3f2a-r2', 'Bot 改的', 'set', true)])).toEqual(['Bot 改的'])
+    // 反过来，服务器先收到 Bot 的，张老师的在后
+    expect(now(pen(8, 'r1:1'), [...jia, placed(7, 5)])).toEqual(['张老师改的'])
+  })
   it('跟总管说话时，只有自己看得到的段落不带', () => {
     const s = initialState()
     const e = (seq: number, run: string, kind: string, data: object, to = ''): Ev => ({ seq, run, kind, at: '2026-12-16T06:00:00Z', sub: null, data: data as Record<string, unknown>, to })

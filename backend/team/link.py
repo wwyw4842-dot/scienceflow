@@ -218,7 +218,7 @@ class Link:
             if len(items) >= 100 or size > 1_500_000:
                 break
             upto = e.seq
-            if e.kind in ("act", "bots") or e.data.get("from") or FAR.match(e.run):
+            if e.kind in ("act", "bots", "placed") or e.data.get("from") or FAR.match(e.run):
                 continue
             more = {}
             if e.to:
@@ -228,7 +228,7 @@ class Link:
                 more = self._wrote(e.run)
             if e.kind == "file" and not await self._carry(e.data):
                 continue
-            data = self._out({**_clean({"run": e.run, "kind": e.kind, "at": e.at, "sub": e.sub}), "data": self._out({**_clean(e.data), **more})}) | {"from": self.note["machine"]}
+            data = self._out({**_clean({"run": e.run, "kind": e.kind, "at": e.at, "sub": e.sub}), "data": self._out({**_clean(e.data), **more})}) | {"from": self.note["machine"], "seq": e.seq}
             long = len(json.dumps(data, ensure_ascii=False).encode())
             if long > MOST:
                 data["data"] = {k: (v[:4000] if isinstance(v, str) else v) for k, v in data["data"].items() if v is None or isinstance(v, (str, int, float))}
@@ -294,9 +294,12 @@ class Link:
         if x["kind"] == "act":
             return self._note_act({"id": x["id"], "who": who, "act": self._in(d)}, self.who if x.get("to") else "", x["at"])
         if who == self.who and d["from"] == self.note["machine"]:
-            return                                                # 自己这台电脑做的，本来就有
+            # 自己这台电脑做的，本来就有。只有稿子要记一笔排在哪：同时有别人在改，大家才按同一个先后算
+            if d["kind"] == "para" and isinstance(d.get("seq"), int):
+                self.log.add(self._in({"run": d["run"]})["run"], "placed", seq=d["seq"])
+            return
         kind, data = d["kind"], {**d["data"], "from": who}
-        if kind == "act" or kind == "bots":
+        if kind in ("act", "bots", "placed"):
             raise ValueError("不该有这种")
         if d["run"] == RUN:
             if kind != "file" or not ID.fullmatch(str(data.get("id"))):

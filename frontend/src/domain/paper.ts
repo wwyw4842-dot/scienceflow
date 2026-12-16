@@ -59,6 +59,8 @@ export function relink(text: string, old: Seg[]): Seg[] {
 const CLAIM = { backlink: '有数字找不到出处', claim: '橙色这句还没有检验', unit: '没取对数的变量，读成了百分比' }
 
 /** open：连了课题组服务器，稿子全组都看得到，对话还是各人的 */
+/** 连了服务器，自己刚写、刚改，服务器还没排好的，先放在最后 */
+export const LATE = 1e9
 export function paperOf(s: AppState, me: Role, events: Ev[], reels: Reel[] = [], open = false): Part[] {
   const ops: Op[] = []
   const take = (list: Ev[], ids: (run: string) => string[], key: (e: Ev, i: number) => number[], since = 0) => {
@@ -75,7 +77,9 @@ export function paperOf(s: AppState, me: Role, events: Ev[], reels: Reel[] = [],
       if (e.kind === 'para' && bot) ops.push({ t: 'para', e, root, bot, ids: told.get(root) ?? (Array.isArray(e.data.ids) ? (e.data.ids as string[]) : ids(root)), key: key(e, i) })
     })
   }
-  take(events, (run) => s.messages.find((m) => m.run === run)?.paras ?? [], (e) => [e.seq], s.epoch)
+  // 连了服务器，自己写的按服务器排的先后算，不按写出来的时候，不然两个人同时改一段，各看各的
+  const placed = new Map(open ? events.flatMap((e) => (e.kind === 'placed' ? [[Number(e.data.seq), e.seq]] : [])) : [])
+  take(events, (run) => s.messages.find((m) => m.run === run)?.paras ?? [], (e) => [!open || e.data.from ? e.seq : placed.get(e.seq) ?? e.seq + LATE], s.epoch)
   for (const { show, events: list } of reels) if (show.by === me) take(list, () => show.paras, (_, i) => [show.after + 0.5, orderOf(show.id), i])
   // 记进故事线的那份是照写作台抄的，不重复放
   for (const d of s.drafts) if (d.cause !== 'codex') ops.push({ t: 'draft', d, key: [(d.after ?? 0) + 0.5, orderOf(s.trace.find((e) => e.draft === d.id)!.id)] })
