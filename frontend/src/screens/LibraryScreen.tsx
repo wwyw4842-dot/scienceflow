@@ -8,6 +8,7 @@ import type { BotId } from '../domain/types'
 import { useStore } from '../store'
 import { BotFiles } from '../ui/BotFiles'
 import { BotChip, McpChip, SkillChip, type Open } from '../ui/Chips'
+import { BotFace } from '../ui/Face'
 import { Icon } from '../ui/Icon'
 import { Avatar, Dialog } from '../ui/bits'
 
@@ -127,7 +128,7 @@ function ByBot({ id, onOpen }: { id: BotId; onOpen: Links['onOpen'] }) {
       <div className="bb-l" role="group" aria-label="选一个 Bot">
         {BOT_IDS.map((b) => (
           <button key={b} className={b === id ? 'bot-row on' : 'bot-row'} aria-pressed={b === id} onClick={() => go(`library/bot/${b}`)}>
-            <Avatar who={b} /><span className="bot-b"><b>{BOTS[b].name}</b><span>{skillsOf(b).length} 个技能，{mcpsOfBot(b).length} 个 MCP</span></span>
+            <BotFace bot={b} /><span className="bot-b"><b>{BOTS[b].name}</b><span>{skillsOf(b).length} 个技能，{mcpsOfBot(b).length} 个 MCP</span></span>
           </button>
         ))}
       </div>

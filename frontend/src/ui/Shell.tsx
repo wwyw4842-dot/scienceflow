@@ -10,6 +10,7 @@ import { DataPicker, Result } from '../screens/Result'
 import { isOver } from '../domain/live'
 import { useLive, useStore, type Panel } from '../store'
 import { Icon, type IconName } from './Icon'
+import { BotFace } from './Face'
 import { LiveBar } from './Live'
 import { subHref, useSubs } from './Subs'
 import { Avatar, useModal } from './bits'
@@ -34,7 +35,7 @@ function BotRow({ b }: { b: BotId }) {
     <div className="bot-w">
       <div className={here && !sub ? 'bot-l on' : 'bot-l'}>
         <a href={`#/bot/${b}`} className="bot-row" aria-current={here && !sub ? 'page' : undefined} title={BOTS[b].name}>
-          <Avatar who={b} />
+          <BotFace bot={b} />
           <span className="bot-b"><b>{BOTS[b].name}{BOTS[b].owner && BOTS[b].owner !== role && <i>{MEMBERS[BOTS[b].owner!].name}的</i>}</b><span>{line.text}</span></span>
           {(line.tone === 'ask' || line.tone === 'warn') && <span className="pip" title="需要留意" />}
           {line.tone === 'run' && <span className="spin sm" title="进行中" />}

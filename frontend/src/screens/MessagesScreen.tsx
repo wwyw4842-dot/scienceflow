@@ -6,6 +6,7 @@ import { partyFull, threads, type Post } from '../domain/feed'
 import type { Party, Role } from '../domain/types'
 import { useStore } from '../store'
 import { AskCard } from '../ui/AskCard'
+import { BotFace } from '../ui/Face'
 import { Icon } from '../ui/Icon'
 import { Hint, IdeaReply } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
@@ -32,7 +33,7 @@ export function MessagesScreen() {
         <div className="chips" role="group" aria-label="筛选">{FILTERS.map(([k, t]) => <button key={k} className={f === k ? 'chip on' : 'chip'} aria-pressed={f === k} onClick={() => setF(k)}>{t}</button>)}</div>
         {list.map((t) => (
           <button key={t.key} className={t === sel ? 'th on' : 'th'} aria-current={t === sel} onClick={() => go(`msg/${t.key}`)}>
-            <Avatar who={t.key} size="lg" />
+            {isBot(t.key) ? <BotFace bot={t.key} size="lg" /> : <Avatar who={t.key} size="lg" />}
             <span className="th-b"><span className="th-1"><b>{partyFull(t.key, role)}</b><time>{t.last?.at.split(' ')[0]}</time></span><span className="th-2"><span>{t.last ? `${t.last.from === role ? '你：' : ''}${t.last.text}` : '还没有消息'}</span>{t.unread > 0 ? <i className="n">{t.unread}<span className="sr"> 条未读</span></i> : t.waiting && <i className="todo">待处理</i>}</span></span>
           </button>
         ))}

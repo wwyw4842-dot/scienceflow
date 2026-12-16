@@ -1,5 +1,7 @@
 # ScienceFlow 前端
 
+整体架构和要接的接口见[架构与交接](../docs/ScienceFlow_架构与交接.md)。
+
 打开就是和总管聊天。三个人只管说想法、做决定，写稿、算数、检查交给 Bot。
 
 现在是离线版：对话和结果都是录好的，数字是示例数据，没有接真的模型，也不发网络请求。
@@ -93,6 +95,7 @@ npm run dev
 | `src/domain/ideas.ts` | 想法：谁能看到、怎么公开、怎么变成正式的一步 |
 | `src/domain/live.ts` | 调度过程一步步放出来；子 Agent 的副聊天 |
 | `src/domain/team.ts` | 小组之间的消息和排队 |
+| `src/domain/mood.ts`、`src/ui/Face.tsx` | Bot 头像什么时候换哪种表情；图在 `src/assets/avatars/`，原图和说明在 [docs/bot-avatar-kit](../docs/bot-avatar-kit/README.md) |
 | `src/domain/feed.ts` | 消息和未读数 |
 | `src/domain/answer.ts` | 问 Bot 时的回答规则 |
 | `src/domain/checks.ts`、`stats.ts` | 红线检查、示例统计量 |

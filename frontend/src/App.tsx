@@ -8,8 +8,8 @@ import { MapScreen } from './screens/MapScreen'
 import { MessagesScreen } from './screens/MessagesScreen'
 import { TraceScreen } from './screens/TraceScreen'
 import { useStore } from './store'
+import { BotFace } from './ui/Face'
 import { Shell, Steps } from './ui/Shell'
-import { Avatar } from './ui/bits'
 
 export function App() {
   const { s, role, route } = useStore()
@@ -18,7 +18,7 @@ export function App() {
       const id: BotId = route.id && isBot(route.id) ? route.id : 'main'
       const b = BOTS[id]
       return (
-        <Shell title={b.name} sub={b.owner ? `${b.owner === role ? '你' : MEMBERS[b.owner].name}的 Bot，${jobOf(id, role)}` : b.job} icon={<Avatar who={id} size="lg" />} extra={id === 'main' ? <Steps at={progress(s)} /> : undefined}>
+        <Shell title={b.name} sub={b.owner ? `${b.owner === role ? '你' : MEMBERS[b.owner].name}的 Bot，${jobOf(id, role)}` : b.job} icon={<BotFace bot={id} size="lg" />} extra={id === 'main' ? <Steps at={progress(s)} /> : undefined}>
           <BotScreen key={id + role} id={id} />
         </Shell>
       )
