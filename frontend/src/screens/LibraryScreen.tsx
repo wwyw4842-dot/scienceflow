@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, placeOf, skill, skillsOf, spaced, usedIn, type Skill } from '../domain/bots'
+import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, placeOf, skill, skillsOf, usedIn, type Skill } from '../domain/bots'
 import { REDLINES, STRENGTH_LABEL, SNIPPETS, usedLabel } from '../domain/copy'
 import { MCPS, botsOfMcp, botsOfSkill, callsOf, mcp, mcpsOfBot, mcpsOfSkill, search, skillsOfMcp, type Mcp } from '../domain/mcp'
 import { DRAFT_NAME } from '../domain/runs'
 import { blockedCount, snippetStats } from '../domain/state'
 import type { BotId } from '../domain/types'
 import { useStore } from '../store'
-import { BotFiles, type Open } from '../ui/BotFiles'
+import { BotFiles } from '../ui/BotFiles'
+import { BotChip, McpChip, SkillChip, type Open } from '../ui/Chips'
 import { Icon } from '../ui/Icon'
 import { Avatar, Dialog } from '../ui/bits'
 
@@ -46,10 +47,6 @@ export function LibraryScreen() {
 }
 
 interface Links { onOpen: (o: Open) => void; onBot: (b: BotId) => void }
-const BotChip = ({ b, onBot, tiny }: { b: BotId; onBot: Links['onBot']; tiny?: boolean }) => <button type="button" className={tiny ? 'lk av-only' : 'lk'} title={BOTS[b].name} aria-label={`看${spaced(BOTS[b].name)}的档案`} onClick={() => onBot(b)}><Avatar who={b} size="sm" />{!tiny && BOTS[b].name}</button>
-const McpChip = ({ m, onOpen }: { m: Mcp; onOpen: Links['onOpen'] }) => <button type="button" className="lk mcp" onClick={() => onOpen({ t: 'mcp', id: m.id })}><Icon name="plug" small />{m.name}</button>
-const SkillChip = ({ k, onOpen }: { k: Skill; onOpen: Links['onOpen'] }) => <button type="button" className="lk" onClick={() => onOpen({ t: 'skill', id: k.id })}>{k.name}</button>
-
 function SkillCard({ k, place, onOpen, onBot }: { k: Skill; place: string } & Links) {
   const ms = mcpsOfSkill(k)
   return (

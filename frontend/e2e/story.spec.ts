@@ -194,8 +194,13 @@ test('技能、Bot、MCP 互相连着：搜索、卡片、弹窗、追溯都能�
   await dlg.getByRole('button', { name: '拐点置信区间' }).click()
   await expect(page.getByRole('dialog', { name: '拐点置信区间' })).toContainText('统计计算')
   await page.getByRole('dialog').getByRole('button', { name: '看统计 Bot 的档案' }).click()
-  await page.getByRole('button', { name: 'mcp.md' }).click()
-  await expect(page.locator('.md')).toContainText('哪些技能在用')
+  // Bot 的档案只有它自己的四样；共用的技能和 MCP 是跳转标签
+  await expect(page.getByRole('group', { name: '文件' }).getByRole('button')).toHaveText(['soul.md', 'workflow.md', 'memory.md', 'permissions.md'])
+  await page.locator('.rel').getByRole('button', { name: '结果表' }).click()
+  await expect(page.getByRole('dialog', { name: '结果表 MCP' })).toBeVisible()
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.locator('.rel').getByRole('button', { name: /还有 \d+ 个/ }).click()
+  await expect(page.locator('.rel').getByRole('button', { name: '稳健性结果的排列' })).toBeVisible()
   // 搜索：对上的在前，相关的另列
   await page.getByLabel('搜技能、Bot 和 MCP').fill('拐点')
   const found = page.getByRole('region', { name: '搜索结果' })

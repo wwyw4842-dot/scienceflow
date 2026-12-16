@@ -21,7 +21,7 @@ npm run dev
 | 写作、统计、检查、把关 Bot | 每个都能单独点开，看它做过什么，也能问它 |
 | 消息 | 老师派的任务、同学的话、别人的 Bot 发来的结果、检查 Bot 的建议，可以直接回 |
 | 过程追溯 | 每个 Bot 怎么安排活、派了几个子 Agent、找了哪个 Bot 帮忙；调了什么工具、查了什么、来自哪里 |
-| 流程配方 | 三种看法：技能、Bot、MCP，互相连着，能一起搜。按 Bot 看它的 `soul.md`、`workflow.md`、`skills.md`、`mcp.md`、`memory.md`、`permissions.md` |
+| 流程配方 | 三种看法：技能、Bot、MCP，互相连着，能一起搜。按 Bot 看它自己的 `soul.md`、`workflow.md`、`memory.md`、`permissions.md`，以及会的技能和用到的 MCP |
 | 研究地图 | 整个课题的步骤，可以新增、拖动、连线；锚点也在这里提议修改 |
 
 ## Bot 怎么分工
