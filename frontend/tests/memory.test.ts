@@ -98,12 +98,13 @@ describe('人来改记忆', () => {
     expect(reduce(s, { type: 'memoAdd', as: 'jia', bot: 'write', text: ' 表格都放到附录。' })).toBe(s)
     expect(texts(s, 'stat')).not.toContain('表格都放到附录')
   })
-  it('只有主人和张老师能教；别人的不能加、不能忘', () => {
+  it('只有主人能教，张老师也不行；别人的不能加、不能忘', () => {
     const s0 = initialState()
     expect(reduce(s0, { type: 'memoAdd', as: 'yi', bot: 'write', text: 'x' })).toBe(s0)
     const s = add(s0)
     expect(reduce(s, { type: 'memoDrop', as: 'yi', id: s.memos[0].id })).toBe(s)
-    expect(reduce(s, { type: 'memoDrop', as: 'pi', id: s.memos[0].id })).not.toBe(s)
+    expect(reduce(s, { type: 'memoDrop', as: 'pi', id: s.memos[0].id })).toBe(s)
+    expect(reduce(s0, { type: 'memoAdd', as: 'pi', bot: 'write', text: 'x' })).toBe(s0)
     expect(reduce(s0, { type: 'memoAdd', as: 'yi', bot: 'main', text: 'x' })).not.toBe(s0)
   })
   it('自动记的都带锁，谁都不能手动改', () => {
@@ -133,7 +134,7 @@ describe('人来改记忆', () => {
     const id = s.memos[0].id
     expect(reduce(s, { type: 'memoEdit', as: 'yi', id, text: '不用每周发' })).toBe(s)
     expect(reduce(s, { type: 'memoDrop', as: 'jia', id })).toBe(s)
-    const w = apply(add(initialState()))
+    const w = apply(initialState(), { type: 'memoAdd', as: 'jia', bot: 'main', text: '周会改到周五' })
     const d = apply(w, { type: 'memoDrop', as: 'pi', id: w.memos[0].id })
     expect(reduce(d, { type: 'memoRestore', as: 'jia', id: w.memos[0].id })).toBe(d)
     expect(reduce(d, { type: 'memoRestore', as: 'pi', id: w.memos[0].id })).not.toBe(d)

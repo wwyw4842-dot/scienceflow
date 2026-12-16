@@ -1,0 +1,133 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { answer } from '../src/domain/answer'
+import { posts, threads, unreadTotal } from '../src/domain/feed'
+import { homeOf, ideasFor, toIdea } from '../src/domain/ideas'
+import { allMemos, maySee } from '../src/domain/memory'
+import { plan } from '../src/domain/plan'
+import { runsFor } from '../src/domain/runs'
+import { initialState, nodeStatus, reduce, stateAt, usesAnchors, type Action } from '../src/domain/state'
+import { letters, queueOf } from '../src/domain/team'
+import type { AppState, Role } from '../src/domain/types'
+
+const apply = (s: AppState, ...list: Action[]) => list.reduce((x, a) => { const n = reduce(x, a); expect(n, a.type).not.toBe(x); return n }, s)
+const WORDS = '会不会是政府补贴在起作用，而不是数字化本身？'
+const noted = (s = initialState()) => apply(s, { type: 'ideaAdd', as: 'jia', text: WORDS })
+const last = (s: AppState) => s.ideas.at(-1)!
+/** 一个人在界面上能看到的全部内容 */
+const view = (s: AppState, r: Role) => JSON.stringify([
+  threads(s, r), runsFor(s, r), letters(s, r), plan(s, r), ideasFor(s, r), s.nodes.map((n) => [n, nodeStatus(s, n)]), (['main', 'write', 'stat', 'check', 'gate'] as const).map((b) => queueOf(s, b)),
+  allMemos(s).filter((m) => maySee(r, m)), s.trace.filter((e) => !e.only || e.only.includes(r)),
+])
+
+describe('想法默认只有自己看得到', () => {
+  it('刚记下：别人看得到的任何地方都没有，张老师也没有；地图、未读数都不变', () => {
+    const s = noted()
+    expect(view(s, 'jia')).toContain('政府补贴')
+    for (const r of ['pi', 'yi'] as Role[]) {
+      expect(view(s, r), r).not.toContain('政府补贴')
+      expect(unreadTotal(s, r)).toBe(unreadTotal(initialState(), r))
+    }
+    expect(s.nodes).toEqual(initialState().nodes)
+  })
+  it('教自己 Bot 记的东西、私下的聊天，也只有自己看得到；自动记的课题结果大家都能看', () => {
+    let s = apply(stateAt(5), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' })
+    s = apply(s, { type: 'chat', as: 'jia', bot: 'write', text: '这段是不是写得很差', reply: 'x' }, { type: 'memoDrop', as: 'jia', id: s.memos[0].id })
+    expect(view(s, 'jia')).toContain('不喜欢长句')
+    for (const r of ['pi', 'yi'] as Role[]) for (const w of ['不喜欢长句', '写得很差']) expect(view(s, r), r).not.toContain(w)
+    expect(view(s, 'yi')).toContain('42 篇文献笔记')
+  })
+  it('张老师批准记给写作 Bot 的那条，甲和张老师看得到，乙看不到', () => {
+    const s = apply(stateAt(9), { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
+    const seen = (r: Role) => allMemos(s).some((m) => m.text.startsWith('报告拐点时') && maySee(r, m))
+    expect([seen('jia'), seen('pi'), seen('yi')]).toEqual([true, true, false])
+  })
+  it('原话一记下就不能改：没有改想法的动作，公开后也还是那句话', () => {
+    const s = apply(noted(), { type: 'ideaShare', as: 'jia', id: last(noted()).id })
+    expect(last(s).text).toBe(WORDS)
+    expect(posts(s).filter((p) => p.idea === last(s).id).every((p) => p.text.includes(WORDS))).toBe(true)
+  })
+  it('只有本人能公开、能说不要了；一样的不重复记；不要了的能捡回来', () => {
+    const s = noted()
+    const { id } = last(s)
+    for (const as of ['pi', 'yi'] as Role[]) for (const type of ['ideaShare', 'ideaDrop'] as const) expect(reduce(s, { type, as, id })).toBe(s)
+    for (const as of ['pi', 'yi'] as Role[]) expect(reduce(s, { type: 'ideaReply', as, id, kind: 'like', text: '' })).toBe(s)
+    expect(reduce(s, { type: 'ideaTry', as: 'pi', id })).toBe(s)
+    expect(reduce(s, { type: 'ideaAdd', as: 'jia', text: WORDS })).toBe(s)
+    const d = apply(s, { type: 'ideaDrop', as: 'jia', id })
+    expect(reduce(d, { type: 'ideaShare', as: 'jia', id })).toBe(d)
+    expect(last(apply(d, { type: 'ideaKeep', as: 'jia', id })).dropped).toBeUndefined()
+  })
+})
+
+describe('公开以后大家都知道', () => {
+  const told = () => { const s = noted(); return apply(s, { type: 'ideaShare', as: 'jia', id: last(s).id }) }
+  it('另外两个人各收到一条，地图探索区自动多一步，写着是谁提的；收不回来', () => {
+    const s = told()
+    for (const r of ['pi', 'yi'] as Role[]) {
+      const t = threads(s, r).find((x) => x.key === 'jia')!
+      expect(t.posts.some((p) => p.kind === 'idea' && p.text.includes(WORDS))).toBe(true)
+      expect(unreadTotal(s, r)).toBe(unreadTotal(initialState(), r) + 1)
+      // 回不回都行，不算“要我处理”
+      expect(t.waiting).toBe(threads(initialState(), r).find((x) => x.key === 'jia')!.waiting)
+    }
+    const n = s.nodes.at(-1)!
+    expect(n).toMatchObject({ zone: 'explore', owner: 'jia', idea: last(s).id })
+    expect(nodeStatus(s, n)).toMatchObject({ tone: 'idea', when: '甲提的' })
+    expect(reduce(s, { type: 'ideaDrop', as: 'jia', id: last(s).id })).toBe(s)
+  })
+  it('支持只算一次，补充和疑问要写内容；回应会告诉本人，不能回自己的', () => {
+    const s0 = told()
+    const { id } = last(s0)
+    const s = apply(s0, { type: 'ideaReply', as: 'yi', id, kind: 'like', text: '' }, { type: 'ideaReply', as: 'pi', id, kind: 'ask', text: '补贴数据从哪来？' })
+    expect(reduce(s, { type: 'ideaReply', as: 'yi', id, kind: 'like', text: '' })).toBe(s)
+    expect(reduce(s, { type: 'ideaReply', as: 'yi', id, kind: 'add', text: ' ' })).toBe(s)
+    expect(reduce(s, { type: 'ideaReply', as: 'jia', id, kind: 'like', text: '' })).toBe(s)
+    expect(threads(s, 'jia').find((t) => t.key === 'pi')!.posts.some((p) => p.text === '补贴数据从哪来？')).toBe(true)
+  })
+  it('张老师说试试看：变成正式的一步，名字还在，本人和另一个人都收到消息；只有张老师能说', () => {
+    const s0 = told()
+    const { id, nodeId } = last(s0)
+    expect(reduce(s0, { type: 'ideaTry', as: 'yi', id })).toBe(s0)
+    const s = apply(s0, { type: 'ideaTry', as: 'pi', id })
+    const n = s.nodes.find((x) => x.id === nodeId)!
+    expect(n).toMatchObject({ zone: 'verify', owner: 'jia', idea: id })
+    expect(nodeStatus(s, n).label).toBe('排队中')
+    expect(queueOf(s, 'write').some((x) => x.note.startsWith('甲的想法'))).toBe(true)
+    expect(threads(s, 'jia').find((t) => t.key === 'pi')!.last!.text).toContain('你这个想法，我们试试看')
+    expect(threads(s, 'yi').find((t) => t.key === 'pi')!.last!.text).toContain('甲这个想法')
+    expect(s.trace.at(-1)).toMatchObject({ by: 'pi', quote: WORDS })
+    expect(reduce(s, { type: 'ideaTry', as: 'pi', id })).toBe(s)
+    // 还没有结果，改锚点时不算作废的
+    expect(usesAnchors(s).some((x) => x.id === nodeId)).toBe(false)
+  })
+})
+
+describe('跟 Bot 说一句就记下', () => {
+  it('听得出“我有个想法”，普通要求和提问不算', () => {
+    for (const t of ['我有个想法：' + WORDS.slice(0, -1), '突然想到一个点子，换个角度写', '有个新想法 先看补贴']) expect(toIdea(t), t).toBeTruthy()
+    expect(toIdea('我有个想法：')).toBe('')
+    for (const t of ['结论要写得鲜明', '我有个想法可以说吗', '你有想法吗？', '想法先放着']) expect(toIdea(t), t).toBeNull()
+  })
+  it('跟总管或自己的 Bot 说都行，记在自己那里；别人的 Bot 不收', () => {
+    const say = (bot: 'main' | 'write' | 'stat'): Action => ({ type: 'chat', as: 'jia', bot, text: `我有个想法：${WORDS.slice(0, -1)}`, reply: answer(bot, `我有个想法：${WORDS.slice(0, -1)}`, initialState(), 'jia') })
+    for (const b of ['main', 'write'] as const) {
+      const s = apply(initialState(), say(b))
+      expect(last(s)).toMatchObject({ by: 'jia', text: WORDS.slice(0, -1) })
+      expect(s.messages.at(-1)!.text).toContain('只有你看得到')
+      expect(view(s, 'pi')).not.toContain('政府补贴')
+    }
+    const no = apply(initialState(), say('stat'))
+    expect(no.ideas).toHaveLength(1)
+    expect(no.messages.at(-1)!.text).toContain('写作 Bot')
+    expect([homeOf('pi'), homeOf('jia'), homeOf('yi')]).toEqual(['gate', 'write', 'stat'])
+  })
+  it('每个有主人的 Bot，soul.md 都写明私下的话不外传、不评价想法', () => {
+    for (const b of ['write', 'stat', 'gate']) {
+      const t = readFileSync(join(import.meta.dirname, `../src/bots/${b}/soul.md`), 'utf8')
+      expect(t).toMatch(/只有(甲|乙|张老师)看得到/)
+      expect(t).toContain('不评价好不好')
+    }
+  })
+})

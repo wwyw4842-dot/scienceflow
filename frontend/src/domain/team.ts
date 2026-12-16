@@ -3,6 +3,7 @@
  * 派活要排队；问一句不用排队，但只答已经有的结果；告诉一声不用回。
  */
 import { canReplayNote } from '../replay/fakeAi'
+import { MEMBERS } from './copy'
 import { orderOf, runsFor, sealed } from './runs'
 import { changedAnchor, draftOf, piNote } from './state'
 import type { AppState, BotId, Party, Role } from './types'
@@ -57,6 +58,10 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
   // 支线和张老师派的任务：乙的归统计 Bot，甲的归写作 Bot
   const mine = { stat: 'yi', write: 'jia' }[bot as 'stat' | 'write']
   for (const n of s.nodes) if ((n.side || (n.task && s.messages.find((m) => m.id === n.task)?.task === 'open')) && n.owner === mine) out.push({ what: n.title, from: 'pi', state: 'wait', note: `${n.side ? '张老师另开的支线' : '张老师派的任务'}。演示版没有录制，先排着` })
+  for (const n of s.nodes) {
+    const i = n.zone === 'verify' && s.ideas.find((x) => x.id === n.idea)
+    if (i && n.owner === mine) out.push({ what: n.title, from: 'pi', state: 'wait', note: `${MEMBERS[i.by].name}的想法，张老师说试试看。演示版没有录制，先排着` })
+  }
   const bad = changedAnchor(s)
   return bad ? out.map((x) => ({ ...x, state: 'hold' as const, note: `${bad.label}改了，先停下` })) : out
 }

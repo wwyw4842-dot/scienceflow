@@ -1,0 +1,87 @@
+/**
+ * 想法：默认只有自己看得到，自己点了“告诉大家”才公开。
+ * 原话、名字和时间一记下就不能改。Bot 只记，不评价好不好。
+ */
+import { BOTS, BOT_IDS, spaced } from './bots'
+import { MEMBERS } from './copy'
+import { freeSpot, shortTitle, type Action } from './state'
+import type { AppState, BotId, Role } from './types'
+
+/** 自己的 Bot：想法记在这里，别人进不来 */
+export const homeOf = (r: Role): BotId => BOT_IDS.find((b) => BOTS[b].owner === r)!
+export const ideaOf = (s: AppState, id?: string) => s.ideas.find((i) => i.id === id)
+/** 这个人看得到的想法。没公开的，只有本人 */
+export const ideasFor = (s: AppState, me: Role) => s.ideas.filter((i) => i.open || i.by === me)
+export const REPLY = { like: '支持', add: '补充', ask: '有疑问' } as const
+
+/** “我有个想法：……”。返回想法原话；只说了开头返回空字；不是这个意思返回 null */
+export function toIdea(t: string): string | null {
+  const m = t.trim().match(/^(?:我)?(?:突然)?(?:有(?:一?个|点)?(?:新的?|小)?(?:想法|点子|灵感)|想到(?:一?个|了)?(?:新的?|小)?(?:想法|点子)?)([：:，,\s]*)(.*)$/s)
+  if (!m || (m[2] && !m[1]) || /[？?]$|[吗呢]$/.test(t.trim())) return null
+  return m[2].trim()
+}
+const same = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '')
+/** 为什么不能记；能记返回 null */
+export function ideaWhyNot(s: AppState, as: Role, text: string): string | null {
+  if (!/[\p{L}\p{N}]/u.test(text)) return '说说看，写在“我有个想法：”后面。'
+  return s.ideas.some((i) => i.by === as && same(i.text, text)) ? '这个想法已经记着了。' : null
+}
+
+export type IdeaAction =
+  | { type: 'ideaAdd'; as: Role; text: string }
+  | { type: 'ideaShare'; as: Role; id: string }
+  | { type: 'ideaDrop'; as: Role; id: string }
+  | { type: 'ideaKeep'; as: Role; id: string }
+  | { type: 'ideaReply'; as: Role; id: string; kind: keyof typeof REPLY; text: string }
+  | { type: 'ideaTry'; as: Role; id: string }
+export const isIdeaAction = (a: Action): a is IdeaAction => a.type.startsWith('idea')
+
+/** s 已经是副本，直接改。返回 false 表示不合法 */
+export function applyIdea(s: AppState, a: IdeaAction): boolean {
+  const log = (title: string, quote: string, node = 'ideas') => s.trace.push({ id: `t${++s.seq}`, node, kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now })
+  if (a.type === 'ideaAdd') {
+    const text = a.text.trim()
+    if (ideaWhyNot(s, a.as, text)) return false
+    // 没公开之前，过程追溯里也不留，免得别人看到
+    s.ideas.push({ id: `i${++s.seq}`, by: a.as, text, at: s.now, replies: [] })
+    return true
+  }
+  const i = ideaOf(s, a.id)
+  if (!i) return false
+  const mine = i.by === a.as
+  switch (a.type) {
+    case 'ideaDrop':
+    case 'ideaKeep':
+      if (!mine || i.open || !!i.dropped === (a.type === 'ideaDrop')) return false
+      i.dropped = a.type === 'ideaDrop' || undefined
+      return true
+    case 'ideaShare': {
+      if (!mine || i.open || i.dropped) return false
+      i.open = { at: s.now, seq: ++s.seq }
+      const k = s.nodes.filter((n) => n.idea && n.zone === 'explore' && n.id !== 'idea').length
+      i.nodeId = `n${++s.seq}`
+      s.nodes.push({ id: i.nodeId, title: shortTitle(i.text), zone: 'explore', owner: i.by, x: 694 + (k % 3) * 224, y: 64 - Math.floor(k / 3) * 150, idea: i.id })
+      s.edges.push({ id: `e${++s.seq}`, source: i.nodeId, target: 'anchors' })
+      log('把一个想法告诉了大家', i.text, i.nodeId)
+      return true
+    }
+    case 'ideaReply': {
+      const text = a.text.trim()
+      if (mine || !i.open || (a.kind !== 'like' && !text) || (a.kind === 'like' && i.replies.some((r) => r.by === a.as && r.kind === 'like'))) return false
+      i.replies.push({ by: a.as, kind: a.kind, text: a.kind === 'like' ? '' : text, at: s.now, seq: ++s.seq })
+      return true
+    }
+    case 'ideaTry': {
+      // 张老师说试试看，想法就变成正式的一步，名字一直留着
+      const n = s.nodes.find((x) => x.id === i.nodeId)
+      if (a.as !== 'pi' || mine || !i.open || i.tried || !n) return false
+      i.tried = { at: s.now, seq: ++s.seq }
+      Object.assign(n, { zone: 'verify', reviewer: i.by === 'jia' ? 'yi' : 'jia', ...freeSpot(s) })
+      s.edges = s.edges.filter((e) => e.source !== n.id && e.target !== n.id)
+      log(`说试试看：${MEMBERS[i.by].name}的想法`, i.text, n.id)
+      return true
+    }
+  }
+}
+/** 记下以后 Bot 怎么回。不评价好不好 */
+export const ideaNoted = (as: Role) => `记下了。原话、名字和时间都留着，现在只有你看得到。想好了，在${spaced(BOTS[homeOf(as)].name)}的“想法”里点“告诉大家”。好不好由你们定，我不评价。`

@@ -19,7 +19,9 @@ export interface Post {
   at: string
   text: string
   quote?: { by: Role; text: string }
-  kind: 'msg' | 'task' | 'suggest' | 'work'
+  kind: 'msg' | 'task' | 'suggest' | 'work' | 'idea'
+  /** 公开的想法 */
+  idea?: string
   task?: Message['task']
   /** 任务在地图上的哪一步 */
   nodeId?: string
@@ -70,6 +72,15 @@ export function posts(s: AppState): Post[] {
   for (const r of runs(s)) {
     // 只是告诉一声的，不出按钮，看过就算
     if (r.id === 'r-w-v1' || (r.id === 'r-w-v2' && !draftOf(s, 'v1'))) out.push({ id: 'nt-gave', order: r.order + 0.05, from: 'write', to: 'yi', at: r.at, kind: 'work', text: '甲要求语气鲜明，所以这次没用「默认保守学术语气」。告诉你一声，不用回。' })
+  }
+  // 公开了的想法：另外两个人各收到一条。没公开的，这里一点都不出现
+  for (const i of s.ideas) {
+    if (!i.open) continue
+    const others = (['pi', 'jia', 'yi'] as Role[]).filter((r) => r !== i.by)
+    const quote = { by: i.by, text: i.text }
+    for (const to of others) out.push({ id: `${i.id}-${to}`, order: i.open.seq, from: i.by, to, at: i.open.at, kind: 'idea', idea: i.id, text: `我有个想法：“${i.text}”` })
+    i.replies.forEach((r, k) => out.push({ id: `${i.id}-r${k}`, order: r.seq, from: r.by, to: i.by, at: r.at, kind: 'msg', text: r.kind === 'like' ? '支持你这个想法。' : r.text, quote }))
+    if (i.tried) for (const to of ['jia', 'yi'] as Role[]) out.push({ id: `${i.id}-t-${to}`, order: i.tried.seq, from: 'pi', to, at: i.tried.at, kind: 'msg', text: `${to === i.by ? '你' : MEMBERS[i.by].name}这个想法，我们试试看。地图上已经是正式的一步。`, quote })
   }
   // Bot 想记一条规律，要人批准
   for (const p of proposals(s)) out.push({ id: p.id, order: p.order, from: p.bot, to: p.to, at: p.at, kind: 'suggest', text: `我想${p.into === p.bot ? '' : `让${spaced(BOTS[p.into].name)}`}记住一条：“${p.text}”。${p.why}`, ask: asks(s, p.to).find((a) => a.id === p.id), result: p.answer && (!p.answer.keep ? '没批准，不记' : p.answer.text === p.text ? '批准了，已经记住' : `改成“${p.answer.text}”，已经记住`) })

@@ -7,10 +7,11 @@ import type { Party, Role } from '../domain/types'
 import { useStore } from '../store'
 import { AskCard } from '../ui/AskCard'
 import { Icon } from '../ui/Icon'
+import { IdeaReply } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
 
 const FILTERS = [['all', '全部'], ['todo', '要我处理'], ['people', '人'], ['bots', 'Bot']] as const
-const TAG = { task: '任务', suggest: '建议', work: '', msg: '' }
+const TAG = { task: '任务', idea: '想法', suggest: '建议', work: '', msg: '' }
 
 export function MessagesScreen() {
   const { s, role, route, go, act } = useStore()
@@ -98,6 +99,7 @@ function Bubble({ p, me }: { p: Post; me: Role }) {
       {tag && <span className="tag">{tag}</span>}
       <div className="words">{p.text}</div>
       {p.quote && <Quote by={p.quote.by} text={p.quote.text} />}
+      {p.idea && !out && <IdeaReply id={p.idea} />}
       {p.ask && !out && <AskCard key={p.ask.id} ask={p.ask} inBubble skip={p.quote?.text} />}
       {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops">{!p.nodeId && <button className="op rec" onClick={() => act({ type: 'startTask', as: me, id: p.id }) && notify('开工了，地图上多了一步')}>让 Bot 开工</button>}<button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
       {p.kind === 'task' && p.nodeId && <a className="link" href={`#/map/${p.nodeId}`}>在地图上看这一步</a>}

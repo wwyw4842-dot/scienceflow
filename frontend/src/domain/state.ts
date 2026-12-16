@@ -9,13 +9,14 @@ import {
 import { checkAdherence, passedCount, runRedlines } from './checks'
 import { GRANTS } from './bots'
 import { MEMBERS, SNIPPETS } from './copy'
+import { applyIdea, ideaWhyNot, isIdeaAction, toIdea, homeOf, type IdeaAction } from './ideas'
 import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from './memory'
 import { DATASET } from './stats'
 import type {
   Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent,
 } from './types'
 
-export const SCHEMA = 9
+export const SCHEMA = 10
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -30,6 +31,7 @@ export type Action =
   | { type: 'grant'; as: Role; id: GrantId }
   | { type: 'revoke'; as: Role; id: GrantId }
   | MemoAction
+  | IdeaAction
   | { type: 'returnHandoff'; as: Role }
   | { type: 'rewrite'; as: Role }
   | { type: 'approveDraft'; as: Role }
@@ -68,7 +70,7 @@ export function initialState(): AppState {
     ],
     nodes: [
       { id: 'lit', title: '文献脉络与研究空白', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 64, y: 64 },
-      { id: 'idea', title: '备选机制：融资约束的中介作用', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 470, y: 64 },
+      { id: 'idea', title: '备选机制：融资约束的中介作用', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 470, y: 64, idea: 'i1' },
       { id: 'baseline', title: '基准面板回归', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 64, y: 436 },
       { id: 'robust', title: '稳健性检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 64, y: 636 },
       { id: 'interpret', title: '结果解读与成文', zone: 'verify', owner: 'jia', reviewer: 'yi', x: 556, y: 436 },
@@ -114,6 +116,9 @@ export function initialState(): AppState {
       { id: 'm2', from: 'pi', to: 'yi', text: '稳健性检验这周跑完三组。', at: '周一 09:12', task: 'open', nodeId: 'robust' },
       { id: 'm4', from: 'yi', to: 'jia', text: '基准回归跑完了，表 2 你可以直接引用。', at: '周二 10:20' },
       { id: 'm5', from: 'jia', to: 'yi', text: '收到，我这两天写结果解读。', at: '周二 10:31' },
+    ],
+    ideas: [
+      { id: 'i1', by: 'jia', text: '数字经济可能是通过缓解融资约束，才带动了绿色创新', at: '周一 10:20', open: { at: '周一 10:40', seq: 2.6 }, nodeId: 'idea', replies: [{ by: 'yi', kind: 'add', text: '融资约束可以先用利息支出占比来衡量。', at: '周一 11:02', seq: 2.7 }] },
     ],
     memos: [],
     memoOff: {},
@@ -168,11 +173,11 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
       ? { tone: 'warn', label: `${v}要重做`, desc: '负责人说要重做', when: day }
       : { tone: 'warn', label: `${v}可能过期`, desc: '上游已更新，等负责人核对', when: day }
   }
+  const idea = n.zone === 'explore' && s.ideas.find((i) => i.id === n.idea)
+  if (idea) return { tone: 'idea', label: '想法', desc: idea.replies.length ? `${idea.replies.length} 条回应` : '等大家回应', when: `${MEMBERS[idea.by].name}提的` }
   switch (n.id) {
     case 'lit':
       return { tone: 'ok', label: '已完成', desc: '42 篇，已标注 6 个研究空白', when: '周一' }
-    case 'idea':
-      return { tone: 'idea', label: '探索中', desc: '假说，待实证检验', when: '还只是想法' }
     case 'baseline':
       return { tone: 'ok', label: '已完成', desc: '表 2，两套算法结果一致', when: '周二' }
     case 'robust':
@@ -309,6 +314,7 @@ export function reduce(prev: AppState, a: Action): AppState {
   const node = (id: string) => s.nodes.find((n) => n.id === id)
 
   if (isMemoAction(a)) return applyMemo(s, a) ? s : prev
+  if (isIdeaAction(a)) return applyIdea(s, a) ? s : prev
   switch (a.type) {
     case 'say': {
       if (a.as !== 'jia' || !a.text.trim() || !['empty', 'unrecorded'].includes(s.phase)) return prev
@@ -597,7 +603,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       const m = s.messages.find((x) => x.id === a.id)
       if (m?.task !== 'open' || m.to !== a.as || m.nodeId) return prev
       const id = `n${++s.seq}`
-      s.nodes.push({ id, title: taskTitle(m.text), zone: 'verify', owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', ...freeSpot(s), task: m.id })
+      s.nodes.push({ id, title: shortTitle(m.text), zone: 'verify', owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', ...freeSpot(s), task: m.id })
       m.nodeId = id
       log({ node: id, kind: 'decide', by: a.as, title: '让 Bot 开工', detail: '', quote: m.text, at: s.now })
       return s
@@ -612,6 +618,8 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (!a.text.trim()) return prev
       const keep = toRemember(a.text)
       if (keep && mayTeach(a.as, a.bot)) applyMemo(s, { type: 'memoAdd', as: a.as, bot: a.bot, text: keep })
+      const idea = toIdea(a.text)
+      if (idea && (a.bot === 'main' || a.bot === homeOf(a.as)) && !ideaWhyNot(s, a.as, idea)) applyIdea(s, { type: 'ideaAdd', as: a.as, text: idea })
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now }, { id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now })
       return s
     }
@@ -673,14 +681,14 @@ export function reduce(prev: AppState, a: Action): AppState {
 
 /** 已经按现在的锚点做出结果的步骤。锚点一改，这些都要重算 */
 export const usesAnchors = (s: AppState) =>
-  s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'))
+  s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && !n.idea && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'))
 /** 自动多出来的步骤排在最下面，一行三个，不叠在一起 */
-const freeSpot = (s: AppState) => {
-  const k = s.nodes.filter((n) => n.side || n.task).length
+export const freeSpot = (s: AppState) => {
+  const k = s.nodes.filter((n) => n.side || n.task || (n.idea && n.zone === 'verify')).length
   return { x: 320 + (k % 3) * 224, y: 776 + Math.floor(k / 3) * 140 }
 }
-/** 任务的第一小句当步骤名；老师的原话在详情里，一字不改 */
-const taskTitle = (text: string) => {
+/** 取第一小句当步骤名；原话在详情里，一字不改 */
+export const shortTitle = (text: string) => {
   const t = text.trim().split(/[，。,.；;！!？?\n]/)[0]
   return t.length > 16 ? `${t.slice(0, 15)}…` : t
 }

@@ -79,6 +79,8 @@ export interface StepNode {
   side?: boolean
   /** 张老师派的任务开工后自动出现的一步，对应哪条消息 */
   task?: string
+  /** 由哪个想法来的 */
+  idea?: string
 }
 export interface StepEdge {
   id: string
@@ -130,6 +132,8 @@ export interface TraceEvent {
   quote?: string
   at: string
   draft?: Draft['id']
+  /** 只有这几个人看得到。不写就是都能看 */
+  only?: Role[]
 }
 
 export type Phase =
@@ -155,6 +159,23 @@ export interface Message {
   /** task：张老师派的任务 */
   task?: 'open' | 'done'
   /** 任务对应地图上的哪一步。那一步完成，任务自动完成 */
+  nodeId?: string
+}
+
+/** 想法。没有 open 就还没公开，只有本人看得到 */
+export interface Idea {
+  id: string
+  by: Role
+  /** 原话，记下以后谁都不能改 */
+  text: string
+  at: string
+  open?: { at: string; seq: number }
+  /** 没公开就不想要了 */
+  dropped?: boolean
+  replies: { by: Role; kind: 'like' | 'add' | 'ask'; text: string; at: string; seq: number }[]
+  /** 张老师说试试看 */
+  tried?: { at: string; seq: number }
+  /** 公开后在地图上的那一步 */
   nodeId?: string
 }
 
@@ -185,6 +206,7 @@ export interface AppState {
   cards: Card[]
   trace: TraceEvent[]
   messages: Message[]
+  ideas: Idea[]
   /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
   memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
   /** 停用的记忆，不删除 */

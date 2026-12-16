@@ -15,6 +15,7 @@ const SHOTS: [string, number, string, string, string?][] = [
   ['10-plan', 4, 'yi', 'bot/main/plan'],
   ['11-mcp', 6, 'jia', 'library/mcp'],
   ['12-team', 3, 'yi', 'bot/main/team'],
+  ['13-ideas', 3, 'jia', 'bot/write/ideas'],
 ]
 for (const [name, stage, role, to, file] of SHOTS)
   test(name, async ({ page }) => {

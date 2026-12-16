@@ -68,7 +68,7 @@ export function planOf(r: Run): string {
 
 /** 初始记录的先后。之后的记录用自增编号排序 */
 const SEED_ORDER: Record<string, number> = {
-  m1: 1, m2: 2, 't-l1': 4, 't-b1': 5, 't-b2': 5.1, m4: 6, m5: 7, 'c-stale': 8, 't-b3': 9, 'c-done': 9, u1: 0,
+  m1: 1, m2: 2, 't-l1': 4, 't-b1': 5, 't-b2': 5.1, m4: 6, m5: 7, 'c-stale': 8, 't-b3': 9, 'c-done': 9, u1: 0, i1: 2.5,
 }
 export const orderOf = (id: string) => SEED_ORDER[id] ?? Number(id.slice(1))
 const when = (e: TraceEvent) => e.at.split('，')[0]

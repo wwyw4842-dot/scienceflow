@@ -5,6 +5,7 @@ import { DRAFT_NAME, crewOf, digest, planOf, runs, sealed } from './runs'
 import { changedAnchor, comparePair, currentDraft, nextStep } from './state'
 import { num } from './stats'
 import type { AppState, BotId, Role } from './types'
+import { homeOf, ideaNoted, ideaWhyNot, toIdea } from './ideas'
 import { toRemember, whyNot } from './memory'
 import { SLOT, queueOf } from './team'
 
@@ -27,6 +28,11 @@ export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 export function answer(bot: BotId, text: string, s: AppState, role: Role): string {
   const keep = toRemember(text)
   if (keep !== null) return whyNot(s, role, bot, keep) ?? `记住了，新增一条：“${keep}”。想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
+  const idea = toIdea(text)
+  if (idea !== null) {
+    if (bot !== 'main' && bot !== homeOf(role)) return `想法先跟你自己的${spaced(BOTS[homeOf(role)].name)}说，那里只有你看得到。我这里没有记。`
+    return ideaWhyNot(s, role, idea) ?? ideaNoted(role)
+  }
   if (BUSY.test(text)) {
     const say = (b: BotId) => { const q = queueOf(s, b); return q.length ? q.map((x) => `${x.what}（${SLOT[x.state]}，${x.note}）`).join('；') : '手上没有活' }
     return bot === 'main' ? `${BOT_IDS.filter((b) => b !== 'main').map((b) => `${BOTS[b].name}：${say(b)}`).join('。')}。` : `${say(bot)}。`

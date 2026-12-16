@@ -5,6 +5,7 @@ import { BOTS, jobOf, spaced } from '../domain/bots'
 import { plainText } from '../domain/checks'
 import { MEMBERS } from '../domain/copy'
 import { partyName } from '../domain/feed'
+import { homeOf, toIdea } from '../domain/ideas'
 import { toRemember } from '../domain/memory'
 import { plan } from '../domain/plan'
 import { digest, orderOf, runsFor, type Output, type Run } from '../domain/runs'
@@ -15,6 +16,7 @@ import { useStore } from '../store'
 import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
 import { Icon } from '../ui/Icon'
+import { Ideas } from '../ui/Ideas'
 import { ProposeAnchor, type Wish } from '../ui/ProposeAnchor'
 import { Team } from '../ui/Team'
 import { Avatar } from '../ui/bits'
@@ -48,6 +50,9 @@ export function BotScreen({ id }: { id: BotId }) {
   const main = id === 'main'
   const planning = main && route.sub === 'plan'
   const team = route.sub === 'team'
+  // “想法”只在自己的 Bot 里有，别人点进来看不到这一页
+  const own = BOTS[id].owner === role
+  const thinking = own && route.sub === 'ideas'
   const queue = useMemo(() => asks(s, role), [s, role])
   // 主线的问题，也出现在干这活的 Bot 那里（只有它的主人看得到）
   const ask = queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && BOTS[id].owner === role))
@@ -65,18 +70,19 @@ export function BotScreen({ id }: { id: BotId }) {
     const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh' : '.ask')
     const bottom = el.scrollHeight - el.clientHeight
     el.scrollTo({ top: q && !job ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
-  }, [tail, ask?.id, job, files, planning, team])
+  }, [tail, ask?.id, job, files, planning, team, thinking])
   const doneSmall = small.length > 0
 
   return (
     <div className="chat">
       <div className="tabs" role="group" aria-label="看什么">
-        <button className={files || planning || team ? '' : 'on'} aria-pressed={!files && !planning && !team} onClick={() => go(`bot/${id}`)}>聊天</button>
+        <button className={files || planning || team || thinking ? '' : 'on'} aria-pressed={!files && !planning && !team && !thinking} onClick={() => go(`bot/${id}`)}>聊天</button>
         {main && <button className={planning ? 'on' : ''} aria-pressed={planning} onClick={() => go('bot/main/plan')}>计划</button>}
+        {own && <button className={thinking ? 'on' : ''} aria-pressed={thinking} onClick={() => go(`bot/${id}/ideas`)}>想法</button>}
         <button className={team ? 'on' : ''} aria-pressed={team} onClick={() => go(`bot/${id}/team`)}>小组协作</button>
         <button className={files ? 'on' : ''} aria-pressed={files} onClick={() => go(`bot/${id}/files`)}>档案</button>
       </div>
-      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : team ? <div className="files-w"><Team id={id} /></div> : (
+      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : thinking ? <div className="files-w"><Ideas /></div> : team ? <div className="files-w"><Team id={id} /></div> : (
         <>
           <div className="log" ref={log}>
             <div className="log-in">
@@ -111,7 +117,7 @@ const intro = (role: Role, turn: boolean) =>
     : `你现在是${MEMBERS[role].name}。${turn ? '有一件事要你决定，在下面。' : '需要你决定的事，我会放在这里，点选项就行。'}也可以问我进度和结果。`
 const hello = (id: BotId, role: Role, any: boolean) => {
   const o = BOTS[id].owner
-  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。` : any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`
+  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? '你跟我说的话、你的想法，只有你看得到。' : ''}${any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`}`
 }
 
 /** 总管排的先后：谁在做，谁在等，等什么 */
@@ -178,7 +184,7 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const [wish, setWish] = useState<Wish | null>(null)
   const linked = propose && route.sub?.startsWith('anchor') ? ((s.anchors.find((a) => `anchor-${a.id}` === route.sub)?.id ?? 'sample')) : null
   const open = wish ?? (linked && { id: linked })
-  const asking = isQuestion(text) || !!toRemember(text)
+  const asking = isQuestion(text) || !!toRemember(text) || toIdea(text) !== null
   /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
   const [unsure, setUnsure] = useState(false)
   const slots: Slot[] = ask?.input?.slots && !asking ? detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x)) : []
@@ -209,7 +215,7 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
       )}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。发出去以后，我会先问张老师，锚点不变。</p>}
       {unsure && <div className="unsure" role="status">这句是写作要求，还是在问我？<button type="button" className="btn sec" onClick={say}>写作要求，记下来</button><button type="button" className="btn sec" onClick={chat}>只是问一句</button></div>}
-      {propose && <div className="comp-opt"><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button></div>}
+      {propose && <div className="comp-opt"><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></div>}
       <div className="comp-row">
         <textarea rows={1} aria-label={submit ? ask!.input!.hint : `问${spaced(BOTS[id].name)}一句`} placeholder={submit ? `${ask!.input!.hint}` : `问${spaced(BOTS[id].name)}一句，比如“${EG[id]}”`} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false); setUnsure(false) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
         <button className="send" aria-label="发送" disabled={!text.trim() || !!job}><Icon name="send" /></button>

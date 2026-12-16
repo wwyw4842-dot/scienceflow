@@ -21,7 +21,7 @@ export function TraceScreen() {
   const calls = shown.reduce((n, x) => n + x.length, 0)
   const crew = shown.reduce((n, x) => n + crewOf({ calls: x }), 0)
   // 人做的决定也插进来，看得出 Bot 交的东西后来怎样了
-  const people = bot || keep ? [] : s.trace.filter((e) => e.by && (e.kind === 'decide' || e.kind === 'final'))
+  const people = bot || keep ? [] : s.trace.filter((e) => e.by && (e.kind === 'decide' || e.kind === 'final') && (!e.only || e.only.includes(role)))
   const rows: { order: number; at: string; r?: Run; e?: TraceEvent }[] = [...list.map((r) => ({ order: r.order, at: r.at, r })), ...people.map((e) => ({ order: orderOf(e.id), at: e.at, e }))].sort((a, b) => b.order - a.order)
   const first = rows.findIndex((x) => x.r)
   let day = ''

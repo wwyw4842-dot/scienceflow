@@ -89,18 +89,20 @@ export function allMemos(s: AppState): Memo[] {
 /** 这个 Bot 干活前会读的记忆 */
 export const memosOf = (s: AppState, bot: BotId) => allMemos(s).filter((m) => !m.off && (m.bot === bot || m.bot === 'all'))
 
-/** 谁能教这个 Bot：它的主人和张老师；没有主人的，谁都可以 */
-export const mayTeach = (as: Role, bot: BotId) => as === 'pi' || BOTS[bot].owner === null || BOTS[bot].owner === as
-/** 谁能改、能忘掉：只限手动加的和批准过的。加它的人、Bot 的主人和张老师 */
-export const mayDrop = (as: Role, m: Memo) => !m.lock && !m.off && (m.from === '手动加的' || m.from === '批准的') && (as === 'pi' || m.by === as || (m.bot !== 'all' && BOTS[m.bot].owner === as))
+/** 谁能教这个 Bot：只有它的主人，张老师也不行。没有主人的，谁都可以 */
+export const mayTeach = (as: Role, bot: BotId) => BOTS[bot].owner === null || BOTS[bot].owner === as
+/** 主人教的、批准的是私人的：只有主人和写这条的人看得到。自动记的是课题的事，大家都看得到 */
+export const maySee = (as: Role, m: Memo) => m.bot === 'all' || (m.from !== '手动加的' && m.from !== '批准的') || mayTeach(as, m.bot) || m.by === as
+/** 谁能改、能忘掉：只限手动加的和批准过的。加它的人和 Bot 的主人；没有主人的 Bot，张老师也可以 */
+export const mayDrop = (as: Role, m: Memo) => !m.lock && !m.off && (m.from === '手动加的' || m.from === '批准的') && m.bot !== 'all' && (m.by === as || BOTS[m.bot].owner === as || (BOTS[m.bot].owner === null && as === 'pi'))
 /** 忘掉的才能恢复。张老师让忘掉的，只有张老师能恢复 */
-export const mayRestore = (as: Role, m: Memo) => !!m.off?.undo && (as === 'pi' || (m.off.undo !== 'pi' && mayDrop(as, { ...m, off: undefined })))
+export const mayRestore = (as: Role, m: Memo) => !!m.off?.undo && (m.off.undo !== 'pi' || as === 'pi') && mayDrop(as, { ...m, off: undefined })
 
 const same = (a: string, b: string) => { const k = (t: string) => t.trim().replace(/\s+/g, '').replace(/[。.！!；;]+$/, ''); return k(a) === k(b) }
-/** 这条为什么不能记。能记就返回 null */
-export function whyNot(s: AppState, as: Role, bot: BotId, text: string, except?: string): string | null {
+/** 这条为什么不能记。能记就返回 null。as 为 null 表示权限已经查过，只看内容 */
+export function whyNot(s: AppState, as: Role | null, bot: BotId, text: string, except?: string): string | null {
   if (!/[\p{L}\p{N}]/u.test(text)) return '要记住什么？在“记住：”后面写一句。'
-  if (!mayTeach(as, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，要${MEMBERS[BOTS[bot].owner!].name}来教才行。你可以发消息说一声。`
+  if (as && !mayTeach(as, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，只有${MEMBERS[BOTS[bot].owner!].name}能教我。你可以发消息说一声。`
   const clash = detectAnchorConflict(text, s.anchors)
   if (clash) return `这和主样本（${clash.before}）对不上，所以没有记。锚点只有张老师能改，可以在总管那里点“${as === 'pi' ? '' : '提议'}改锚点”。`
   if (memosOf(s, bot).some((m) => m.id !== except && same(m.text, text))) return '这一条已经记着了。'
@@ -146,14 +148,15 @@ export const isMemoAction = (a: Action): a is MemoAction => a.type.startsWith('m
 /** s 已经是副本，直接改。返回 false 表示不合法。每次改动都在过程追溯里留一行 */
 export function applyMemo(s: AppState, a: MemoAction): boolean {
   const push = (bot: BotId, text: string, from: '手动加的' | '批准的') => s.memos.push({ id: `k${++s.seq}`, bot, text, by: a.as, at: s.now, from })
-  const log = (title: string, quote: string) => s.trace.push({ id: `t${++s.seq}`, node: 'memory', kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now })
+  // 私人的事，记录也只给主人和动手的人看
+  const log = (title: string, quote: string, b: BotId) => { const owner = BOTS[b].owner; s.trace.push({ id: `t${++s.seq}`, node: 'memory', kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now, ...(owner && { only: [...new Set([owner, a.as])] }) }) }
   const name = (b: BotId | 'all') => spaced(BOTS[b as BotId].name)
   if (a.type === 'memoAdd') {
     // 在“加一条”里也打了“记住：”，只记后面的话
     const text = toRemember(a.text) ?? a.text.trim()
     if (whyNot(s, a.as, a.bot, text)) return false
     push(a.bot, text, '手动加的')
-    log(`让${name(a.bot)}记住一条`, text)
+    log(`让${name(a.bot)}记住一条`, text, a.bot)
     return true
   }
   if (a.type === 'memoAnswer') {
@@ -161,10 +164,10 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
     if (!p || p.answer || p.to !== a.as) return false
     const text = a.text.trim() || p.text
     const known = memosOf(s, p.into).some((m) => same(m.text, text))
-    if (a.keep && !known && whyNot(s, 'pi', p.into, text)) return false
+    if (a.keep && !known && whyNot(s, null, p.into, text)) return false
     s.memoAsk[a.id] = { keep: a.keep, text }
     if (a.keep && !known) push(p.into, text, '批准的')
-    log(`${a.keep ? '批准' : '没批准'}${name(p.into)}记住一条`, text)
+    log(`${a.keep ? '批准' : '没批准'}${name(p.into)}记住一条`, text, p.into)
     return true
   }
   const m = allMemos(s).find((x) => x.id === a.id)
@@ -172,20 +175,20 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
   if (a.type === 'memoEdit') {
     const text = a.text.trim()
     // 改 = 加一条新的，旧的停用，不在原来那条上改字
-    if (!mayDrop(a.as, m) || text === m.text || whyNot(s, 'pi', m.bot, text, m.id)) return false
+    if (!mayDrop(a.as, m) || text === m.text || whyNot(s, null, m.bot, text, m.id)) return false
     push(m.bot, text, m.from as '手动加的')
     s.memoOff[m.id] = { at: s.now, why: '改过了，用新的一条' }
-    log(`改了${name(m.bot)}的一条记忆`, text)
+    log(`改了${name(m.bot)}的一条记忆`, text, m.bot)
     return true
   }
   if (a.type === 'memoDrop') {
     if (!mayDrop(a.as, m)) return false
     s.memoOff[m.id] = { at: s.now, why: `${MEMBERS[a.as].name}让它忘掉的`, undo: a.as }
-    log(`让${name(m.bot)}忘掉一条`, m.text)
+    log(`让${name(m.bot)}忘掉一条`, m.text, m.bot)
     return true
   }
-  if (!mayRestore(a.as, m) || whyNot(s, 'pi', m.bot, m.text)) return false
+  if (!mayRestore(a.as, m) || whyNot(s, null, m.bot, m.text)) return false
   delete s.memoOff[a.id]
-  log(`恢复了${name(m.bot)}的一条记忆`, m.text)
+  log(`恢复了${name(m.bot)}的一条记忆`, m.text, m.bot)
   return true
 }

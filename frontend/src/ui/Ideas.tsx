@@ -1,0 +1,100 @@
+import { useState } from 'react'
+import { MEMBERS } from '../domain/copy'
+import { REPLY, ideaOf, ideaWhyNot, toIdea } from '../domain/ideas'
+import type { Idea } from '../domain/types'
+import { useStore } from '../store'
+import { Icon } from './Icon'
+import { Avatar } from './bits'
+
+/** 回一个公开的想法。回不回都行，不催 */
+export function IdeaReply({ id }: { id: string }) {
+  const { s, role, act, notify } = useStore()
+  const [kind, setKind] = useState<'add' | 'ask' | null>(null)
+  const [text, setText] = useState('')
+  const i = ideaOf(s, id)
+  if (!i || i.by === role) return null
+  const liked = i.replies.some((r) => r.by === role && r.kind === 'like')
+  const name = MEMBERS[i.by].name
+  return (
+    <div className="idea-r">
+      <div className="ops">
+        <button className="op" disabled={liked} onClick={() => act({ type: 'ideaReply', as: role, id, kind: 'like', text: '' }) && notify(`已告诉${name}`)}>{liked ? '✓ 已支持' : '支持'}</button>
+        <button className="op" aria-expanded={kind === 'add'} onClick={() => setKind(kind === 'add' ? null : 'add')}>我来补充</button>
+        <button className="op" aria-expanded={kind === 'ask'} onClick={() => setKind(kind === 'ask' ? null : 'ask')}>有疑问</button>
+        {role === 'pi' && !i.tried && <button className="op" onClick={() => act({ type: 'ideaTry', as: role, id }) && notify('已经变成地图上正式的一步')}>试试看</button>}
+      </div>
+      {kind && (
+        <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (act({ type: 'ideaReply', as: role, id, kind, text })) { setText(''); setKind(null); notify(`已告诉${name}`) } }}>
+          <input autoFocus aria-label={kind === 'add' ? '补充什么' : '有什么疑问'} placeholder={kind === 'add' ? '补充什么' : '有什么疑问'} maxLength={120} value={text} onChange={(e) => setText(e.target.value)} />
+          <button className="btn pri" disabled={!text.trim()}>发送</button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+/** 大家的回应 */
+export function IdeaReplies({ i }: { i: Idea }) {
+  const { role } = useStore()
+  if (!i.replies.length) return null
+  return <ul className="idea-l">{i.replies.map((r) => <li key={r.seq}><Avatar who={r.by} size="sm" /><span><b>{r.by === role ? '你' : MEMBERS[r.by].name}{r.kind === 'like' ? '支持' : `${REPLY[r.kind]}：`}</b>{r.text}</span><time>{r.at}</time></li>)}</ul>
+}
+
+/** 自己 Bot 里的“想法”页。没公开的只有自己看得到 */
+export function Ideas() {
+  const { s, role, act, notify } = useStore()
+  const [text, setText] = useState('')
+  const [sure, setSure] = useState<string | null>(null)
+  const mine = s.ideas.filter((i) => i.by === role).reverse()
+  const secret = mine.filter((i) => !i.open && !i.dropped)
+  const told = mine.filter((i) => i.open)
+  const gone = mine.filter((i) => i.dropped)
+  const others = s.ideas.filter((i) => i.by !== role && i.open).reverse()
+  const add = () => {
+    const words = toIdea(text) || text
+    const no = ideaWhyNot(s, role, words)
+    if (no) return notify(no)
+    if (act({ type: 'ideaAdd', as: role, text: words })) { setText(''); notify('记下了，只有你看得到') }
+  }
+  return (
+    <div className="files ideas">
+      <p className="lock-n"><Icon name="lock" small />没公开的想法只有你看得到，{role === 'pi' ? '甲和乙' : '张老师'}也看不到。</p>
+      <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add() }}>
+        <input aria-label="说一个想法" placeholder="想到什么写什么，不用想清楚" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
+        <button className="btn pri" disabled={!text.trim()}>记下</button>
+      </form>
+      <h2>只有你看得到的</h2>
+      {secret.length === 0 && <p className="mut">还没有。</p>}
+      {secret.map((i) => (
+        <article key={i.id} className="idea-c secret">
+          <p className="words">{i.text}</p>
+          <time>{i.at}</time>
+          {sure === i.id ? (
+            <div className="ops"><span className="mut">发出去就收不回来。</span><button className="op rec" autoFocus onClick={() => { if (act({ type: 'ideaShare', as: role, id: i.id })) { setSure(null); notify('告诉大家了，地图的探索区也有了') } }}>确定告诉大家</button><button className="op" onClick={() => setSure(null)}>再想想</button></div>
+          ) : <div className="ops"><button className="op" onClick={() => setSure(i.id)}>告诉大家</button><button className="link" onClick={() => act({ type: 'ideaDrop', as: role, id: i.id })}>不要了</button></div>}
+        </article>
+      ))}
+      <h2>你告诉大家的</h2>
+      {told.length === 0 && <p className="mut">还没有。</p>}
+      {told.map((i) => <Public key={i.id} i={i} />)}
+      <h2>别人告诉大家的</h2>
+      {others.length === 0 && <p className="mut">还没有。</p>}
+      {others.map((i) => <Public key={i.id} i={i} />)}
+      {gone.length > 0 && <details className="memo-g"><summary>不要了的 {gone.length} 条<Icon name="down" small /></summary>{gone.map((i) => <article key={i.id} className="idea-c off"><p className="words">{i.text}</p><div className="ops"><button className="link" onClick={() => act({ type: 'ideaKeep', as: role, id: i.id })}>捡回来</button></div></article>)}</details>}
+    </div>
+  )
+}
+
+function Public({ i }: { i: Idea }) {
+  const { role } = useStore()
+  return (
+    <article className="idea-c">
+      <div className="idea-h"><Avatar who={i.by} size="sm" />{i.by === role ? '你' : MEMBERS[i.by].name}的想法<time>{i.open!.at}</time></div>
+      <p className="words">{i.text}</p>
+      {i.tried && <p className="pass-n">张老师说试试看，已经是正式的一步。</p>}
+      <IdeaReplies i={i} />
+      <IdeaReply id={i.id} />
+      <a className="link" href={`#/map/${i.nodeId}`}>在地图上看</a>
+    </article>
+  )
+}
