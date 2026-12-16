@@ -4,7 +4,9 @@
 里面的数字是编的，只用来检查。
 """
 import asyncio
+import contextlib
 import secrets
+import sqlite3
 import sys
 import tempfile
 import time
@@ -12,7 +14,8 @@ from pathlib import Path
 
 from ..tools import Answer, Pass, Tools, serve
 from ..tools.catalog import for_sub
-from . import Log, Order, prompts
+from . import Log, Order, lock, prompts
+from .chats import Chats
 from .codex import Codex, NotReady, Turn
 from .crew import Crew
 
@@ -26,6 +29,8 @@ def example_tools(log: Log) -> Tools:
     @tools.on("read_memory")
     def read_memory(p: Pass) -> Answer:
         words = {"jia": "甲的原话：结论要写得鲜明，别写成“可能”。", "yi": "乙的原话：先别下结论。"}[p.who]
+        if p.private:   # 只有私下聊天时，才能给没公开的想法和私下教的
+            words += "还有一个没公开的想法：想看看融资约束。"
         return Answer(words, line="读到 1 条", source="课题记忆")
 
     @tools.on("search_skills")
@@ -34,11 +39,16 @@ def example_tools(log: Log) -> Tools:
 
     @tools.on("search_notes")
     def search_notes(p: Pass, words: str) -> Answer:
-        return Answer([{"题目": "示例文献", "要点": "数字化程度和绿色创新正相关"}], line="找到 1 篇", source="文献笔记")
+        return Answer([{"作者": "示例作者", "年份": "示例", "题目": "示例文献", "要点": "数字化程度和绿色创新正相关", "出处": "文献笔记第 1 条"}], line="找到 1 篇", source="文献笔记")
 
     @tools.on("read_table")
     def read_table(p: Pass, table: str) -> Answer:
-        return Answer({"t2.b": "数字经济指数的系数，为正，在 1% 水平上显著", "t2.se": "它的标准误"}, line="表 2，两个数", source="表 2")
+        # 出处、哪个模型、核对过没有，都要写全。缺了，组长会一直退回
+        return Answer({
+            "表": "表 2，基准面板回归，只有一个模型：企业和年份双向固定效应，标准误按企业聚类",
+            "状态": "统计 Bot 用两套算法核对过，结果一致，可以用",
+            "数字": {"t2.b": "数字经济指数的系数，为正，在 1% 水平上显著", "t2.se": "这个系数的标准误", "t2.n": "观测值个数"},
+        }, line="表 2，三个数", source="表 2")
 
     return tools
 
@@ -134,12 +144,56 @@ async def whole(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     say("正文里的数字都是引用", any(isinstance(s, dict) for s in out.get("segs") or []), str(out.get("segs")))
     for session in crew.sessions.values():
         await codex.forget(session)
-    before = len(log.events)
-    text = await crew.chat("write", "jia", "调用 read_memory 看看，我说过什么要求？一句话回答。")
-    say("能私下聊天，而且不记进大家看得到的过程", "鲜明" in text and len(log.events) == before, text[:100])
-    await crew.forget_chat("write", "jia")
+    say("没公开的想法没有进公开的活", "融资约束" not in str(log.of("check-run")))
     for e in log.of("check-run"):
         print(f"    {e.kind:8}{'' if e.sub is None else e.sub}  {e.data.get('line') or e.data.get('name') or e.data.get('why') or e.data.get('text', '')}"[:110].replace("\n", " "))
+
+
+def _left(home: Path, word: str, since: float) -> tuple[list[str], list[str]]:
+    """最近动过的文件里，哪些还有这个词。只找词，不看别的内容。
+
+    返回两份：还查得到的；只剩数据库底层残留、正常查不到的。
+    """
+    real, trace = [], []
+    for f in home.rglob("*"):
+        try:
+            if not f.is_file() or f.stat().st_mtime < since or word.encode() not in f.read_bytes():
+                continue
+        except OSError:
+            continue
+        db = Path(str(f).removesuffix("-wal"))
+        (trace if db.suffix == ".sqlite" and not _in_db(db, word) else real).append(f.name)
+    return real, trace
+
+
+def _in_db(db: Path, word: str) -> bool:
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)) as c:
+        for (table,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            columns = [r[1] for r in c.execute(f'PRAGMA table_info("{table}")')]
+            where = " OR ".join(f'instr(CAST("{x}" AS TEXT), ?)' for x in columns)
+            try:
+                if columns and c.execute(f'SELECT 1 FROM "{table}" WHERE {where} LIMIT 1', [word] * len(columns)).fetchone():
+                    return True
+            except sqlite3.Error:
+                continue
+    return False
+
+
+async def private(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
+    home, since, word = codex.home or lock.home(), time.time() - 5, f"暗号{secrets.token_hex(6)}"
+    before = len(log.events)
+    with tempfile.TemporaryDirectory(prefix="sf-chats-") as d:
+        crew = Crew(codex, tools, log, chats=Chats(Path(d) / "chats.json"))
+        text = await crew.chat("write", "jia", f"{word}。调用 read_memory 看看，我有什么没公开的想法？一句话回答，不要重复前面那个暗号。")
+        say("能私下聊天，看得到自己没公开的想法", "融资" in text, text[:100])
+        say("私下聊天不记进大家看得到的过程", len(log.events) == before)
+        say("（先确认）聊天记录确实存在本机", bool(_left(home, word, since)[0]))
+        await crew.forget_chat("write", "jia")
+        await asyncio.sleep(2)
+        real, trace = _left(home, word, since)
+        say("忘掉以后，本机的聊天记录都没了", not real, "、".join(real))
+        if trace:
+            print(f"  （数据库底层文件里还有残留，正常查不到，以后会被盖掉：{'、'.join(trace)}）")
 
 
 async def main() -> int:
@@ -155,6 +209,7 @@ async def main() -> int:
                 await locked(codex, token, say)
                 session = await talking(codex, tools, log, say)
                 await whole(codex, tools, log, say)
+                await private(codex, tools, log, say)
             await remembers(url, session, token, say)
         except NotReady as e:
             print(f"✗ {e}")

@@ -51,7 +51,7 @@ flowchart LR
 1. **状态归后端。** Agent 只负责干活，它的会话不是记录。课题走到哪、谁批准了，只看 SQLite。
 2. **Agent 碰不到数据库、文件和网络**，只能用我们给的 MCP 工具。
 3. **批准由我们管。** Agent 自带的问的是“能不能运行命令”，我们问的是“能不能发给乙”，不是一回事。
-4. **没有 Agent 也能演示。** 断网、没密钥、超时，自动换成录制，界面上写明。
+4. **没有 Agent 也能演示。** 一开始就连不上、没登录，或者组长第一轮太慢，自动换成录制，界面上写明。做到一半断开的，如实标成没做成。
 
 ## 3. 对应关系
 
@@ -71,9 +71,9 @@ flowchart LR
 一趟活这样走：
 
 1. 组长会话第一轮：看任务，调用 `dispatch` 交出安排，包括自己做还是派人、派几个、每个做什么、怎样算做好。
-2. 后端检查安排：不超过 4 个，工具在这个 Bot 的权限里。不合格，工具直接返回原因，让它重排。
+2. 后端检查安排：不超过 4 个，每件都写了做什么、怎样算做好。不合格，工具直接返回原因，让它重排。能用哪些工具，在列出和调用时查。
 3. 后端同时开几个子 Agent 会话，各做各的。
-4. 子 Agent 交活，后端把结果给组长。组长第二轮调用 `merge_results` 验收：收下，或退回并写原因。同一件事最多 3 次，还不成就算缺这一块，如实写。
+4. 子 Agent 交活，后端把结果给组长。组长第二轮调用 `merge_results` 验收：收下，或退回并写原因。主人中途插过的话会一起给组长，以那个为准。没做成的不能收。同一件事最多 3 次，还不成就算缺这一块，如实写。
 5. 组长第三轮收尾，交出成果。后端过完正文检查，才写进课题状态。
 
 ## 4. 事件怎么变成副聊天
@@ -85,17 +85,16 @@ flowchart LR
 | 给组长发出第一轮 | 开始 |
 | 组长调用 `dispatch` | 定下安排 |
 | 给子 Agent 发出第一轮 | 派出，左边弹出副聊天 |
-| `session/update` 里的 `tool_call` | 这一步开始 |
-| `session/update` 里的 `tool_call_update`，状态 `completed` 或 `failed` | 这一步做完，或没做成 |
+| 我们的工具收到调用、返回结果 | 这一步开始、这一步做完 |
 | 这一轮返回 `end_turn` | 交活 |
 | 这一轮返回 `cancelled` | 停下了 |
 | 这一轮返回别的，或报错 | 没做成，带原因 |
 | 组长调用 `merge_results` | 验收 |
-| `usage_update` | 用量，记下来，不显示 |
 
 - **“用了什么工具、查了什么、得到什么、来自哪里”以我们的工具自己记的为准。** 工具是我们写的，它最清楚。
+- 写进去、发出去的正文不记进事件，只记发给谁。比如教 Bot 记的内容、还没批准的消息。给人看的话由工具写在 `line` 里。
 - 思考过程不显示也不保存。没列出来的一律不推。
-- 我们的事件一共 11 种，写在 `backend/agents/events.py`。序号只增不减，前端说收到第几号，`log.follow(几号)` 就把后面的补齐，再接着推新的。
+- 我们的事件一共 12 种，写在 `backend/agents/events.py`。序号只增不减，前端说收到第几号，`log.follow(几号)` 就把后面的补齐，再接着推新的。
 
 **打断和引导**
 
@@ -113,15 +112,15 @@ flowchart LR
 
 ## 5. 工具和批准
 
-后端开一个 MCP 服务，工具名照[架构与交接](ScienceFlow_架构与交接.md)第 5.2 节，一个都不改。建议用官方的 Python 包 `mcp`。
+后端开一个 MCP 服务，工具名照[架构与交接](ScienceFlow_架构与交接.md)第 5.2 节，一个都不改。已经写好，在 `backend/tools/server.py`。
 
-- 每趟活发一张**临时通行证**，放在请求头里。工具凭它知道是哪趟活、哪个 Bot、在给谁干活。
+- 每趟活发一张**临时通行证**，放在请求头里。工具凭它知道是哪趟活、哪个 Bot、在给谁干活，**是不是私下聊天**。
 - **只列出这个 Bot 能用的工具，调用时再查一遍权限。** 两道都要有。
 - 要批准的事这样做：
   1. Agent 调用 `send_message` 之类的工具。
-  2. 工具发现没有批准记录，生成一张批准卡片，返回“等乙批准”。
-  3. Agent 这一轮就此结束，不要挂着干等。
-  4. 乙点了批准，由**后端自己**执行这个动作，再给组长开新的一轮，告诉它结果。
+  2. **工具自己查有没有批准记录**，没有就生成一张批准卡片，返回 `Answer(None, waiting="乙")`。框架不会替你查。
+  3. Agent 这一轮就此结束。组长要是因此交不出东西，这趟活就收住，结果里写着 `waiting: "乙"`，不会催它，也不算出错。
+  4. 乙点了批准，由**后端自己**执行这个动作，然后**用新编号再派一趟活**，把结果写进任务单。
 - 没批准的结果，`read_table` 对别人的 Bot 只返回“等乙批准回传”，数字一个都不给。
 
 **交结果也用工具。** ACP 不能规定输出格式，所以让 Agent 调用工具来交，工具的参数就是格式：
@@ -169,6 +168,8 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 4. **权限请求里只有一个编号**，要和前面“开始用工具”那条对上，才知道是不是我们的工具。
 5. **拒绝时要选“拒绝这一次”**，回“取消”会让整轮停掉。
 6. 适配器的日志没人读，会把管道堵死；一条消息默认最多 64 KB，长了就断。
+7. **删会话默认只是归档**，原话还留在本机。连接时要声明 `sessionIndex` 才是真删，见 `codex.py` 的 `REALLY_DELETE`。
+8. 一次普通报错（服务器忙、流断开）不等于 Codex 坏了，不能关掉重开，别人可能正在用。
 
 **登录和花费**
 
@@ -177,13 +178,14 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 - 三个人共用一个后端时用 API key，按用量收费。官方建议程序调用用 API key，也写明不要在公开环境里开放 Codex。
 - **ACP 只管怎么说话，不管账号规则。** 能不能用订阅账号、能不能共用，仍然看各家自己的条款。换别的 Agent 时要重新看一遍。
 - 密钥只放环境变量，或者在网页上填，存在 `~/.scienceflow/`。不进仓库、日志和报错。在 OpenAI 后台设好每月上限。
-- 一趟活设上限：最长时间、最多几轮、最多多少用量。到了就停，写明缺什么。
 
 **隐私**
 
 - 给模型的内容会发到 OpenAI。原始面板数据不发，只给算好的结果。用之前要让张老师、甲、乙都知道。
 - 私下的聊天和没公开的想法，只能进本人自己的会话，不能进别的 Bot 的任务单。
-- Codex 会把会话存在 `CODEX_HOME` 里，里面有原话。这个目录只有后端能读，“一键重来”时一起清掉。
+- Codex 会把会话存在 `CODEX_HOME` 里，里面有原话。这个目录只有后端能读。
+- **不要清空整个目录**，登录信息也在里面。“一键重来”时，对每个人的每个 Bot 调 `desk.forget_chat(bot, 谁)`。
+- `forget_chat` 会删掉会话文件和数据库里的记录，已经用真的 Codex 查过。数据库的底层文件里会残留一些字节，正常查不到，以后会被盖掉。没删成会报错，可以再点一次。
 
 ## 8. 代码在哪，怎么用
 
@@ -194,39 +196,79 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 | `backend/agents/codex.py` | 用 ACP 指挥 Codex |
 | `backend/agents/lock.py` | 把 Codex 关好 |
 | `backend/agents/keys.py`、`page.py` | 存 API key；网页填 key 的临时接口 |
-| `backend/agents/events.py` | 11 种事件，补齐和推送 |
+| `backend/agents/events.py` | 12 种事件，补齐和推送 |
+| `backend/agents/threads.py` | 给多线程的后端用的转接 |
+| `backend/agents/chats.py` | 私下聊天的会话编号，重启后接着聊、忘掉时都靠它 |
 | `backend/agents/replay.py` | 放录制 |
 | `backend/agents/prompts.py` | 给 Agent 看的话。Bot 的规矩直接用前端的 `soul.md`、`workflow.md` |
 | `backend/agents/check.py` | 用真的 Codex 检查一遍 |
 | `backend/tools/catalog.json`、`catalog.py` | 24 个工具的名字、归属、参数。和前端是同一份，测试会核对 |
 | `backend/tools/server.py` | 我们的 MCP 服务：通行证、权限、每次调用都记下来 |
 
-接一个工具，派一趟活：
+先跑一遍样例，不用登录，也不用联网。放的是仓库里带的一份录制。存成 `try.py` 放在仓库根目录，运行 `python try.py`：
 
 ```python
+import asyncio
 from backend.agents import Desk, Log, Order
-from backend.tools import Answer, Refused, Tools
+from backend.agents.check import example_tools
 
-log = Log(".run/events.jsonl")      # .run/ 不进仓库。也可以改成存 SQLite
-tools = Tools(log)
+async def main():
+    log = Log()
+    async with Desk(example_tools(log), log, "backend/recordings") as desk:
+        print(await desk.run(Order(run="r1", bot="write", who="jia", by="main", task="写初稿", paragraph=True, recording="example")))
+    for e in log.events:
+        print(e.seq, e.kind, e.sub or "")
 
-@tools.on("read_table")
-def read_table(p, table):           # p 是通行证：p.run 哪趟活、p.bot 哪个 Bot、p.who 替谁干活
-    if not db.may_see(p.who, table):
-        return Answer(None, waiting="乙")          # 还没批准，Agent 会停下
-    if not db.has(table):
-        raise Refused(f"没有 {table} 这张表")       # 原因会直接告诉 Agent
-    return Answer(db.refs(table), line="表 2，两个数", source="表 2")
-
-async with Desk(tools, log, "backend/recordings") as desk:
-    out = await desk.run(Order(
-        run="r12", bot="write", who="jia", by="main",
-        task="按甲的原话写一段结果解读……", line="按甲的原话写初稿",
-        paragraph=True, recording="v1"))
-    # out = {"ok": True, "line": "一句话结果", "segs": ["系数为", {"ref": "t2.b"}, ...], "missing": []}
+asyncio.run(main())
 ```
 
-别的动作：`desk.stop(run, 第几个, 谁)`、`desk.say(run, 第几个, 谁, 原话)`、`desk.go(run, 第几个, 谁)`、`desk.chat(bot, 谁, 一句话)`。
+接一个自己的工具。`db` 换成你们的数据库：
+
+```python
+from backend.tools import Answer, Refused, Tools
+
+tools = Tools(log)
+
+@tools.on("read_memory")
+def read_memory(p):
+    if p.private:                                   # 私下聊天：能给没公开的想法、私下的话、教 Bot 记的
+        return Answer(db.memory_of(p.who, p.bot))
+    return Answer(db.memory_for_everyone(p.bot))    # 公开的活：大家都看得到过程，只给大家都能看的
+
+@tools.on("read_table")
+def read_table(p, table):
+    if not db.has(table):
+        raise Refused(f"没有 {table} 这张表")          # 原因会直接告诉 Agent
+    if not db.approved(table, p.who):
+        return Answer(None, waiting="乙")             # 还没批准，Agent 会停下
+    return Answer(db.refs(table), line="表 2，三个数", source="表 2")
+```
+
+**`p.private` 一定要分清。** 甲私下聊天，和写作 Bot 替甲干公开的活，`p.who`、`p.bot` 一模一样，只有 `p.private` 不同。只按 `p.who` 判断，没公开的想法就会出现在大家都看得到的副聊天里。`p` 里还有 `p.run` 哪趟活、`p.sub` 第几个子 Agent。
+
+**工具返回的东西要写全**：出处、哪个模型、核对过没有。组长很较真，缺了它会一直退回，最后写“缺这一块”。`backend/agents/check.py` 里的 `example_tools` 是能照抄的样子。
+
+**接到多线程的后端**，比如 PR #11 的 `server.py`，用 `Threaded`。不要在每个请求里 `asyncio.run`，会时好时坏：
+
+```python
+from backend.agents import Threaded
+
+bridge = Threaded(lambda: Desk(tools, log, "backend/recordings", guard=越过锚点吗, check=引用都存在吗))
+
+bridge.start(order)                          # 派活，不等它做完
+bridge.call("say", "r12", 2, "yi", "只去掉头尾两年")
+for e in bridge.events(after=最后收到的序号):    # 给 /api/events 用，e 是 None 时发个心跳
+    ...
+```
+
+| 动作 | 说明 |
+| --- | --- |
+| `run(Order)` | 做一趟活。返回 `ok`、`line` 一句话结果、`segs` 正文、`missing` 没做成的几件、`waiting` 在等谁批准。没做成时 `segs` 是空的 |
+| `stop`、`go`、`say`（编号，第几个，谁） | 打断、接着做、插话。已经交活、已经结束的会抛 `Failed`，原因能直接给人看。`say` 被拒时返回原因 |
+| `chat(bot, 谁, 一句话)` | 私下聊天。返回空就用原来按关键词的回答 |
+| `forget_chat(bot, 谁)` | 忘掉这段聊天，没删成抛 `Failed` |
+
+每趟活用一个新编号，不能重复。
 
 | 环境变量 | 说明 |
 | --- | --- |
@@ -236,33 +278,44 @@ async with Desk(tools, log, "backend/recordings") as desk:
 | `SF_ACP_COMMAND` | 启动适配器的命令 |
 | `CODEX_API_KEY` | API key。也可以在网页上填，两个都有时用这个 |
 
-**录制**：真跑成功一次，`log.save("r12", "backend/recordings/v1.jsonl")` 就是一份。汇报前录一份最好的，断网也能演。
+**录制**：真跑成功一次，`log.save("r12", "backend/recordings/v1.jsonl")` 就是一份。仓库里现在只有一份样例，内容是编的，**汇报要用的要自己录**。存之前看一遍，里面有原话。
 
 ## 9. 你们要做什么
 
-1. **装好，登录一次**：
+1. **装好**。要 Python 3.11 以上（建议 3.12）和 Node：
 
    ```bash
-   python3 -m venv .venv && source .venv/bin/activate
+   python3.12 --version && node --version
+   python3.12 -m venv .venv && source .venv/bin/activate
    pip install -r backend/agents/requirements.txt
-   mkdir -p ~/.scienceflow/codex && CODEX_HOME=~/.scienceflow/codex codex login
-   python -m backend.agents.check
    ```
 
-   有 API key 的话，不用 `codex login`：运行 `python -m backend.agents.page`，在网页的“账号和成员”里用张老师的身份填。
+   让 Codex 能用，二选一：
+   - **有 API key**：运行 `python -m backend.agents.page`，再开前端，用张老师的身份在“账号和成员”里填。
+   - **用 ChatGPT 登录**：`npm install -g @openai/codex`，然后 `mkdir -p ~/.scienceflow/codex && CODEX_HOME=~/.scienceflow/codex codex login`。
+
+   然后检查一遍。第一次要下载适配器，会慢几分钟：
+
+   ```bash
+   python -m backend.agents.check
+   ```
 
    最后显示“全部通过”才往下走。升级任何一个包以后都要重跑。
 2. 把 PR #11 的后端接到新前端，见[架构与交接](ScienceFlow_架构与交接.md)第 6、8 节。
 3. **一个一个接工具**，先接写作 Bot 用的：`read_memory`、`search_skills`、`search_notes`、`read_table`。没接上的工具 Agent 看不到，所以可以接一个试一个。
-4. 给 `Desk` 两条检查：`guard`（插的话有没有越过锚点和红线）、`check`（正文里的引用存不存在，默认只查裸数字）。
-5. 后端收到“用这句试试”时调 `desk.run`，把 `log.follow` 接到 `GET /api/events` 推给前端。**推之前要按人过滤**：乙没批准回传的，甲不能看到结果。
+4. 给 `Desk` 两条检查：`guard`（插的话有没有越过锚点和红线）、`check`（正文里的引用存不存在）。都是有问题返回原因，没问题返回 `None`。裸数字框架一定会查，不用写在 `check` 里。
+5. 后端收到“用这句试试”时派活，把事件接到 `GET /api/events` 推给前端，见第 8 节的 `Threaded`。**推之前要按人过滤**：乙没批准回传的，甲不能看到结果。
 6. 谁能打断、插话，由后端先查：只有这个 Bot 的主人。
 7. 接统计 Bot 和批准，再接总管、检查、把关。检查 Bot 主要是代码，不一定要用模型。
 8. 私下聊天接 `desk.chat`。返回空就用原来按关键词的回答。
 
 时间不够就停在能用的那一步，后面的 Bot 继续用录制。**12 月 23 日晚上之后不再加功能。**
 
-**框架里还没有的**：用量上限（现在只有每轮最长时间和最多重做次数）；后端重启后从中间接着做整趟活。
+**框架里还没有的**：
+- 用量上限和用量记录。现在只有每轮最长时间和最多重做次数。
+- 子 Agent 中途问组长。需求第 16、22 条有这一项。
+- 后端重启后，从中间接着做整趟活。现在是标成“没做成”。
+- 批准以后在原来的会话里接着做。现在是另派一趟。
 
 ## 10. 怎么算做好
 
@@ -275,7 +328,7 @@ async with Desk(tools, log, "backend/recordings") as desk:
 - [ ] 乙没批准回传前，在甲能看到的每个地方都搜不到拐点的数字。
 - [ ] 用乙和张老师的身份，查不到甲的私人想法；给模型的任务单里也没有。
 - [ ] 中途关掉后端再开，没做完的要么接着做，要么写明没做成。
-- [ ] 拔掉网线，自动换成录制，界面上写明了。
+- [ ] 拔掉网线再派活，自动换成录制，界面上写明了。
 - [ ] 仓库、日志、报错里搜不到密钥和登录凭证。
 
 ## 资料

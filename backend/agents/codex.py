@@ -17,14 +17,25 @@ from acp.schema import (
 from . import keys, lock
 
 log_ = logging.getLogger(__name__)
+# 适配器会发额度、登录状态的通知，这个版本的 acp 包不认得，每条都打一大段报错。用不到，不记
+logging.getLogger("acp.connection").addFilter(lambda r: not str(r.msg).startswith("Unhandled error while handling notification"))
 COMMAND = "npx -y @agentclientprotocol/codex-acp@2.16.0"
 SERVER = "scienceflow"
 # Codex 自带的，只列出 MCP 里有哪些资料。我们的 MCP 没放资料，看了也是空的
 HARMLESS = {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
+# 声明这一项，删会话才是真删。不声明的话，适配器只是把它归档，原话还留在本机
+REALLY_DELETE = {"jetbrains": {"air": {"version": 1, "capabilities": ["sessionIndex"]}}}
 
 
 class NotReady(RuntimeError):
-    """Codex 用不了：没登录、没装、连不上。可以改放录制"""
+    """Codex 用不了。原因给人看，不带内部细节；细节在日志里。
+
+    broken：整个进程都不能用了（断开、没登录），要重新起。否则只是这一次没成。
+    """
+
+    def __init__(self, why: str, broken: bool = True):
+        super().__init__(why)
+        self.broken = broken
 
 
 @dataclass(frozen=True)
@@ -41,11 +52,14 @@ def _text(words: str) -> list:
 class Codex(Client):
     """用法：async with Codex(mcp_url) as codex"""
 
+    wait = 60                                      # 开会话最多等几秒
+
     def __init__(self, mcp_url: str, model: str | None = None, command: str | None = None, home: Path | None = None):
         self.mcp_url = mcp_url
         self.model = model or os.environ.get("SF_MODEL") or None
         self.command = shlex.split(command or os.environ.get("SF_ACP_COMMAND") or COMMAND)
         self.home = home
+        self.gone = asyncio.Event()                # 进程退出了
         self.strays: list[str] = []                # 它用过的、不是我们给的工具。正常应该是空的
         self._said: dict[str, list[str]] = {}
         self._mine: set[tuple[str, str]] = set()   # 正在用我们的工具的那几次，按（会话，编号）记
@@ -57,69 +71,83 @@ class Codex(Client):
         # 空文件夹：就算漏了哪个工具，也看不到项目
         self.cwd = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="sf-empty-"))
         try:
-            self.conn, self.process = await self._stack.enter_async_context(spawn_agent_process(
+            self.conn, process = await self._stack.enter_async_context(spawn_agent_process(
                 self, self.command[0], *self.command[1:], env=lock.env(home, self.model, self.key), cwd=self.cwd,
                 # 日志没人读会把管道堵死；默认一行最多 64 KB，长一点的结果就断了
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "limit": 32 * 1024 * 1024}))
-            # 不声明能读写文件、能开终端
-            await asyncio.wait_for(self.conn.initialize(PROTOCOL_VERSION, client_capabilities=ClientCapabilities()), 300)
+            self._watch = asyncio.create_task(self._wait(process))
+            # 不声明能读写文件、能开终端。第一次用要下载适配器，给足时间
+            await self._call(self.conn.initialize(PROTOCOL_VERSION, client_capabilities=ClientCapabilities(field_meta=REALLY_DELETE)), 300)
             if self.key:
-                await self.conn.authenticate(method_id="api-key")
+                await self._call(self.conn.authenticate(method_id="api-key"), 60)
         except BaseException as e:
-            await self._stack.aclose()
-            if isinstance(e, (OSError, RequestError, ConnectionError, TimeoutError)):
-                raise NotReady(f"Codex 没启动起来：{e}") from e
+            await self.__aexit__()
+            if isinstance(e, OSError):
+                raise NotReady("Codex 没启动起来，检查 Node 装好没有") from e
             raise
         return self
 
     async def __aexit__(self, *_):
+        self.gone.set()
         await self._stack.aclose()
 
-    # ---------- 给 crew 用的五个动作 ----------
+    async def _wait(self, process) -> None:
+        await process.wait()
+        self.gone.set()
+
+    async def _call(self, coming, limit: float | None = None):
+        """所有要等 Codex 的地方都走这里：不会无限等，报错不带内部细节"""
+        try:
+            return await asyncio.wait_for(coming, limit)
+        except TimeoutError as e:
+            raise NotReady("Codex 没反应") from e
+        except (RequestError, ConnectionError) as e:
+            why = str(e).replace(self.key, "（key）") if self.key else str(e)
+            if getattr(e, "code", None) == -32000:
+                log_.warning("Codex 还没登录。在“账号和成员”里填 key，或者运行：CODEX_HOME=%s codex login", self.home or lock.home())
+                raise NotReady("Codex 没登录") from None
+            broken = isinstance(e, ConnectionError) or self.gone.is_set()
+            log_.warning("Codex 出错：%s", why)
+            raise NotReady("Codex 断开了" if broken else "Codex 出错了", broken) from None
+
+    # ---------- 给 crew 用的动作 ----------
 
     async def open(self, instructions: str, token: str) -> str:
         """开一个会话，返回编号。编号要存下来，重启后靠它接着做"""
-        try:
-            s = await self.conn.new_session(cwd=self.cwd, **self._setup(instructions, token))
-        except (RequestError, ConnectionError) as e:
-            raise _not_ready(e) from e
+        s = await self._call(self.conn.new_session(cwd=self.cwd, **self._setup(instructions, token)), self.wait)
         lock.check_mode(s.modes)
         return s.session_id
 
     async def resume(self, session: str, instructions: str, token: str) -> None:
         """重启以后接着用原来的会话。身份和工具要重新带上"""
-        try:
-            s = await self.conn.resume_session(session_id=session, cwd=self.cwd, **self._setup(instructions, token))
-        except (RequestError, ConnectionError) as e:
-            raise _not_ready(e) from e
+        s = await self._call(self.conn.resume_session(session_id=session, cwd=self.cwd, **self._setup(instructions, token)), self.wait)
         lock.check_mode(s.modes)
 
     async def ask(self, session: str, words: str) -> Turn:
-        """说一轮，等它做完。同一个会话一次只能一轮"""
+        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管"""
         self._said[session] = [""]
         try:
-            done = await self.conn.prompt(session_id=session, prompt=_text(words))
-        except (RequestError, ConnectionError) as e:
-            raise _not_ready(e) from e
-        # 用工具之前说的是“我先去查……”，用完之后说的才是结果
-        said = [x.strip() for x in self._said.pop(session, []) if x.strip()]
+            done = await self._call(self.conn.prompt(session_id=session, prompt=_text(words)))
+        finally:
+            # 用工具之前说的是“我先去查……”，用完之后说的才是结果
+            said = [x.strip() for x in self._said.pop(session, []) if x.strip()]
         return Turn(done.stop_reason, said[-1] if said else "")
 
     async def stop(self, session: str) -> None:
         """打断。正在等的 ask 会返回 cancelled"""
-        await self.conn.cancel(session_id=session)
+        await self._call(self.conn.cancel(session_id=session), 10)
 
     async def say(self, session: str, words: str) -> bool:
         """没停的时候插话。返回 False 说明它刚好做完，这句话要当成新的一轮再说"""
         # 这个包会自动在前面加下划线，实际发出去的是 _session/steering
-        r = await self.conn.ext_method("session/steering", {
+        r = await self._call(self.conn.ext_method("session/steering", {
             "sessionId": session, "prompt": [{"type": "text", "text": words}],
-            "_meta": {"steering": {"idleBehavior": "promptRequired"}}})
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}}}), 5)
         return r.get("outcome") == "injected"
 
     async def forget(self, session: str) -> None:
         """删掉会话和它存在本机的记录"""
-        await self.conn.delete_session(session_id=session)
+        await self._call(self.conn.delete_session(session_id=session), 20)
 
     def _setup(self, instructions: str, token: str) -> dict:
         return dict(
@@ -166,9 +194,3 @@ def _which(call) -> tuple[str, str]:
     """哪个 MCP 的哪个工具"""
     raw = call.raw_input if isinstance(call.raw_input, dict) else {}
     return str(raw.get("server", "")), str(raw.get("tool", ""))
-
-
-def _not_ready(e: Exception) -> NotReady:
-    if getattr(e, "code", None) == -32000:
-        return NotReady(f"Codex 还没登录。在“账号和成员”里填 key，或者运行：CODEX_HOME={lock.home()} codex login")
-    return NotReady(f"Codex 出错了：{e}")

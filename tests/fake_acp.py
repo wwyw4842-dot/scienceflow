@@ -25,13 +25,26 @@ class Fake(Agent):
     async def new_session(self, cwd, mcp_servers=None, system_prompt=None, **_):
         if "no-login" in sys.argv:
             raise RequestError(-32000, "Authentication required")
+        if "hang" in sys.argv:
+            await asyncio.sleep(60)
         self.setup = {"cwd": os.listdir(cwd), "token": mcp_servers[0].headers[0].value, "prompt": system_prompt.content[0].text}
-        sid = f"s{len(self.stopped) + 1}"
+        sid = f"{os.getpid()}-{len(self.stopped) + 1}"
         self.stopped[sid], self.steered[sid] = asyncio.Event(), None
         modes = SessionModeState(current_mode_id=MODE, available_modes=[SessionMode(id=MODE, name=MODE)])
         return NewSessionResponse(session_id=sid, modes=modes)
 
+    async def authenticate(self, method_id, **_):
+        assert method_id == "api-key" and os.environ["CODEX_API_KEY"]
+
+    async def delete_session(self, session_id, **_):
+        if "busy" in sys.argv:
+            raise RequestError(-32603, "busy")
+        with open(os.path.join(os.environ["CODEX_HOME"], "deleted"), "a") as f:
+            f.write(session_id + "\n")
+
     async def resume_session(self, session_id, cwd, **_):
+        if "no-resume" in sys.argv:
+            raise RequestError(-32002, "not found")
         self.stopped[session_id], self.steered[session_id] = asyncio.Event(), None
         return ResumeSessionResponse(modes=SessionModeState(current_mode_id=MODE, available_modes=[]))
 
@@ -59,6 +72,8 @@ class Fake(Agent):
     async def act(self, sid, words):
         if words == "die":
             os._exit(3)
+        if "oops" in words:
+            raise RequestError(-32603, f"upstream said no to {os.environ.get('CODEX_API_KEY')} in /Users/someone")
         if words == "env":
             return await self.say(sid, json.dumps({k: v for k, v in os.environ.items()} | {"SETUP": self.setup}))
         if words == "big":

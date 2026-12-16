@@ -2,5 +2,6 @@
 from .crew import Failed, Order
 from .desk import Desk
 from .events import Event, Log
+from .threads import Threaded
 
-__all__ = ["Desk", "Event", "Failed", "Log", "Order"]
+__all__ = ["Desk", "Event", "Failed", "Log", "Order", "Threaded"]

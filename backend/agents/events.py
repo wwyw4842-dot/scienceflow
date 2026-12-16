@@ -10,7 +10,7 @@ from pathlib import Path
 
 KINDS = frozenset((
     "start", "plan", "spawn",          # 开始、定下安排、派出
-    "step",                            # 用了一次工具
+    "use", "step",                     # 开始用一个工具、用完了。两条的 data.id 相同
     "failed", "handin", "accept",      # 没做成、交活、验收
     "stop", "say", "go",               # 人打断、插话、让它接着做
     "end",                             # 结束。data.ok 说做成没有
@@ -79,8 +79,11 @@ class Log:
         return list(open_)
 
     def save(self, run: str, path: Path | str) -> None:
-        """把一趟活存成录制，给 replay.py 放"""
-        Path(path).write_text("".join(json.dumps(asdict(e), ensure_ascii=False) + "\n" for e in self.of(run)), encoding="utf8")
+        """把一趟活存成录制，给 replay.py 放。同一个编号跑过几次的，只存最后一次"""
+        events = self.of(run)
+        last = max((i for i, e in enumerate(events) if e.kind == "start"), default=0)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("".join(json.dumps(asdict(e), ensure_ascii=False) + "\n" for e in events[last:]), encoding="utf8")
 
 
 def load(path: Path | str) -> list[Event]:

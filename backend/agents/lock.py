@@ -23,9 +23,12 @@ class Unsafe(RuntimeError):
 def home() -> Path:
     """Codex 专用目录。不能用个人的 ~/.codex：里面的插件、MCP、规则文件会一起被带进来"""
     path = Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
-    if path == Path("~/.codex").expanduser().resolve():
+    mine = Path("~/.codex").expanduser().resolve()
+    # macOS 上大小写不同也是同一个目录，所以不能只比名字
+    if path == mine or (path.exists() and mine.exists() and path.samefile(mine)):
         raise Unsafe("SF_CODEX_HOME 不能是个人的 ~/.codex")
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.mkdir(exist_ok=True, mode=0o700)
     path.chmod(0o700)
     return path
 

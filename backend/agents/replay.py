@@ -3,76 +3,101 @@
 一份录制就是一趟真跑过的活的全部事件，用 Log.save 存下来。
 """
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .crew import Failed, Order
+from .crew import Failed, Order, ended
 from .events import Event, Log, load
 
 
+@dataclass
+class _Show:
+    on: set[int] = field(default_factory=set)        # 派出去了、还没交活的
+    stopped: set[int] = field(default_factory=set)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class Replay:
-    def __init__(self, folder: Path | str, log: Log, pace: float = 0.25):
-        self.folder, self.log, self.pace = Path(folder), log, pace
-        self._stopped: dict[str, set[int]] = {}
-        self._wake = asyncio.Event()
+    def __init__(self, folder: Path | str, log: Log, pace: float = 0.25, guard: Callable[[str], str | None] = lambda words: None):
+        self.folder, self.log, self.pace, self.guard = Path(folder), log, pace, guard
+        self._shows: dict[str, _Show] = {}
 
     async def run(self, o: Order, started: bool = False) -> dict:
         """started：外面已经记过“开始”，比如真跑失败换过来的"""
         if not started:
-            self.log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or o.task, recorded=True)
+            self.log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or "接到一趟活", recorded=True)
         path = self.folder / f"{o.recording}.jsonl"
         if not o.recording or not path.is_file():
-            out = {"ok": False, "line": "没有录制过这一段，现在也连不上 Codex"}
+            out = ended(False, "没有录制过这一段，现在也连不上 Codex")
             self.log.add(o.run, "end", **out)
             return out
-        self._stopped[o.run] = set()
-        held: list[Event] = []
-        out: dict = {}
+        show = self._shows[o.run] = _Show()
         try:
-            for e in load(path):
-                if e.kind in ("start", "stop", "say", "go"):   # 录的时候谁插过话，不跟着放
-                    continue
-                await asyncio.sleep(self.pace)
-                if e.sub is None or e.kind == "accept":
-                    while self._stopped[o.run]:                # 组长要等停着的那个
-                        await self._woken()
-                    held = [x for x in held if not self._emit(o.run, x)]
-                elif e.sub in self._stopped[o.run]:
-                    held.append(e)                             # 这一个停着，别的照做
-                    continue
-                else:
-                    held = [x for x in held if x.sub != e.sub or not self._emit(o.run, x)]
-                self._emit(o.run, e)
-                if e.kind == "end":
-                    out = e.data
+            return await self._play(o.run, show, load(path))
+        except BaseException as e:
+            self.log.add(o.run, "end", **ended(False, "被取消了" if isinstance(e, asyncio.CancelledError) else "后端出错了"))
+            raise
         finally:
-            del self._stopped[o.run]
+            del self._shows[o.run]
+
+    async def _play(self, run: str, show: _Show, events: list[Event]) -> dict:
+        held: list[Event] = []
+        for e in events:
+            if e.kind in ("start", "stop", "say", "go"):   # 录的时候谁插过话，不跟着放
+                continue
+            await asyncio.sleep(self.pace)
+            if e.sub is None or e.kind == "accept":
+                while show.stopped:                        # 组长要等停着的那个
+                    show.wake.clear()
+                    await show.wake.wait()
+                ready, held = held, []
+            elif e.sub in show.stopped:
+                held.append(e)                             # 这一个停着，别的照做
+                continue
+            else:
+                ready, held = [x for x in held if x.sub == e.sub], [x for x in held if x.sub != e.sub]
+            for x in (*ready, e):
+                self._emit(run, show, x)
+            if e.kind == "end":
+                return {**ended(False, ""), **e.data, "recorded": True}
+        out = ended(False, "这份录制不完整")
+        self.log.add(run, "end", **out)
         return out
 
-    def _emit(self, run: str, e: Event) -> bool:
+    def _emit(self, run: str, show: _Show, e: Event) -> None:
+        if e.kind == "spawn" or (e.kind == "accept" and not e.data.get("ok")):
+            show.on.add(e.sub)
+        elif e.kind in ("handin", "failed"):
+            show.on.discard(e.sub)
         self.log.add(run, e.kind, e.sub, **{**e.data, "recorded": True})
-        return True
-
-    async def _woken(self) -> None:
-        self._wake.clear()
-        await self._wake.wait()
 
     async def stop(self, run: str, n: int, who: str) -> None:
-        self._live(run).add(n)
-        self.log.add(run, "stop", n, who=who)
+        show = self._live(run, n)
+        if n not in show.stopped:
+            show.stopped.add(n)
+            self.log.add(run, "stop", n, who=who)
 
     async def go(self, run: str, n: int, who: str) -> None:
-        self._live(run).discard(n)
-        self.log.add(run, "go", n, who=who)
-        self._wake.set()
+        show = self._live(run, n)
+        if n in show.stopped:
+            show.stopped.discard(n)
+            self.log.add(run, "go", n, who=who)
+            show.wake.set()
 
     async def say(self, run: str, n: int, who: str, words: str) -> str | None:
         """话会留下，但结果是录好的，不会变"""
-        self._live(run).discard(n)
-        self.log.add(run, "say", n, who=who, words=words, recorded=True)
-        self._wake.set()
-        return None
+        show = self._live(run, n)
+        why = self.guard(words)
+        self.log.add(run, "say", n, who=who, words=words, recorded=True, **({"refused": why} if why else {}))
+        if not why:
+            show.stopped.discard(n)
+            show.wake.set()
+        return why
 
-    def _live(self, run: str) -> set[int]:
-        if run not in self._stopped:
+    def _live(self, run: str, n: int) -> _Show:
+        if not (show := self._shows.get(run)):
             raise Failed("这趟活已经过去了，只能看")
-        return self._stopped[run]
+        if n not in show.on:
+            raise Failed("它已经交活了")
+        return show

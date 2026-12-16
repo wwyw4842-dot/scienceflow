@@ -5,6 +5,7 @@
 """
 import asyncio
 import contextlib
+import inspect
 import json
 import secrets
 import socket
@@ -19,7 +20,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
-from .catalog import HAND_IN, INPUTS, MCP_OF
+from .catalog import HAND_IN, INPUTS, MCP_OF, WRITES
 
 if TYPE_CHECKING:
     from ..agents.events import Log
@@ -29,10 +30,12 @@ if TYPE_CHECKING:
 class Pass:
     run: str
     bot: str
-    who: str                           # 替谁干活：pi / jia / yi。给什么内容要按这个人能看的来
+    who: str                           # 替谁干活：pi / jia / yi
     tools: frozenset
     sub: int | None = None
-    private: bool = False              # 私下聊天时用的，不记进大家都看得到的事件
+    # 私下聊天时才是 True。没公开的想法、私下的话、教 Bot 记的，只有这时能给。
+    # 公开的活大家都看得到过程，就算替本人干，也只能给大家都能看的
+    private: bool = False
 
 
 @dataclass
@@ -55,11 +58,15 @@ Handler = Callable[..., Awaitable[Answer] | Answer]
 class Tools:
     log: "Log"
     handlers: dict[str, Handler] = field(default_factory=dict)
+    # 组长交东西的三个工具归哪一趟活收，由 crew 登记
+    receivers: dict[str, dict[str, Handler]] = field(default_factory=dict)
+    waiting: dict[str, str] = field(default_factory=dict)     # 哪趟活在等谁批准
     _passes: dict[str, Pass] = field(default_factory=dict)
+    _count: int = 0
 
     def on(self, name: str):
         """接上一个工具：`@tools.on("read_table")`，函数第一个参数是通行证，其余是 catalog.py 里写的参数"""
-        if name not in INPUTS:
+        if name not in INPUTS or name in HAND_IN:
             raise ValueError(f"清单里没有这个工具：{name}")
 
         def put(fn: Handler) -> Handler:
@@ -81,31 +88,45 @@ class Tools:
 
     def visible(self, p: Pass) -> list[str]:
         """能用，而且已经接上的"""
-        return [t for t in INPUTS if t in p.tools and t in self.handlers]
+        return [t for t in INPUTS if t in p.tools and self._handler(p, t)]
+
+    def _handler(self, p: Pass, name: str) -> Handler | None:
+        return self.receivers.get(p.run, {}).get(name) if name in HAND_IN else self.handlers.get(name)
 
     async def call(self, p: Pass, name: str, args: dict) -> tuple[str, bool]:
         """返回给 Agent 的话，和成没成"""
         start = perf_counter()
+        self._count += 1
+        show = name not in HAND_IN and not p.private          # 组长交东西由 crew 自己记；私下聊天不记
+        # 写进去、发出去的正文不记：教 Bot 记的、还没批准的消息，不能从过程里漏出来
+        seen_args = {k: v for k, v in args.items() if k in ("to", "who")} if name in WRITES else args
+        about = dict(id=self._count, tool=name, mcp=MCP_OF.get(name, ""), args=seen_args)
+        if show:
+            self.log.add(p.run, "use", p.sub, **about)
         try:
             if name not in p.tools:
                 raise Refused("这个 Bot 不能用这个工具")
-            if name not in self.handlers:
+            if not (handler := self._handler(p, name)):
                 raise Refused("这个工具还没接上")
             if bad := jsonschema.Draft202012Validator(INPUTS[name][1]).iter_errors(args):
                 for e in bad:
                     raise Refused(f"参数不对，{'.'.join(map(str, e.absolute_path)) or '整体'}：{e.message}")
-            out = self.handlers[name](p, **args)
-            answer = await out if asyncio.iscoroutine(out) else out
+            if inspect.iscoroutinefunction(handler):
+                answer = await handler(p, **args)
+            elif name in HAND_IN:
+                answer = handler(p, **args)
+            else:                                              # 普通函数放到线程里，跑回归这种慢活不会卡住别人
+                answer = await asyncio.to_thread(handler, p, **args)
+            if answer.waiting and not p.private:
+                self.waiting[p.run] = answer.waiting
             ok, text = True, f"等{answer.waiting}批准。这一轮到此为止，不要再试。" if answer.waiting else _text(answer.got)
             seen = dict(line=answer.line, source=answer.source, **({"waiting": answer.waiting} if answer.waiting else {}))
         except Refused as e:
             ok, text, seen = False, str(e), dict(line=str(e))
         except Exception as e:  # 工具自己坏了：告诉 Agent 没成，但不把内部细节给它
             ok, text, seen = False, "这个工具出错了，没有结果", dict(line=f"出错：{type(e).__name__}")
-        # 组长交安排、验收、正文，由 crew 自己记，不算用工具
-        if name not in HAND_IN and not p.private:
-            self.log.add(p.run, "step", p.sub, tool=name, mcp=MCP_OF.get(name, ""), args=args, ok=ok,
-                         ms=round((perf_counter() - start) * 1000), **seen)
+        if show:
+            self.log.add(p.run, "step", p.sub, **about, ok=ok, ms=round((perf_counter() - start) * 1000), **seen)
         return text, ok
 
 
@@ -144,7 +165,7 @@ async def serve(tools: Tools, port: int = 0):
         app = Server("scienceflow", on_list_tools=list_tools, on_call_tool=call_tool).streamable_http_app(
             stateless_http=True, json_response=True,
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[]))
-        web = uvicorn.Server(uvicorn.Config(gate(app), log_level="warning", lifespan="on"))
+        web = uvicorn.Server(uvicorn.Config(gate(app), log_level="warning", lifespan="on", timeout_graceful_shutdown=3))
         task = asyncio.create_task(web.serve(sockets=[s]))
         try:
             while not web.started:
