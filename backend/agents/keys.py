@@ -56,7 +56,7 @@ async def save(key: str) -> dict:
     ok = await asyncio.to_thread(_try, key)
     if ok is False:
         raise BadKey("OpenAI 说这个 key 不对，或者已经停用")
-    _write({"key": key, "at": datetime.now(timezone.utc).isoformat()})
+    lock.write(_file(), json.dumps({"key": key, "at": datetime.now(timezone.utc).isoformat()}))
     return {**status(), "checked": ok is True}
 
 
@@ -70,16 +70,6 @@ def drop() -> dict:
     except (OSError, ValueError, AttributeError):
         pass
     return status()
-
-
-def _write(data: dict) -> None:
-    """先写到旁边再换过去，中途断电也不会留下半个文件。从一开始就只有自己能读"""
-    path = _file()
-    tmp = path.with_suffix(".tmp")
-    tmp.unlink(missing_ok=True)
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf8") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
 
 
 def _try(key: str) -> bool | None:

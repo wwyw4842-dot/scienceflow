@@ -43,7 +43,7 @@ def example_tools(log: Log) -> Tools:
 
     @tools.on("read_table")
     def read_table(p: Pass, table: str) -> Answer:
-        # 出处、哪个模型、核对过没有，都要写全。缺了，组长会一直退回
+        # 出处、哪个模型、核对过没有，都要写全。缺了，组长会让它重查
         return Answer({
             "表": "表 2，基准面板回归，只有一个模型：企业和年份双向固定效应，标准误按企业聚类",
             "状态": "统计 Bot 用两套算法核对过，结果一致，可以用",
@@ -136,17 +136,20 @@ async def remembers(url: str, session: str, token: str, say: Report) -> None:
 
 async def whole(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     crew = Crew(codex, tools, log)
-    out = await crew.run(Order("check-run", "write", "jia", "main", paragraph=True, line="写一段结果解读",
-                               task="写一段两句话的结果解读：数字经济指数的系数是多少、显不显著。规范、文献、统计表互不影响，分头去查。"))
-    kinds = [e.kind for e in log.of("check-run")]
-    say("一趟活从安排走到交正文", out["ok"], out["line"])
-    say("派了子 Agent，每个都交活、验收", kinds.count("spawn") >= 2 and kinds.count("handin") >= kinds.count("spawn") <= kinds.count("accept"), str(kinds))
-    say("正文里的数字都是引用", any(isinstance(s, dict) for s in out.get("segs") or []), str(out.get("segs")))
+    out = await crew.run(Order("check-run", "main", "jia", "jia", line="写一段结果解读",
+                               task="让写作 Bot 写一段两句话的结果解读：数字经济指数的系数是多少、显不显著。规范、文献、统计表互不影响，让它分头去查。"))
+    events = [e for e in log.events if e.run.startswith("check-run")]
+    write = next((e.data["child"] for e in events if e.kind == "spawn" and e.data.get("bot") == "write"), "")
+    kinds = [e.kind for e in log.of(write)]
+    end = next((e.data for e in log.of(write) if e.kind == "end"), {})
+    say("总管一轮做到底，自己交给了写作 Bot", out["ok"] and bool(write), out["line"])
+    say("写作 Bot 派了子 Agent，都收回来了", kinds.count("spawn") >= 2 and kinds.count("handin") >= 2 and not end.get("missing"), str(kinds))
+    say("正文里的数字都是引用", any(isinstance(s, dict) for s in end.get("segs") or []) and not end.get("warn"), str(end.get("segs")))
     for session in crew.sessions.values():
         await codex.forget(session)
-    say("没公开的想法没有进公开的活", "融资约束" not in str(log.of("check-run")))
-    for e in log.of("check-run"):
-        print(f"    {e.kind:8}{'' if e.sub is None else e.sub}  {e.data.get('line') or e.data.get('name') or e.data.get('why') or e.data.get('text', '')}"[:110].replace("\n", " "))
+    say("没公开的想法没有进公开的活", "融资约束" not in str(events))
+    for e in events:
+        print(f"    {e.run.removeprefix('check-run'):6}{e.kind:8}{'' if e.sub is None else e.sub}  {e.data.get('line') or e.data.get('name') or e.data.get('why') or e.data.get('text', '')}"[:110].replace("\n", " "))
 
 
 def _left(home: Path, word: str, since: float) -> tuple[list[str], list[str]]:
@@ -181,12 +184,12 @@ def _in_db(db: Path, word: str) -> bool:
 
 async def private(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     home, since, word = codex.home or lock.home(), time.time() - 5, f"暗号{secrets.token_hex(6)}"
-    before = len(log.events)
+    before = len(log.since())
     with tempfile.TemporaryDirectory(prefix="sf-chats-") as d:
         crew = Crew(codex, tools, log, chats=Chats(Path(d) / "chats.json"))
         text = await crew.chat("write", "jia", f"{word}。调用 read_memory 看看，我有什么没公开的想法？一句话回答，不要重复前面那个暗号。")
         say("能私下聊天，看得到自己没公开的想法", "融资" in text, text[:100])
-        say("私下聊天不记进大家看得到的过程", len(log.events) == before)
+        say("私下聊天不记进大家看得到的过程", len(log.since()) == before)
         say("（先确认）聊天记录确实存在本机", bool(_left(home, word, since)[0]))
         await crew.forget_chat("write", "jia")
         await asyncio.sleep(2)

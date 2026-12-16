@@ -39,20 +39,17 @@ class Threaded:
             raise ValueError(f"没有这个动作：{name}")
         return self._do(getattr(self.desk, name)(*args)).result()
 
-    def events(self, after: int = 0, quiet: float = 15) -> Iterator[Event | None]:
-        """先补齐 after 后面的，再一条一条等新的。安静太久给一个 None，用来发心跳，顺便发现对方断了没有"""
+    def events(self, who: str, after: int = 0, quiet: float = 15) -> Iterator[Event | None]:
+        """who 能看的：先补齐 after 后面的，再一条一条等新的。安静太久给一个 None，用来发心跳，顺便发现对方断了没有"""
         box: queue.Queue = queue.Queue()
 
         async def pour() -> None:
-            async for e in self.desk.log.follow(after):
+            async for e in self.desk.log.follow(after, who, quiet):
                 box.put(e)
         pouring = self._do(pour())
         try:
             while True:
-                try:
-                    yield box.get(timeout=quiet)
-                except queue.Empty:
-                    yield None
+                yield box.get()
         finally:
             pouring.cancel()
 

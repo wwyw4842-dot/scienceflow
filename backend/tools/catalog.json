@@ -6,14 +6,26 @@
     "stats": { "name": "统计计算", "tools": ["probe_fields", "run_regression", "sasabuchi_test", "fieller_interval", "recompute", "compare_results"] },
     "tables": { "name": "结果表", "tools": ["read_table", "trace_numbers", "save_table"] },
     "checks": { "name": "正文检查", "tools": ["check_claims", "check_units", "check_words", "check_ready"] },
-    "messages": { "name": "消息", "tools": ["draft_handoff", "send_message", "ask_person"] }
+    "messages": { "name": "消息", "tools": ["draft_handoff", "send_message", "ask_person"] },
+    "toolbox": { "name": "工具箱", "tools": ["save_skill", "add_mcp", "add_plugin"] }
   },
-  "writes": ["remember", "save_table", "send_message", "ask_person"],
+  "writes": ["remember", "save_table", "send_message", "ask_person", "save_skill", "add_mcp", "add_plugin"],
   "bots": {
-    "main": ["memory", "messages"],
-    "write": ["memory", "norms", "notes", "tables"],
-    "stat": ["memory", "norms", "stats", "tables", "messages"],
-    "check": ["memory", "tables", "checks"],
-    "gate": ["memory", "messages"]
+    "main": ["memory", "messages", "toolbox"],
+    "write": ["memory", "norms", "notes", "tables", "toolbox"],
+    "stat": ["memory", "norms", "stats", "tables", "messages", "toolbox"],
+    "check": ["memory", "tables", "checks", "toolbox"],
+    "gate": ["memory", "messages", "toolbox"]
+  },
+  "built_in": ["start_work", "dispatch", "collect", "merge_results", "write_paragraph"],
+  "about": {
+    "start_work": { "name": "开工", "does": "从聊天里派一趟活，后台做，马上返回编号。做完结果会回到这段聊天" },
+    "dispatch": { "name": "派活", "does": "派出几件活，马上返回编号，同时做。随时能派，能派多次。总管还能交给别的 Bot" },
+    "collect": { "name": "收活", "does": "看谁交了。有人交就返回，没人交最多等 50 秒" },
+    "merge_results": { "name": "合并结果", "does": "记下哪几份能用、哪份不能用、为什么。可以不调" },
+    "write_paragraph": { "name": "写正文", "does": "交一稿正文。每交一次另存一稿，旧的留着。有问题只提醒，照样收下" },
+    "save_skill": { "name": "存技能", "does": "把一套做法写成技能，当场入库，下一轮就能用。同名的要改，用 replace 存新版" },
+    "add_mcp": { "name": "接 MCP", "does": "接一个外面的 MCP，登记好，下一轮就能用" },
+    "add_plugin": { "name": "装插件", "does": "装一个 Codex 插件，登记好，新的活就能用" }
   }
 }
