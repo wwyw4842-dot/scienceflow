@@ -24,7 +24,7 @@
 - [ScienceFlow UI 功能设计说明（v3 定稿，供 UI 设计师）](docs/ScienceFlow_UI功能设计说明_v3定稿_供UI设计师.md)
 - [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
 - [ScienceFlow 架构与交接](docs/ScienceFlow_架构与交接.md)：先看这份。整体怎么搭、研究地图是什么、要接哪些接口、MCP 和技能怎么找
-- [ScienceFlow Agent 桥接方案](docs/ScienceFlow_Agent桥接方案.md)：怎么用开源的 Codex 让五个 Bot 真的动起来
+- [ScienceFlow Agent 桥接方案](docs/ScienceFlow_Agent桥接方案.md)：后端怎么用开放协议 ACP 指挥 Codex，让五个 Bot 真的动起来
 - [ScienceFlow 后端功能需求（给队员）](docs/ScienceFlow_后端功能需求_给队员.md)
 
 ## 前端
