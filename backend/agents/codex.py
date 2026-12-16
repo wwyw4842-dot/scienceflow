@@ -14,7 +14,7 @@ from acp.schema import (
     RequestPermissionResponse, SystemPrompt, TextContentBlock, ToolCallStart,
 )
 
-from . import lock
+from . import keys, lock
 
 log_ = logging.getLogger(__name__)
 COMMAND = "npx -y @agentclientprotocol/codex-acp@2.16.0"
@@ -53,16 +53,17 @@ class Codex(Client):
 
     async def __aenter__(self):
         home = self.home or lock.home()
+        self.key = keys.current()
         # 空文件夹：就算漏了哪个工具，也看不到项目
         self.cwd = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="sf-empty-"))
         try:
             self.conn, self.process = await self._stack.enter_async_context(spawn_agent_process(
-                self, self.command[0], *self.command[1:], env=lock.env(home, self.model), cwd=self.cwd,
+                self, self.command[0], *self.command[1:], env=lock.env(home, self.model, self.key), cwd=self.cwd,
                 # 日志没人读会把管道堵死；默认一行最多 64 KB，长一点的结果就断了
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "limit": 32 * 1024 * 1024}))
             # 不声明能读写文件、能开终端
             await asyncio.wait_for(self.conn.initialize(PROTOCOL_VERSION, client_capabilities=ClientCapabilities()), 300)
-            if os.environ.get("CODEX_API_KEY"):
+            if self.key:
                 await self.conn.authenticate(method_id="api-key")
         except BaseException as e:
             await self._stack.aclose()
@@ -169,5 +170,5 @@ def _which(call) -> tuple[str, str]:
 
 def _not_ready(e: Exception) -> NotReady:
     if getattr(e, "code", None) == -32000:
-        return NotReady(f"Codex 还没登录。先运行：CODEX_HOME={lock.home()} codex login")
+        return NotReady(f"Codex 还没登录。在“账号和成员”里填 key，或者运行：CODEX_HOME={lock.home()} codex login")
     return NotReady(f"Codex 出错了：{e}")

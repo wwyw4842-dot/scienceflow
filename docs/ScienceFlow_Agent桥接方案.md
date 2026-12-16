@@ -176,7 +176,7 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 - 每个人在自己电脑上开发，可以用自己的 ChatGPT 登录。
 - 三个人共用一个后端时用 API key，按用量收费。官方建议程序调用用 API key，也写明不要在公开环境里开放 Codex。
 - **ACP 只管怎么说话，不管账号规则。** 能不能用订阅账号、能不能共用，仍然看各家自己的条款。换别的 Agent 时要重新看一遍。
-- 密钥只放环境变量，不进仓库、日志和报错。在 OpenAI 后台设好每月上限。
+- 密钥只放环境变量，或者在网页上填，存在 `~/.scienceflow/`。不进仓库、日志和报错。在 OpenAI 后台设好每月上限。
 - 一趟活设上限：最长时间、最多几轮、最多多少用量。到了就停，写明缺什么。
 
 **隐私**
@@ -193,6 +193,7 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 | `backend/agents/crew.py` | 一趟活怎么走：安排、派出、验收、收尾 |
 | `backend/agents/codex.py` | 用 ACP 指挥 Codex |
 | `backend/agents/lock.py` | 把 Codex 关好 |
+| `backend/agents/keys.py`、`page.py` | 存 API key；网页填 key 的临时接口 |
 | `backend/agents/events.py` | 11 种事件，补齐和推送 |
 | `backend/agents/replay.py` | 放录制 |
 | `backend/agents/prompts.py` | 给 Agent 看的话。Bot 的规矩直接用前端的 `soul.md`、`workflow.md` |
@@ -233,7 +234,7 @@ async with Desk(tools, log, "backend/recordings") as desk:
 | `SF_MODEL` | 用哪个模型，不填就用 Codex 的默认 |
 | `SF_CODEX_HOME` | Codex 专用目录 |
 | `SF_ACP_COMMAND` | 启动适配器的命令 |
-| `CODEX_API_KEY` | 用 API key 时填 |
+| `CODEX_API_KEY` | API key。也可以在网页上填，两个都有时用这个 |
 
 **录制**：真跑成功一次，`log.save("r12", "backend/recordings/v1.jsonl")` 就是一份。汇报前录一份最好的，断网也能演。
 
@@ -247,6 +248,8 @@ async with Desk(tools, log, "backend/recordings") as desk:
    mkdir -p ~/.scienceflow/codex && CODEX_HOME=~/.scienceflow/codex codex login
    python -m backend.agents.check
    ```
+
+   有 API key 的话，不用 `codex login`：运行 `python -m backend.agents.page`，在网页的“账号和成员”里用张老师的身份填。
 
    最后显示“全部通过”才往下走。升级任何一个包以后都要重跑。
 2. 把 PR #11 的后端接到新前端，见[架构与交接](ScienceFlow_架构与交接.md)第 6、8 节。

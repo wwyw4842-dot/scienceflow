@@ -42,9 +42,11 @@ def config(model: str | None = None) -> dict:
     }
 
 
-def env(codex_home: Path, model: str | None = None) -> dict[str, str]:
+def env(codex_home: Path, model: str | None = None, key: str | None = None) -> dict[str, str]:
     """给适配器的环境变量。只给用得到的，后端自己的密钥不往下传"""
-    keep = {k: os.environ[k] for k in ("PATH", "HOME", "CODEX_API_KEY", "HTTPS_PROXY", "NO_PROXY") if os.environ.get(k)}
+    keep = {k: os.environ[k] for k in ("PATH", "HOME", "HTTPS_PROXY", "NO_PROXY") if os.environ.get(k)}
+    if key:
+        keep["CODEX_API_KEY"] = key
     return {**keep, "CODEX_HOME": str(codex_home), "CODEX_CONFIG": json.dumps(config(model)), "INITIAL_AGENT_MODE": MODE, "NO_BROWSER": "1"}
 
 
