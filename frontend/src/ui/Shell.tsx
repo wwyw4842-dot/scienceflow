@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { BOTS, BOT_IDS } from '../domain/bots'
+import { BOTS, BOT_IDS, spaced } from '../domain/bots'
 import { MEMBERS, PROJECT, ROLES } from '../domain/copy'
 import { unreadTotal } from '../domain/feed'
 import { botLine } from '../domain/runs'
@@ -9,7 +9,52 @@ import type { BotId } from '../domain/types'
 import { DataPicker, Result } from '../screens/Result'
 import { useStore, type Panel } from '../store'
 import { Icon, type IconName } from './Icon'
+import { LiveBar } from './Live'
+import { subHref, useSubs } from './Subs'
 import { Avatar, useModal } from './bits'
+
+const KEEP = 4
+/** 一个 Bot：点名字进主聊天；派过子 Agent 的，下面能展开副聊天 */
+function BotRow({ b }: { b: BotId }) {
+  const { s, role, route, job } = useStore()
+  const turn = nextStep(s)
+  const subs = useSubs(b)
+  const here = route.page === 'bot' && (route.id ?? 'main') === b
+  const sub = here && route.sub?.startsWith('sub-') ? route.sub.slice(4) : null
+  const busy = subs.some((x) => job?.runs.includes(x.run))
+  // 正在看它就展开；它派活时自动弹出来，做完也留着。自己点过箭头，以自己点的为准
+  const [mine, setMine] = useState<boolean | null>(null)
+  const [all, setAll] = useState(false)
+  useEffect(() => { if (busy) setMine(true) }, [busy])
+  const open = subs.length > 0 && (mine ?? here)
+  const line = b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
+  const shown = all ? subs : subs.slice(0, Math.max(KEEP, subs.findIndex((x) => x.key === sub) + 1))
+  return (
+    <div className="bot-w">
+      <div className={here && !sub ? 'bot-l on' : 'bot-l'}>
+        <a href={`#/bot/${b}`} className="bot-row" aria-current={here && !sub ? 'page' : undefined} title={BOTS[b].name}>
+          <Avatar who={b} />
+          <span className="bot-b"><b>{BOTS[b].name}{BOTS[b].owner && BOTS[b].owner !== role && <i>{MEMBERS[BOTS[b].owner!].name}的</i>}</b><span>{line.text}</span></span>
+          {(line.tone === 'ask' || line.tone === 'warn') && <span className="pip" title="需要留意" />}
+          {line.tone === 'run' && <span className="spin sm" title="进行中" />}
+        </a>
+        {subs.length > 0 && <button className="chev" aria-label={`${open ? '收起' : '展开'}${spaced(BOTS[b].name)}的副聊天`} aria-expanded={open} onClick={() => setMine(!open)}><Icon name="down" small /></button>}
+      </div>
+      {open && (
+        <ul className="subs" aria-label={`${spaced(BOTS[b].name)}的聊天`}>
+          <li><a href={`#/bot/${b}`} className={here && !sub ? 'on' : ''}><Icon name="home" small /><span>主聊天</span></a></li>
+          {shown.map((x) => (
+            <li key={x.key}><a href={subHref(x)} className={x.key === sub ? 'on' : ''} aria-current={x.key === sub ? 'page' : undefined} title={`子 Agent ${x.n}：${x.name}，为了“${x.run.task}”`}>
+              {x.state === 'run' ? <span className="spin sm" /> : <i className={x.state}>{x.state === 'done' ? '✓' : '·'}</i>}<span>{x.name}</span><time>{x.state === 'run' ? '正在做' : x.state === 'wait' ? '等着' : x.run.at.split(' ')[0]}</time>
+            </a></li>
+          ))}
+          {subs.length > shown.length && <li><button onClick={() => setAll(true)}>更早的 {subs.length - shown.length} 个</button></li>}
+          {all && subs.length > KEEP && <li><button onClick={() => setAll(false)}>收起更早的</button></li>}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const box = useRef<HTMLElement>(null)
@@ -24,25 +69,12 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
     { page: 'library', icon: 'book', text: '流程配方' },
     { page: 'map', icon: 'map', text: '研究地图' },
   ]
-  const turn = nextStep(s)
-  const row = (b: BotId) => {
-    const on = route.page === 'bot' && (route.id ?? 'main') === b
-    const line = b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
-    return (
-      <a key={b} href={`#/bot/${b}`} className={on ? 'bot-row on' : 'bot-row'} aria-current={on ? 'page' : undefined} title={BOTS[b].name}>
-        <Avatar who={b} />
-        <span className="bot-b"><b>{BOTS[b].name}{BOTS[b].owner && BOTS[b].owner !== role && <i>{MEMBERS[BOTS[b].owner!].name}的</i>}</b><span>{line.text}</span></span>
-        {(line.tone === 'ask' || line.tone === 'warn') && <span className="pip" title="需要留意" />}
-        {line.tone === 'run' && <span className="spin sm" title="进行中" />}
-      </a>
-    )
-  }
   return (
     <aside ref={box} className={open ? 'side open' : 'side'} id="side" onClick={(e) => (e.target as Element).closest('a') && onClose()}>
       <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div><em>演示版</em></div>
       <nav aria-label="Bot">
-        <div className="cap">我的 Bot</div>{mine.map(row)}
-        <div className="cap">课题组的 Bot</div>{rest.map(row)}
+        <div className="cap">我的 Bot</div>{mine.map((b) => <BotRow key={b} b={b} />)}
+        <div className="cap">课题组的 Bot</div>{rest.map((b) => <BotRow key={b} b={b} />)}
       </nav>
       <nav className="nav" aria-label="页面">
         {nav.map((x) => (
@@ -146,6 +178,7 @@ export function Shell({ title, sub, icon, extra, children }: { title: string; su
       </main>
       {panel && <Drawer panel={panel} />}
       <SourcePop />
+      <LiveBar />
       <div className="toast-w" role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
     </div>
   )

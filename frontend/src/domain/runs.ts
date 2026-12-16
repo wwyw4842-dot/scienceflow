@@ -35,7 +35,7 @@ export interface Call {
   /** 中途问过组长 */
   asked?: { q: string; a: string }
   /** 没做成的几次，和组长怎么补救 */
-  tries?: { got: string; then: string }[]
+  tries?: { got: string; then: string; say: string }[]
 }
 export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair' } | { t: 'handoff' }
 export interface Run {
@@ -266,7 +266,7 @@ export function runs(s: AppState): Run[] {
 const ROBUST_WHY = '三组检验互不影响，同时跑。跑完再派一个复算。'
 const ROBUST: Call[] = ['换变量：把专利申请数换成发明专利数', '换样本：去掉前两年的数据', '换方法：把线性回归换成泊松回归'].map((x, i) => ({
   tool: '跑回归', code: 'run_regression', ask: x, got: '方向和显著性不变', from: ['录制回放'], sub: i + 1, need: '只改这一处，别的都不动',
-  ...(i === 2 && { need: '只换方法。要动样本，先问组长', got: '方向和显著性不变。注明：去掉了每年专利数都是 0 的企业', tries: [{ got: '没算出来。有些企业每年的专利数都是 0，这种回归算不了', then: '组长找到原因，同意先去掉这些企业，并要求在结果里注明' }] }),
+  ...(i === 2 && { need: '只换方法。要动样本，先问组长', got: '方向和显著性不变。注明：去掉了每年专利数都是 0 的企业', tries: [{ got: '没算出来。有些企业每年的专利数都是 0，这种回归算不了', then: '组长找到原因，同意先去掉这些企业，并要求在结果里注明', say: '原因找到了：全是 0 的企业，这种回归算不了。先去掉它们再跑一次，结果里要注明。' }] }),
 }))
 ROBUST.push(
   { tool: '再算一遍', code: 'recompute', ask: '三组都换一套算法，从头再算', got: '算出了第二份结果', from: ['录制回放'], sub: 4, need: '只交自己算的，不看第一份结果' },

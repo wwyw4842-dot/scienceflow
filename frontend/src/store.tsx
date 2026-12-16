@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
+import { ticksOf } from './domain/live'
+import { runs, runsFor, type Run } from './domain/runs'
 import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
 import type { AppState, ArtifactId, NumRef, Role } from './domain/types'
 
 const KEY = 'scienceflow-prototype'
 
-export interface Job { title: string; by: Role }
+/** runs：这次会干的几趟活；tick：放到第几拍。runs 为空就只显示一句话 */
+export interface Job { title: string; by: Role; runs: Run[]; tick: number }
+const TICK = 240
 const PAGES = ['bot', 'msg', 'trace', 'library', 'map'] as const
 export interface Route { page: (typeof PAGES)[number]; id?: string; sub?: string }
 /** 右侧抽屉：完整的表，或者选数据 */
@@ -23,7 +27,9 @@ interface Store {
   /** quiet：做不了也不提示，用于“已读”这类自动动作 */
   act: (a: Action, quiet?: boolean) => boolean
   /** 回放一段录制：先显示进度，再落状态 */
-  play: (job: Job, ms: number, a: Action | Action[], then?: () => void) => void
+  play: (job: Pick<Job, 'title' | 'by'>, ms: number, a: Action | Action[], then?: () => void) => void
+  /** 不看过程，直接看结果 */
+  skip: () => void
   go: (to: string) => void
   setRole: (r: Role, to?: string) => void
   jump: (stage: number) => void
@@ -120,17 +126,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return true
   }, [commit, notify])
 
+  const ending = useRef<(() => void) | null>(null)
   const play = useCallback<Store['play']>((j, ms, a, then) => {
-    clearTimeout(timer.current)
-    const { epoch } = read() ?? live.current
-    setJob(j)
-    timer.current = window.setTimeout(() => {
+    clearInterval(timer.current)
+    const now = read() ?? live.current
+    const list = [a].flat()
+    ending.current = () => {
+      clearInterval(timer.current)
+      ending.current = null
       setJob(null)
-      if ((read() ?? live.current).epoch !== epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
-      const ok = [a].flat().every((x) => act(x))
+      if ((read() ?? live.current).epoch !== now.epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
+      const ok = list.every((x) => act(x))
       if (ok) then?.()
-    }, ms)
+    }
+    // 先在副本上走一遍，拿到这次会干的几趟活，再一拍一拍放出来。系统设了“减少动态效果”就不放
+    const had = new Set(runs(now).map((r) => r.id))
+    const fresh = matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : runsFor(list.reduce(reduce, now), j.by).filter((r) => !had.has(r.id))
+    const total = fresh.reduce((n, r) => n + ticksOf(r), 0)
+    let tick = 0
+    setJob({ ...j, runs: fresh, tick })
+    timer.current = total
+      ? window.setInterval(() => { if (++tick >= total) ending.current?.(); else setJob((x) => x && { ...x, tick }) }, TICK)
+      : window.setTimeout(() => ending.current?.(), ms)
   }, [act, notify])
+  const skip = useCallback(() => ending.current?.(), [])
 
   const go = useCallback((to: string) => {
     location.hash = '/' + to
@@ -151,7 +170,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const jump = useCallback((stage: number) => {
-    clearTimeout(timer.current)
+    clearInterval(timer.current)
+    ending.current = null
     setJob(null)
     showSource(null)
     setPanel(null)
@@ -159,8 +179,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, route, job, toast, source, panel, setPanel, act, play, go, setRole, jump, notify, showSource }),
-    [s, role, route, job, toast, source, panel, act, play, go, setRole, jump, notify],
+    () => ({ s, role, route, job, toast, source, panel, setPanel, act, play, skip, go, setRole, jump, notify, showSource }),
+    [s, role, route, job, toast, source, panel, act, play, skip, go, setRole, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

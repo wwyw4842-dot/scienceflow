@@ -17,7 +17,9 @@ import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
 import { Icon } from '../ui/Icon'
 import { Ideas } from '../ui/Ideas'
+import { LiveJob } from '../ui/Live'
 import { ProposeAnchor, type Wish } from '../ui/ProposeAnchor'
+import { SubChat } from '../ui/Subs'
 import { Team } from '../ui/Team'
 import { Avatar } from '../ui/bits'
 import { OutputView, RunView } from '../ui/blocks'
@@ -72,6 +74,7 @@ export function BotScreen({ id }: { id: BotId }) {
     el.scrollTo({ top: q && !job ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
   }, [tail, ask?.id, job, files, planning, team, thinking])
   const doneSmall = small.length > 0
+  if (route.sub?.startsWith('sub-')) return <SubChat bot={id} id={route.sub.slice(4)} />
 
   return (
     <div className="chat">
@@ -89,7 +92,7 @@ export function BotScreen({ id }: { id: BotId }) {
               <Said by={id}>{main ? intro(role, turn?.role === role) : hello(id, role, lines.length > 0, s.ideaView)}</Said>
               {main && role === 'pi' && <Digest />}
               {lines.map((l) => <LineView key={l.id} l={l} main={main} me={role} asked={ask?.show} fold={l.id !== lastOut} fresh={l.id === lines.at(-2)?.id && l.id.startsWith('m')} />)}
-              {job && <div className="typing" role="status"><span className="spin sm" />{job.title}</div>}
+              {job && <LiveJob job={job} only={main ? undefined : id} />}
               {main && !job && !ask && s.phase === 'final' && <Final />}
               {main && !job && !ask && (
                 <div className="idle">
@@ -99,7 +102,7 @@ export function BotScreen({ id }: { id: BotId }) {
               )}
               {!job && ask && <AskCard key={ask.id + s.phase + s.held} ask={ask} />}
               {main && !job && !ask && small.map((a) => <SmallAsk key={a.id} ask={a} />)}
-              {main && ask && doneSmall && <button className="link more" onClick={() => go(`msg/${small[0].from}`)}>另外还有 {small.length} 件等你回，在消息里</button>}
+              {main && !job && ask && doneSmall && <button className="link more" onClick={() => go(`msg/${small[0].from}`)}>另外还有 {small.length} 件等你回，在消息里</button>}
             </div>
           </div>
           <Composer id={id} ask={ask} />

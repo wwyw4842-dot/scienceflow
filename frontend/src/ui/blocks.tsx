@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
 import { BOTS } from '../domain/bots'
+import { groups } from '../domain/live'
 import { mcpOf } from '../domain/mcp'
 import { DRAFT_NAME, closeTip, crewOf, fateOf, planOf, type Call, type Output, type Run } from '../domain/runs'
 import { partyName } from '../domain/feed'
@@ -10,6 +11,7 @@ import type { Draft } from '../domain/types'
 import { UChart } from '../screens/UChart'
 import { useStore } from '../store'
 import { Icon } from './Icon'
+import { Replay } from './Live'
 import { Avatar, Num, Paragraph, Quote } from './bits'
 
 /** Bot 交出来的东西：正文、检查结果、表、两版对比、交接单 */
@@ -89,11 +91,11 @@ function Checks({ d }: { d: Draft }) {
 }
 
 /** 一次工具调用。点开看查到了什么、来自哪里 */
-function CallRow({ c, n }: { c: Call; n: number }) {
+export function CallRow({ c, n, open, href }: { c: Call; n: number; open?: boolean; href?: string }) {
   const { go } = useStore()
   const m = mcpOf(c.code)
   return (
-    <details className={c.bad ? 'call bad' : 'call'}>
+    <details className={c.bad ? 'call bad' : 'call'} open={open}>
       <summary>
         <span className="call-ic">{c.bad ? '!' : n}</span>
         <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span></span>
@@ -109,6 +111,7 @@ function CallRow({ c, n }: { c: Call; n: number }) {
         {c.items && <ul>{c.items.map((x) => <li key={x.k}><span>{x.k}</span>{x.ref ? <Num r={x.ref} /> : x.v && <b>{x.v}</b>}{x.note && <em>{x.note}</em>}</li>)}</ul>}
         {c.from && <div><span className="k">来自</span><span>{c.from.join('、')}</span></div>}
         <div><span className="k">工具</span><span><code>{c.code}</code>{m ? <button className="link via" onClick={() => go(`library/mcp/${m.id}`)}>{m.name} MCP</button> : <em className="via">Bot 自带</em>}</span></div>
+        {href && <a className="link" href={href}>看子 Agent {c.sub} 的副聊天</a>}
       </div>
     </details>
   )
@@ -116,25 +119,17 @@ function CallRow({ c, n }: { c: Call; n: number }) {
 
 export const isLookup = (c: Call) => /^(search|read|probe|trace|check|ask_bot)/.test(c.code)
 
-/** 连着的几步都是子 Agent 做的，就圈在一起 */
-function grouped(calls: Call[]) {
-  const out: { crew: boolean; list: { c: Call; n: number }[] }[] = []
-  calls.forEach((c, i) => {
-    const crew = !!c.sub
-    if (out.at(-1)?.crew !== crew) out.push({ crew, list: [] })
-    out.at(-1)!.list.push({ c, n: i + 1 })
-  })
-  return out
-}
-
 /** 一趟活：先一句话结果，展开是组长怎么安排、每一步谁做的 */
 export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: boolean; only?: (c: Call) => boolean; chat?: boolean; full?: boolean }) {
   const { s, go } = useStore()
   const [on, setOn] = useState(open)
+  const [again, setAgain] = useState(false)
+  const stop = useCallback(() => setAgain(false), [])
   const fate = full ? fateOf(s, r) : null
   const calls = only ? r.calls.filter(only) : r.calls
   const crew = crewOf({ calls })
   if (!calls.length) return null
+  if (again) return <Replay r={r} onEnd={stop} />
   return (
     <div className={`run ${r.status}`}>
       <button className="run-h" aria-expanded={on} onClick={() => setOn(!on)}>
@@ -147,13 +142,13 @@ export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: 
         <div className="run-x">
           <div className="run-by">{r.at}，{partyName(r.by)}让它做的：{r.task}</div>
           {!only && <p className="plan"><b>怎么安排：</b>{planOf(r)}</p>}
-          {grouped(calls).map((g) => {
-            const rows = g.list.map(({ c, n }) => <CallRow key={n} c={c} n={n} />)
-            return g.crew ? <div key={g.list[0].n} className="crew" role="group" aria-label="子 Agent 做的">{rows}</div> : rows
+          {groups(calls).map((g) => {
+            const rows = g.list.map(({ c, i }) => <CallRow key={i} c={c} n={i + 1} href={c.sub ? `#/bot/${r.bot}/sub-${r.id}-${c.sub}` : undefined} />)
+            return g.crew ? <div key={g.list[0].i} className="crew" role="group" aria-label="子 Agent 做的">{rows}</div> : rows
           })}
           {full && r.out && <details className="gave"><summary>交出了什么<Icon name="down" small /></summary><OutputView out={r.out} /></details>}
           {fate && <p className="fate">后来：{fate}</p>}
-          {chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}
+          <div className="run-a">{!only && r.status !== 'run' && <button className="link" onClick={() => setAgain(true)}><Icon name="play" small />重放调度过程</button>}{chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}</div>
         </div>
       )}
     </div>

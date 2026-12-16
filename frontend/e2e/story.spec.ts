@@ -165,7 +165,7 @@ test('批准卡片：长期许可能给能收回，Bot 想记的要批准，计�
   await stage(page, 3)
   await page.getByRole('button', { name: '计划' }).click()
   await expect(page.locator('.plan-l .now')).toContainText('等你批准')
-  await page.getByRole('button', { name: '聊天' }).click()
+  await page.getByRole('button', { name: '聊天', exact: true }).click()
   await pick(page, /不批准，告诉甲原因/)
   await expect(page.locator('.toast')).toContainText('先写一句原因')
   await pick(page, /以后跑完都直接回传/)
@@ -426,6 +426,65 @@ test('张老师的开关：新想法给谁看。之前写的不翻出来，同�
   await expect(page.locator('.composer')).toContainText('张老师也看得到')
 })
 
+test('副聊天：Bot 下面能展开，点进去看组长怎么交代、子 Agent 怎么交活', async ({ page }) => {
+  await page.goto('/?as=yi#/bot/stat')
+  const side = page.getByRole('navigation', { name: 'Bot' })
+  const list = side.getByRole('list', { name: '统计 Bot 的聊天' })
+  await expect(list.getByRole('link')).toHaveText([/主聊天/, /换变量/, /换样本/, /换方法/, /再算一遍/])
+  await list.getByRole('link', { name: /换变量/ }).click()
+  await expect(page.locator('.sub-h')).toContainText('交活了')
+  await expect(page.locator('.said').first()).toContainText('这样算做好')
+  await expect(page.locator('.said').last()).toContainText('符合要求，收下')
+  await expect(page.locator('.composer')).toHaveCount(0)
+  await list.getByRole('link', { name: /换样本/ }).click()
+  await expect(page.locator('.sub-h')).toContainText('正在做')
+  await page.getByRole('button', { name: '主聊天' }).click()
+  await expect(page.locator('.composer')).toBeVisible()
+  // 别的 Bot 点箭头展开，不用先进去
+  await side.getByRole('button', { name: '展开写作 Bot 的副聊天' }).click()
+  await expect(side.getByRole('list', { name: '写作 Bot 的聊天' }).getByRole('link')).toHaveCount(4)
+  await side.getByRole('button', { name: '收起写作 Bot 的副聊天' }).click()
+  await expect(side.getByRole('list', { name: '写作 Bot 的聊天' })).toHaveCount(0)
+  // 过程追溯里也能跳到副聊天
+  await page.goto('/?as=yi#/trace/write')
+  await page.locator('.crew .call').first().locator('summary').click()
+  await page.getByRole('link', { name: /看子 Agent 1 的副聊天/ }).click()
+  await expect(page.locator('.sub-h')).toContainText('第 1–14 篇')
+})
+
+test.describe('打开动态效果', () => {
+  test.use({ contextOptions: { reducedMotion: 'no-preference' } })
+  test('调度过程看得到：先想怎么安排，副聊天当场弹出来，逐个交活；能跳过，能重放', async ({ page }) => {
+    await page.goto('/?as=jia')
+    await pick(page, '用这句试试')
+    const live = page.locator('.live-j')
+    await expect(live).toContainText('正在判断，自己做还是派子 Agent')
+    const subs = page.getByRole('list', { name: '写作 Bot 的聊天' })
+    await expect.poll(() => subs.locator('.spin').count(), { intervals: [60], timeout: 8000 }).toBe(3)
+    await expect(live.locator('.crew .st-run')).not.toHaveCount(0)
+    await expect.poll(async () => [await live.locator('.crew .st-done').count(), await live.locator('.crew .st-run').count()].every((n) => n > 0), { intervals: [60] }).toBe(true)
+    await expect(page.locator('.ask.ok-card')).toBeVisible({ timeout: 15_000 })
+    await expect(subs.locator('.spin')).toHaveCount(0)
+    // 做完也留在那里，点得进去
+    await expect(subs.getByRole('link', { name: /查文献笔记/ })).toBeVisible()
+    await expect(page.locator('.run', { hasText: '写好了初稿' })).toBeVisible()
+    // 重放
+    await page.locator('.run', { hasText: '写好了初稿' }).locator('.run-h').click()
+    await page.getByRole('button', { name: '重放调度过程' }).click()
+    await expect(page.locator('.run.live')).toContainText('正在判断')
+    await expect(page.locator('.run.live')).toHaveCount(0, { timeout: 15_000 })
+    // 跳过；在别的页面也知道它在干活
+    await stage(page, 3)
+    await as(page, '乙')
+    await pick(page, /批准，开始运行/)
+    await page_(page, '研究地图')
+    await expect(page.locator('.live-bar')).toContainText('统计 Bot 正在做')
+    await page.locator('.live-bar').getByRole('button').click()
+    await page.getByRole('button', { name: '不看过程，直接看结果' }).click()
+    await expect(page.getByRole('button', { name: '批准，回传给甲' })).toBeVisible({ timeout: 1500 })
+  })
+})
+
 test('研究地图只看不改：拖不动、没有编辑按钮，进度变了自己更新', async ({ page, context }) => {
   await page.goto('/?as=jia#/map')
   const lit = page.locator('.react-flow__node', { hasText: '基准面板回归' })
@@ -475,7 +534,7 @@ for (const [w, h] of [[1360, 860], [1024, 768], [820, 1100], [390, 844]])
     await page.setViewportSize({ width: w, height: h })
     await page.goto('/')
     await stage(page, 6)
-    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['jia', 'map']]) {
+    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['yi', 'bot/stat/sub-r-robust-3'], ['jia', 'map']]) {
       await page.goto(`/?as=${r}#/${to}`)
       await page.reload()
       await page.locator('.stage > *:visible').first().waitFor()
