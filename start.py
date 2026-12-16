@@ -82,7 +82,7 @@ def fence() -> None:
     else:
         quote = lambda x: "'" + x.replace("'", "''") + "'"
         bad = subprocess.call(["powershell", "-NoProfile", "-Command", f"try {{ exit (Start-Process -FilePath {quote(node)} -ArgumentList {quote(subprocess.list2cmdline(args))} -Verb RunAs -WindowStyle Hidden -Wait -PassThru).ExitCode }} catch {{ exit 1 }}"])
-    if bad or subprocess.call([str(PYTHON), "-m", "backend.agents.lab"], cwd=ROOT):
+    if bad or subprocess.call([str(PYTHON), "-c", "import asyncio, sys; from backend.agents.lab import first; sys.exit(not asyncio.run(first()))"], cwd=ROOT):
         print("  隔离没装成，Bot 先不能跑代码，写稿不受影响。下次打开会再问一次。", flush=True)
     else:
         (home / "ready").touch()

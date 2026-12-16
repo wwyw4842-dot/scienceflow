@@ -260,7 +260,3 @@ async def first() -> bool:
             return False
         await asyncio.sleep(5)
     return True
-
-
-if __name__ == "__main__":
-    sys.exit(not asyncio.run(first()))
