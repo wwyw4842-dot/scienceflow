@@ -2,7 +2,7 @@
 
 给做后端的队员。讲怎么让五个 Bot 真的动起来。**凡是要用到 Agent 的地方，都走 Codex 这一套**：派活、子 Agent、私下聊天，不再另接别的。
 
-**框架已经搭好**，在 `backend/agents/` 和 `backend/tools/`。2026 年 12 月 15 日用真的 Codex 跑通过一次，那时组长要先交安排、再逐份验收。现在放开了，组长一轮做到底，边做边派；**新走法只用假的 Codex 测过，还没用真的跑**，汇报前要跑一遍第 9 节的检查。你们要做的是把工具接到真的数据上，见第 9 节。
+**框架已经搭好**，在 `backend/agents/` 和 `backend/tools/`。2026 年 12 月 15 日用真的 Codex 跑通过一次，那时组长要先交安排、再逐份验收。现在放开了，组长一轮做到底，边做边派，12 月 16 日用真的 Codex 跑过：在选的文件夹里分析一份数据，82 秒，派了两个子 Agent 复算；写两段引言 47 秒；只改第二段 17 秒。
 
 怎么放开、什么时候才停下来问人，以[总则](ScienceFlow_后端功能需求_给队员.md#总则)为准。先看[架构与交接](ScienceFlow_架构与交接.md)，每个功能的验收标准在[后端功能需求](ScienceFlow_后端功能需求_给队员.md)。
 
@@ -13,8 +13,8 @@
 | 谁 | 用哪个 | 许可证 |
 | --- | --- | --- |
 | 我们的后端 | `agent-client-protocol`，官方 Python 包，1.1.0 | Apache-2.0 |
-| 适配器 | `@agentclientprotocol/codex-acp`，2.16.0，要装 Node | Apache-2.0 |
-| 干活的 | Codex，适配器自动带上 | Apache-2.0 |
+| 适配器 | `codex-acp`，2.16.1，源码在 `codex/acp/`，由 `start.py` 打包，要装 Node | Apache-2.0 |
+| 干活的 | Codex 0.178.0，适配器自动带上官方编好的；同版本源码在 `codex/source/`，见 [codex/README.md](../codex/README.md) | Apache-2.0 |
 | 我们自己的工具服务 | `mcp`，官方 Python 包，2.3.0 | MIT |
 
 后端启动适配器，两边走标准输入输出，不开端口。工具服务只在本机开。
@@ -161,13 +161,13 @@ flowchart LR
 
 ## 7. 先把它关好
 
-Codex 本来是写代码用的，默认能运行命令、读文件、上网。这些关掉，免得它读到密钥和这台电脑上的私人文件。做技能、接 MCP、装插件走我们自己的工具，不用开命令行。
+Codex 本来是写代码用的，默认能运行命令、读文件、上网。它自带的这些关掉，免得读到密钥和这台电脑上的私人文件。要跑代码，用我们的工具 `run_code`：在 Codex 自带的沙箱里跑，能读写选中的文件夹、能上网，碰不到别的文件、登录信息和本机的其他程序，一次最多十分钟。在 `backend/agents/lab.py`。做技能、接 MCP、装插件也走我们自己的工具。
 
 全部写在 `backend/agents/lock.py`。启动适配器时给的环境变量：
 
 | 变量 | 值 | 为什么 |
 | --- | --- | --- |
-| `CODEX_HOME` | `~/.scienceflow/codex`，可以用 `SF_CODEX_HOME` 改 | 仓库外面的专用目录，只有自己能读 |
+| `CODEX_HOME` | 用 ChatGPT 登录的是 `~/.scienceflow/codex`；填了 key 的，每人一个 `~/.scienceflow/people/<谁>/codex` | 仓库外面的专用目录，只有自己能读，各人的不混 |
 | `HOME` | `~/.scienceflow/home` | 不然会把这台电脑主人的私人技能带进来 |
 | `INITIAL_AGENT_MODE` | `read-only` | 不能写文件 |
 | `CODEX_CONFIG` | 关掉二十几项自带功能 | 命令行、自带的子 Agent、看图、画图、浏览器、电脑操控、记忆、上网等。技能说明开着；装了插件才放开插件 |
@@ -197,13 +197,13 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 
 - 走官方适配器和官方登录，我们不碰、不存、不转发任何人的登录凭证。
 - 每个人在自己电脑上开发，可以用自己的 ChatGPT 登录。
-- 三个人共用一个后端时用 API key，按用量收费。官方建议程序调用用 API key，也写明不要在公开环境里开放 Codex。
+- 三个人共用一个后端时，每人填自己的 API key，同一个账户付钱。OpenAI 不支持几个人共用一个 key。官方建议程序调用用 API key，也写明不要在公开环境里开放 Codex。
 - **ACP 只管怎么说话，不管账号规则。** 能不能用订阅账号、能不能共用，仍然看各家自己的条款。换别的 Agent 时要重新看一遍。
 - 密钥只放环境变量，或者在网页上填，存在 `~/.scienceflow/`。不进仓库、日志和报错。在 OpenAI 后台设好每月上限。
 
 **隐私**
 
-- 给模型的内容会发到 OpenAI。原始面板数据不发，只给算好的结果。用之前要让张老师、甲、乙都知道。
+- 给模型的内容会发到 OpenAI。文件夹里的文件不会整份发出去，但是 Bot 打印出来看的那几行、算好的结果会发。用之前要让张老师、甲、乙都知道。
 - 私下的聊天和没公开的想法，只能进本人自己的会话，不能进公开的活和全组的技能。
 - Codex 会把会话存在 `CODEX_HOME` 里，里面有原话。这个目录只有后端能读。
 - **不要清空整个目录**，登录信息也在里面。“一键重来”时，对每个人的每个 Bot 调 `desk.forget_chat(bot, 谁)`。
@@ -219,8 +219,11 @@ Codex 本来是写代码用的，默认能运行命令、读文件、上网。�
 | `backend/agents/lock.py` | 把 Codex 关好 |
 | `backend/agents/toolbox.py` | 工具箱：做技能、接 MCP、装插件，列名单 |
 | `backend/agents/page.py` | 给前端的本机接口，见[架构与交接](ScienceFlow_架构与交接.md)第 5.1 节 |
-| `backend/agents/keys.py` | 存 API key |
-| `backend/agents/events.py` | 12 种事件，补齐和推送 |
+| `backend/agents/keys.py` | 存每个人的 API key |
+| `backend/agents/lab.py` | 在选的文件夹里跑 Python |
+| `backend/agents/files.py` | 全组资料 |
+| `backend/agents/bots.py` | 自己建的 Bot |
+| `backend/agents/events.py` | 所有事件，补齐和推送 |
 | `backend/agents/threads.py` | 给多线程的后端用的转接 |
 | `backend/agents/chats.py` | 私下聊天的会话编号，重启后接着聊、忘掉时都靠它 |
 | `backend/agents/replay.py` | 放录制 |
@@ -309,19 +312,17 @@ for e in bridge.events("jia", after=最后收到的序号):   # 只有甲能看�
 1. **装好**。要 Python 3.11 以上（建议 3.12）和 Node：
 
    ```bash
-   python3.12 --version && node --version
-   python3.12 -m venv .venv && source .venv/bin/activate
-   pip install -r backend/agents/requirements.txt
+   python3 start.py
    ```
 
    让 Codex 能用，二选一：
-   - **有 API key**：运行 `python -m backend.agents.page`，再开前端，用张老师的身份在“账号和成员”里填。
-   - **用 ChatGPT 登录**：`npm install -g @openai/codex`，然后 `mkdir -p ~/.scienceflow/codex && CODEX_HOME=~/.scienceflow/codex codex login`。
+   - **有 API key**：在“账号和成员”里填自己的。
+   - **用 ChatGPT 登录**：在同一页点“用 ChatGPT 登录”。
 
    然后检查一遍。第一次要下载适配器，会慢几分钟：
 
    ```bash
-   python -m backend.agents.check
+   .venv/bin/python -m backend.agents.check
    ```
 
    最后显示“全部通过”才往下走。升级任何一个包以后都要重跑。

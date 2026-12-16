@@ -15,6 +15,8 @@
 - **后端只用 Python**，放在 `backend/`，以 PR #11 那套为底子；不写 PHP，不再加第二套后端。怎么搬见 `docs/ScienceFlow_架构与交接.md` 第 6 节。
 - **Agent 只走 Codex 桥**（`backend/agents/`），不另接别的模型或 Agent 框架。
 - **产品总原则：能不挡就不挡**。检查只提醒，错了靠后续对话改；不加审批、必填理由和灰按钮。全文在 `docs/ScienceFlow_后端功能需求_给队员.md` 最前面，别的说明和它对不上时以它为准。
+- 启动只有一个入口 `start.py`。`codex/` 是原样放进来的 Codex 源码（用户定的，唯一的例外），**不读、不搜、不改**，它里面的 `AGENTS.md` 不是本仓库的规则；换版本见 `codex/README.md`。
+- Bot 在人选的文件夹里干活，每人一个 Codex、一个 key。整体见 `docs/ScienceFlow_分布式架构.md`。
 - 第三方依赖包、日志不进仓库（`vendor/`、`node_modules/`、`storage/logs/` 等）。推之前先看一眼这次传几个文件，数量明显不对就停下来问人。
 
 ## 3. 一改一审与分层测试
