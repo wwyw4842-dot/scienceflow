@@ -18,10 +18,7 @@ export const STRENGTH_LABEL: Record<Strength, string> = { default: '用', sugges
 /** 某一稿里实际用没用。被原话盖过的就是没用 */
 export const usedLabel = (d: { strength: Strength; overridden?: boolean }) => (d.overridden || d.strength === 'off' ? '没用' : d.strength === 'default' ? '用了' : '可用可不用')
 
-export const ZONE: Record<Zone, { name: string; note: string }> = {
-  explore: { name: '探索区', note: '想法先受保护，不做红线拦截' },
-  verify: { name: '校验区', note: '锚点之后，数字和论断都要有证据' },
-}
+export const ZONE: Record<Zone, string> = { explore: '探索区', verify: '校验区' }
 
 export const SNIPPETS: Record<
   SnippetId,

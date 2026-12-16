@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { answer } from '../domain/answer'
-import { BOTS, isBot, jobOf, spaced } from '../domain/bots'
+import { BOTS, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { partyFull, threads, type Post } from '../domain/feed'
 import type { Party, Role } from '../domain/types'
@@ -68,11 +68,11 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
     <div className="conv">
       <div className="conv-h">
         <button className="icon-btn back" aria-label="返回列表" onClick={() => go('msg')}><Icon name="back" /></button>
-        <Avatar who={who} size="sm" /><b>{partyFull(who, role)}</b><span>{bot ? jobOf(who, role) : MEMBERS[who as Role].duty}</span>
+        <Avatar who={who} size="sm" /><b>{partyFull(who, role)}</b>
         {bot && <button className="link" onClick={() => go(`bot/${who}`)}>看它做了什么</button>}
       </div>
       <div className="conv-log" ref={log}>
-        {posts.length === 0 && <p className="mut pad">还没有消息。说一句试试，对方切过来就能看到。</p>}
+        {posts.length === 0 && <p className="mut pad">还没有消息。</p>}
         {posts.map((p) => {
           const d = p.at.split(' ')[0]
           const sep = d !== day
