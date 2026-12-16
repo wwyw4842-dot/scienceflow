@@ -15,7 +15,7 @@ import type {
   Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 7
+export const SCHEMA = 8
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -316,6 +316,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       const text = a.text
       say('jia', text, '结果解读与成文', a.slots)
       const u = s.utterances.at(-1)!
+      u.anchors = s.anchors.map((x) => ({ label: x.label, value: x.value }))
       // 甲改口时，以后一句为准：上一句带出来的锚点问题不用再问
       for (const c of s.cards) if (c.kind === 'anchor' && c.type === 'conflict' && c.status === 'open' && c.from === 'jia') close(c, '甲换了说法，不用改了')
       const clash = detectAnchorConflict(text, s.anchors)
@@ -410,10 +411,12 @@ export function reduce(prev: AppState, a: Action): AppState {
     case 'grant':
       if (s.grants[a.id] || GRANTS[a.id].by !== a.as) return prev
       s.grants[a.id] = { by: a.as, at: s.now }
+      log({ node: 'grants', kind: 'decide', by: a.as, title: '给了一条长期许可', detail: '', quote: GRANTS[a.id].text, at: s.now })
       return s
     case 'revoke':
       if (!s.grants[a.id] || (GRANTS[a.id].by !== a.as && a.as !== 'pi')) return prev
       delete s.grants[a.id]
+      log({ node: 'grants', kind: 'decide', by: a.as, title: '收回了一条长期许可', detail: '', quote: GRANTS[a.id].text, at: s.now })
       return s
     case 'returnHandoff': {
       const c = find('handoff')
@@ -428,7 +431,8 @@ export function reduce(prev: AppState, a: Action): AppState {
       return s
     }
     case 'rewrite': {
-      if (a.as !== 'jia' || s.phase !== 'blocked' || s.utest !== 'done') return prev
+      // 乙还没批准回传，甲这边就还不能用
+      if (a.as !== 'jia' || s.phase !== 'blocked' || s.utest !== 'done' || find('handoff')) return prev
       const words = jiaWords(s)!
       const hit = replayWrite('v2', words.text, words.slots)
       if (!hit) return prev
@@ -520,6 +524,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.as !== 'pi' || s.phase !== 'signoff' || s.held || !a.note.trim()) return prev
       tick('周四 16:20')
       s.held = true
+      say('pi', a.note, '定稿意见')
       s.messages.push({ id: `m${++s.seq}`, from: 'pi', to: 'jia', text: a.note, at: s.now, task: 'open', nodeId: 'interpret' })
       log({ kind: 'decide', branch: draftOf(s, s.adopted)!.branch, by: 'pi', title: '张老师先不定稿', detail: '', quote: a.note, at: s.now })
       return s
@@ -543,9 +548,11 @@ export function reduce(prev: AppState, a: Action): AppState {
       }
       if (a.choice === 'approve') {
         close(c, '批准了，已提醒用到它的人')
+        c.change.beforeAt = s.anchors.find((x) => x.id === c.change!.anchor)!.confirmedAt
+        c.change.approvedAt = s.now
         setAnchor(c.change.anchor, c.change.after)
       }
-      log({ node: 'anchors', kind: 'decide', by: 'pi', title: `张老师${a.choice === 'approve' ? '同意改锚点' : a.choice === 'keep' ? '决定不改锚点' : '决定另开一条支线'}，${c.title}`, detail: '', at: s.now })
+      log({ node: 'anchors', kind: 'decide', by: 'pi', title: anchorTitle(a.choice, s.anchors.find((x) => x.id === c.change!.anchor)!.label, c.change), detail: '', at: s.now })
       return s
     }
     case 'restoreAnchors':
@@ -666,6 +673,7 @@ export function reduce(prev: AppState, a: Action): AppState {
     const x = s.anchors.find((k) => k.id === id)!
     x.value = value
     x.confirmedAt = s.now
+    x.seq = ++s.seq
     for (const c of s.cards) if (c.kind === 'anchor' && c.status === 'open' && c.change?.anchor === id) close(c, '锚点已更新，需要时请重新提议')
     if (!changedAnchor(s)) {
       s.anchorStale = {}
@@ -686,6 +694,9 @@ export function reduce(prev: AppState, a: Action): AppState {
     }
   }
 }
+
+const anchorTitle = (choice: AnchorChoice, label: string, c: NonNullable<Card['change']>) =>
+  choice === 'approve' ? `张老师批准把${label}改成 ${c.after}` : choice === 'keep' ? `张老师没批准改${label}，还是 ${c.before}` : `张老师没改${label}，另开一条支线试 ${c.after}`
 
 /** 从 from 出发能否走到 to，用来挡住会成环的连线 */
 function reaches(s: AppState, from: string, to: string): boolean {

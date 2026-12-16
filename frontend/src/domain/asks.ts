@@ -64,10 +64,10 @@ export function asks(s: AppState, role: Role): Ask[] {
   for (const p of proposals(s))
     if (p.to === role && !p.answer)
       list.push({
-        id: p.id, from: p.bot, main: false, short: `${spaced(BOTS[p.bot].name)}想记住一条，等你批准`, q: '以后都照这条做吗？',
-        permit: { bot: p.bot, does: `记住一条：“${p.text}”`, affects: '它以后干活前都会先看这一条', undo: '可以。在它的 memory.md 里点“忘掉”' }, more: p.why,
+        id: p.id, from: p.bot, main: false, short: `${spaced(BOTS[p.bot].name)}想${p.into === p.bot ? '' : `让${spaced(BOTS[p.into].name)}`}记住一条，等你批准`, q: '以后都照这条做吗？',
+        permit: { bot: p.bot, does: `${p.into === p.bot ? '' : `让${spaced(BOTS[p.into].name)}`}记住一条：“${p.text}”`, affects: `${BOTS[p.into].name}以后干活前都会先看这一条`, undo: `可以。在${spaced(BOTS[p.into].name)}的 memory.md 里点“忘掉”` }, more: p.why,
         options: [
-          { label: '批准，记住', rec: true, done: '记住了，在它的 memory.md 里', run: (t) => [{ type: 'memoAnswer', as: role, id: p.id, keep: true, text: t }] },
+          { label: '批准，记住', rec: true, done: `记住了，在${spaced(BOTS[p.into].name)}的 memory.md 里`, run: (t) => [{ type: 'memoAnswer', as: role, id: p.id, keep: true, text: t }] },
           { label: '不批准', run: () => [{ type: 'memoAnswer', as: role, id: p.id, keep: false, text: '' }] },
         ],
         input: { hint: '想改一改再记，就写在这里' },
@@ -109,18 +109,20 @@ function mainAsk(s: AppState, role: Role): Ask {
       if (s.utest !== 'done') {
         const h = card('handoff')
         const runTest: Action[] = [...(s.utest === 'none' ? [{ type: 'addUTest', as: 'yi' } as const] : []), { type: 'runUTest', as: 'yi' }]
+        const back = { type: 'returnHandoff', as: 'yi' } as const
+        const always = !!s.grants['stat-return']
         return {
-          id: 'run-test', from: 'jia', main: true, card: h?.id, q: s.declined ? '你说过先不跑。现在可以跑了吗？' : '甲请你补一份倒 U 型检验。现在跑吗？', permit: { bot: 'stat', does: `用 ${DATASET.file} 跑倒 U 型检验，再算一遍核对`, affects: '多出一张表 3，原来的结果不动', undo: '可以不用这个结果。没有你批准，不会发给甲' }, more: `看绿色专利申请数（green_pat）怎样随数字经济指数（dig_index）变化，控制企业和年份，样本是 ${s.anchors.find((x) => x.id === 'sample')!.value}。${h?.note ? `\n甲还说：“${h.note}”` : ''}`, quotes: quote,
+          id: 'run-test', from: 'jia', main: true, card: h?.id, q: s.declined ? '你说过先不跑。现在可以跑了吗？' : '甲请你补一份倒 U 型检验。现在跑吗？', permit: { bot: 'stat', does: `用 ${DATASET.file} 跑倒 U 型检验，再算一遍核对`, affects: '多出一张表 3，原来的结果不动', undo: always ? '可以不用这个结果。你给过长期许可，跑完会直接回传' : '可以不用这个结果。没有你批准，甲看不到' }, more: `看绿色专利申请数（green_pat）怎样随数字经济指数（dig_index）变化，控制企业和年份，样本是 ${s.anchors.find((x) => x.id === 'sample')!.value}。${h?.note ? `\n甲还说：“${h.note}”` : ''}`, quotes: quote,
           options: [
-            { label: '批准，开始运行', rec: true, job: RUN_JOB, run: () => runTest },
-            { label: '批准，以后跑完都直接回传', job: RUN_JOB, done: '已回传给甲。这条许可在统计 Bot 的 permissions.md 里，可以收回', run: () => [{ type: 'grant', as: 'yi', id: 'stat-return' }, ...runTest, { type: 'returnHandoff', as: 'yi' }] },
+            { label: '批准，开始运行', rec: true, job: RUN_JOB, run: () => [...runTest, ...(always ? [back] : [])] },
+            ...(always ? [] : [{ label: '批准，以后跑完都直接回传', job: RUN_JOB, done: '已回传给甲。这条许可在统计 Bot 的 permissions.md 里，可以收回', run: () => [...runTest, { type: 'grant', as: 'yi', id: 'stat-return' } as const, back] }]),
             ...(s.declined ? [] : [{ label: '不批准，告诉甲原因', needs: '先写一句原因', done: '原因已发给甲', run: (t: string) => [{ type: 'declineRun', as: 'yi', note: t } as const] }]),
             { label: '换一份数据', open: 'data', run: () => [] },
           ],
           input: s.declined ? undefined : { hint: '不批准的话，写一句原因' },
         }
       }
-      if (role === 'yi') return { id: 'return-test', from: 'stat', main: true, card: card('handoff')?.id, q: '检验支持倒 U 型。可以回传给甲吗？', more: '两套算法结果一致。', permit: { bot: 'stat', does: '把表 3 发给甲', affects: '甲会用它更新正文', undo: '发出去就不能撤回' }, show: { t: 'table', id: 't3' }, options: [{ label: '批准，回传给甲', rec: true, done: '已回传给甲', run: () => [{ type: 'returnHandoff', as: 'yi' }] }] }
+      if (role === 'yi') return { id: 'return-test', from: 'stat', main: true, card: card('handoff')?.id, q: '检验支持倒 U 型。可以回传给甲吗？', more: '两套算法结果一致。', permit: { bot: 'stat', does: '把表 3 发给甲', affects: '甲能看到结果，用它更新正文', undo: '发出去就不能撤回' }, show: { t: 'table', id: 't3' }, options: [{ label: '批准，回传给甲', rec: true, done: '已回传给甲', run: () => [{ type: 'returnHandoff', as: 'yi' }] }] }
       return {
         id: 'rewrite', from: 'stat', main: true, card: card('handoffReturn')?.id, q: '检验有了。用它更新正文吗？', more: '结果支持倒 U 型，两套算法一致。', show: { t: 'table', id: 't3' },
         options: [{ label: '更新正文', rec: true, job: '写作 Bot 派了 2 个子 Agent，正在改（播放录好的示例）', run: () => [{ type: 'rewrite', as: 'jia' }] }],

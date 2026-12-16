@@ -9,6 +9,8 @@ export interface Anchor {
   label: string
   value: string
   confirmedAt: string
+  /** 第几个动作改的。没改过就没有 */
+  seq?: number
 }
 
 export interface Slot {
@@ -59,6 +61,8 @@ export interface Utterance {
   slots: Slot[]
   /** 甲说想法后的结果。没有录制、碰到锚点时，也随这句话留着，不会因为再说一句就丢掉 */
   outcome?: 'ok' | 'unrecorded' | 'conflict'
+  /** 说这句话时的锚点。之后锚点改了，记录也不跟着变 */
+  anchors?: { label: string; value: string }[]
   rule?: Decision[]
 }
 
@@ -106,7 +110,7 @@ export interface Card {
   /** handoff：发起人补充的一句话 */
   note?: string
   /** anchor：变更提议 */
-  change?: { anchor: Anchor['id']; before: string; after: string; reason: string }
+  change?: { anchor: Anchor['id']; before: string; after: string; reason: string; beforeAt?: string; approvedAt?: string }
   /** stale：受影响的步骤 */
   nodeId?: string
 }
@@ -181,9 +185,9 @@ export interface AppState {
   /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
   memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
   /** 停用的记忆，不删除 */
-  memoOff: Record<string, { at: string; why: string; undo: boolean }>
+  memoOff: Record<string, { at: string; why: string; undo?: Role }>
   /** Bot 想记的几条，批准了没有 */
-  memoAsk: Record<string, 'yes' | 'no'>
+  memoAsk: Record<string, { keep: boolean; text: string }>
   grants: Partial<Record<GrantId, { by: Role; at: string }>>
   /** 乙说先不跑检验 */
   declined: boolean

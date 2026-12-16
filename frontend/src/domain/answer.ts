@@ -1,11 +1,12 @@
 /** 离线版的问答：只按关键词回答已经发生的事，答不上来就直说。 */
 import { MEMBERS, REDLINES, SNIPPETS, usedLabel } from './copy'
 import { BOTS, BOT_IDS, spaced } from './bots'
-import { DRAFT_NAME, crewOf, digest, planOf, runs } from './runs'
+import { DRAFT_NAME, crewOf, digest, planOf, runs, sealed } from './runs'
 import { changedAnchor, comparePair, currentDraft, nextStep } from './state'
 import { num } from './stats'
 import type { AppState, BotId, Role } from './types'
-import { knows, mayTeach, toRemember } from './memory'
+import { toRemember, whyNot } from './memory'
+import { SLOT, queueOf } from './team'
 
 const CAN: Record<BotId, string> = {
   main: '现在到哪一步、检验结果、红线、用了哪些规范、两版差别',
@@ -17,17 +18,18 @@ const CAN: Record<BotId, string> = {
 
 /** 在问 Bot 自己怎么分工。“产业分工”“分几个子样本”这类写作要求不算 */
 const TEAM = /子 ?agent|^怎么分工|(你|你们|大家|bot).{0,3}(怎么|如何).{0,3}(分工|安排|带小组)/i
+const BUSY = /(你|你们|现在|大家).{0,4}(在忙|手上|排队)|排着(什么|哪)/
 
 /** 这句话像不像在提问。没打问号也算 */
-export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在/.test(t.trim()) || TEAM.test(t) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
+export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在/.test(t.trim()) || TEAM.test(t) || BUSY.test(t) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
 export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 
 export function answer(bot: BotId, text: string, s: AppState, role: Role): string {
   const keep = toRemember(text)
-  if (keep) {
-    if (!mayTeach(role, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，要${MEMBERS[BOTS[bot].owner!].name}来教我才行。你可以发消息告诉${MEMBERS[BOTS[bot].owner!].name}。`
-    if (knows(s, bot, keep)) return '这一条已经记着了。'
-    return `记住了，新增一条：“${keep}”。想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
+  if (keep !== null) return whyNot(s, role, bot, keep) ?? `记住了，新增一条：“${keep}”。想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
+  if (BUSY.test(text)) {
+    const say = (b: BotId) => { const q = queueOf(s, b); return q.length ? q.map((x) => `${x.what}（${SLOT[x.state]}，${x.note}）`).join('；') : '手上没有活' }
+    return bot === 'main' ? `${BOT_IDS.filter((b) => b !== 'main').map((b) => `${BOTS[b].name}：${say(b)}`).join('。')}。` : `${say(bot)}。`
   }
   const hit = (re: RegExp, ...who: BotId[]) => re.test(text) && (bot === 'main' || who.includes(bot))
   const d = currentDraft(s)
@@ -47,6 +49,7 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
   }
   if (hit(/差在|差别|区别|两版|A ?版|B ?版/i, 'gate', 'write')) return comparePair(s) ? `数据和表都一样，写作要求只差一条：「${SNIPPETS.conservative.name}」A 版没用，B 版用了。` : '现在只有一版。'
   if (hit(/变化|这周|本周/, 'gate')) return `这周的变化：${digest(s).map((x) => `${x.at}，${x.text}`).join('；')}。`
+  if (hit(/拐点|区间|p ?值|显著|检验|结果|系数/i, 'stat') && sealed(s, role)) return '倒 U 型检验跑完了，等乙批准回传以后才能告诉你。'
   if (hit(/拐点|区间|p ?值|显著|检验|结果|系数/i, 'stat')) return s.utest === 'done' ? `检验支持倒 U 型。拐点 ${num('t3.turning')}，95% 区间 ${num('t3.ciLow')} 至 ${num('t3.ciHigh')}，p = ${num('t3.p')}。这些是示例数据。` : `倒 U 型检验还没跑。基准回归的系数是 ${num('t2.b')}，在表 2。`
   if (hit(/红线|没过|怎么补|问题|通过/, 'check')) {
     if (!d) return '还没有正文可以查。'

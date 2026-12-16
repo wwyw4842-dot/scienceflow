@@ -27,7 +27,7 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const turn = nextStep(s)
   const row = (b: BotId) => {
     const on = route.page === 'bot' && (route.id ?? 'main') === b
-    const line = b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b)
+    const line = b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
     return (
       <a key={b} href={`#/bot/${b}`} className={on ? 'bot-row on' : 'bot-row'} aria-current={on ? 'page' : undefined} title={BOTS[b].name}>
         <Avatar who={b} />

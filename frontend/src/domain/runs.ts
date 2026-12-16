@@ -2,13 +2,13 @@
  * 把已经发生的事展开成每个 Bot 的工具调用：用了什么工具、查了什么、得到什么、来自哪里。
  * 全部从状态推导，不另存一份，所以和正文、卡片不会对不上。
  */
-import { JIA_WORDS, canReplayNote } from '../replay/fakeAi'
+import { JIA_WORDS, RECORDED_ANCHORS, canReplayNote } from '../replay/fakeAi'
 import { BOTS, spaced } from './bots'
 import { hedgesIn, refsOf } from './checks'
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
 import { changedAnchor, comparePair, draftOf, jiaWords, piNote } from './state'
 import { ARTIFACTS, DATASET, U, U_ESTIMATE, num } from './stats'
-import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, TraceEvent } from './types'
+import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, TraceEvent } from './types'
 
 export interface CallItem { k: string; v?: string; note?: string; ref?: NumRef; bad?: boolean }
 export interface Call {
@@ -77,11 +77,15 @@ const cost = (e: TraceEvent) => e.at.split('，')[1]
 const decisionItems = (ds: Decision[]): CallItem[] => ds.map((d) => ({ k: SNIPPETS[d.snippet].name, v: usedLabel(d), note: d.reason }))
 const tablesOf = (d: Draft) => [...new Set(refsOf(d.segs).map((r) => r.split('.')[0] as ArtifactId))]
 
+/** 正文都是按录制时的锚点写的。之后锚点改了，旧记录不跟着变 */
+const recorded = (s: AppState): CallItem[] => s.anchors.map((a) => ({ k: a.label, v: RECORDED_ANCHORS[a.id] }))
+const readMemo = (ask: string, got: string, items?: CallItem[]): Call => ({ tool: '读记忆', code: 'read_memory', ask, got, items, from: ['memory.md'] })
+
 function writeCalls(s: AppState, d: Draft): Call[] {
   const words = jiaWords(s)
   const note = piNote(s)
   const base: Call[] = [
-    { tool: '读记忆', code: 'read_memory', ask: '和这一段有关的几条', got: '甲的原话和四个锚点', items: [...(words ? [{ k: '甲的原话', note: `“${words.text}”` }] : []), ...s.anchors.map((a) => ({ k: a.label, v: a.value }))], from: ['memory.md'] },
+    { tool: '读记忆', code: 'read_memory', ask: '和这一段有关的几条', got: '甲的原话和四个锚点', items: [...(words ? [{ k: '甲的原话', note: `“${words.text}”` }] : []), ...recorded(s)], from: ['memory.md'] },
     { tool: '查规范库', code: 'search_skills', ask: '这一步能用哪些写作规范', got: `找到 ${d.decisions.length} 条，逐条决定用不用`, items: decisionItems(d.decisions), from: ['规范库'], need: '每条都写明用不用，并给出理由' },
   ]
   if (d.id === 'v1') base.push(LIT)
@@ -134,7 +138,9 @@ function checkCalls(s: AppState, d: Draft): Call[] {
   const ok = (id: 'backlink' | 'claim' | 'unit') => d.checks.find((c) => c.id === id)!.ok
   const hedges = hedgesIn(d.segs)
   const strong = d.branch === 'A'
+  const words = jiaWords(s)
   return [
+    readMemo('这一段有哪些要求', '甲的原话', words && [{ k: '甲的原话', note: `“${words.text}”` }]),
     { tool: '查数字出处', code: 'trace_numbers', ask: `正文里的 ${refs.length} 个数字`, got: ok('backlink') ? '每个都能找到出处' : '有数字找不到出处', from: tablesOf(d).map((t) => ARTIFACTS[t].name), bad: !ok('backlink') },
     { tool: '查强论断', code: 'check_claims', ask: strong ? '“呈现显著的倒 U 型关系”有没有检验支持' : '有没有缺检验的强论断', got: ok('claim') ? (strong ? '有，表 3 支持' : '没有') : '没有找到倒 U 型检验的结果', from: ['统计结果'], bad: !ok('claim') },
     { tool: '查单位读法', code: 'check_units', ask: '有没有把没取对数的变量读成百分比', got: ok('unit') ? '没有' : '有', from: ['变量说明'], bad: !ok('unit') },
@@ -147,8 +153,8 @@ function checkCalls(s: AppState, d: Draft): Call[] {
 
 const reg = (t: ArtifactId): Call[] => [
   { tool: '识别字段', code: 'probe_fields', ask: DATASET.file, got: `${DATASET.firms.toLocaleString('en-US')} 家企业，${DATASET.years}，${DATASET.obs.toLocaleString('en-US')} 条观测`, from: ['面板数据（示例）'] },
-  { tool: '读锚点', code: 'read_anchors', ask: '该用哪些变量和样本', got: 'green_pat、dig_index，2011–2022 制造业', from: ['课题锚点', '变量说明'] },
-  { tool: '跑回归', code: 'run_regression', ask: t === 't3' ? '加入 dig_index 的二次项，控制企业和年份' : '控制企业和年份，标准误按企业聚类', got: `算出${ARTIFACTS[t].name}的系数`, items: (t === 't3' ? (['t3.b1', 't3.b2'] as NumRef[]) : (['t2.b'] as NumRef[])).map((r) => ({ k: ARTIFACTS[t].fields[r.split('.')[1]].label, v: num(r), ref: r })), from: ['录制回放'] },
+  readMemo('该用哪些变量和样本', 'green_pat、dig_index，2011–2022 制造业', [{ k: '核心测度', v: RECORDED_ANCHORS.measure }, { k: '主样本', v: RECORDED_ANCHORS.sample }]),
+  { tool: '跑回归', code: 'run_regression', ask: t === 't3' ? '加入 dig_index 的二次项，控制企业和年份' : '控制企业和年份，标准误按企业聚类', got: `算出${ARTIFACTS[t].name} 的系数`, items: (t === 't3' ? (['t3.b1', 't3.b2'] as NumRef[]) : (['t2.b'] as NumRef[])).map((r) => ({ k: ARTIFACTS[t].fields[r.split('.')[1]].label, v: num(r), ref: r })), from: ['录制回放'] },
   ...(t === 't3'
     ? [
         { tool: '检验形状', code: 'sasabuchi_test', ask: '曲线两端的斜率方向是否相反', got: `t = ${num('t3.t')}，p = ${num('t3.p')}，支持倒 U 型`, from: ['录制回放'], sub: 1, need: '给出 t 值和 p 值，不支持也照实说' },
@@ -185,7 +191,7 @@ export function runs(s: AppState): Run[] {
       calls: [
         { tool: '记一条记忆', code: 'remember', ask: '甲刚说的话', got: `${s.utterances.some((x) => x.where === u.where && orderOf(x.id) < orderOf(u.id)) ? '换掉上一句' : '新增一条'}：“${u.text}”，一字不改`, from: ['原话记录'] },
         { tool: '认要求', code: 'detect_slots', ask: '这句话里有哪些要求', got: u.slots.length ? u.slots.map((x) => `${x.label}：${x.value}`).join('，') : '没有认出要求', from: ['关键词规则'] },
-        { tool: '核对锚点', code: 'check_anchors', ask: '和四个锚点有没有冲突', got: clash ? '和主样本不一致' : '没有冲突', items: s.anchors.map((x) => ({ k: x.label, v: x.value })), from: ['课题锚点'], bad: clash },
+        { tool: '核对锚点', code: 'check_anchors', ask: '和四个锚点有没有冲突', got: clash ? '和主样本不一致' : '没有冲突', items: (u.anchors ?? s.anchors).map((x) => ({ k: x.label, v: x.value })), from: ['课题锚点'], bad: clash },
         ...(clash ? [] : [{ tool: '派活', code: 'dispatch', ask: '该谁来做，谁先谁后', got: '写作 Bot 先写，检查 Bot 再查。后面的排在计划里' }]),
       ],
     })
@@ -218,6 +224,7 @@ export function runs(s: AppState): Run[] {
       add({
         id: 'r-g-pair', order: o + 0.2, bot: 'gate', by: 'main', at: '周四 15:24', status: 'ok', task: '把两版摆给张老师', line: '把两版摆在了一起，等张老师选', out: { t: 'pair' }, why: '两边各看各的，免得偏向一边。',
         calls: [
+          readMemo('双方各说过什么', '甲和乙的原话各一句', [{ k: '甲', note: `“${jiaWords(s)?.text}”` }, { k: '乙', note: `“${s.utterances.findLast((u) => u.by === 'yi' && u.where === '改判规范')?.text}”` }]),
           { tool: '对比输入', code: 'compare_inputs', ask: 'A、B 两版的数据、表和写作要求', got: '数据和表都一样，写作要求只差一条：语气要不要保守', from: ['原话记录', '规范库', '表 3'] },
           { tool: '收 A 版的依据', code: 'collect_evidence', ask: '甲为什么这样写', got: '甲的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 1, need: '只看 A 版，原话一字不改' },
           { tool: '收 B 版的依据', code: 'collect_evidence', ask: '乙为什么要改', got: '乙的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 2, need: '只看 B 版，原话一字不改' },
@@ -234,7 +241,7 @@ export function runs(s: AppState): Run[] {
       ],
     })
   for (const e of ev((x) => x.node === 'utest' && x.kind === 'code'))
-    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '做倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), why: '回归出来以后，检验、区间和复算互不影响，同时做。', out: { t: 'table', id: 't3' } })
+    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '做倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), why: '甲在等，手上的做完就先做它。回归出来以后，检验、区间和复算同时做。', out: { t: 'table', id: 't3' } })
   for (const e of ev((x) => x.node === 'signoff'))
     add({
       id: 'r-g-sign', order: orderOf(e.id), bot: 'gate', by: 'main', at: when(e), status: 'ok', task: '送老师定稿', line: '把正文送给张老师定稿', why: '红线过没过，它最清楚。',
@@ -259,7 +266,7 @@ export function runs(s: AppState): Run[] {
 const ROBUST_WHY = '三组检验互不影响，同时跑。跑完再派一个复算。'
 const ROBUST: Call[] = ['换变量：把专利申请数换成发明专利数', '换样本：去掉前两年的数据', '换方法：把线性回归换成泊松回归'].map((x, i) => ({
   tool: '跑回归', code: 'run_regression', ask: x, got: '方向和显著性不变', from: ['录制回放'], sub: i + 1, need: '只改这一处，别的都不动',
-  ...(i === 2 && { tries: [{ got: '没算出来。有些企业每年的专利数都是 0，这种回归算不了', then: '组长找到原因，让它先去掉这些企业，并在结果里注明' }] }),
+  ...(i === 2 && { need: '只换方法。要动样本，先问组长', got: '方向和显著性不变。注明：去掉了每年专利数都是 0 的企业', tries: [{ got: '没算出来。有些企业每年的专利数都是 0，这种回归算不了', then: '组长找到原因，同意先去掉这些企业，并要求在结果里注明' }] }),
 }))
 ROBUST.push(
   { tool: '再算一遍', code: 'recompute', ask: '三组都换一套算法，从头再算', got: '算出了第二份结果', from: ['录制回放'], sub: 4, need: '只交自己算的，不看第一份结果' },
@@ -301,8 +308,14 @@ export function fateOf(s: AppState, r: Run): string | null {
 }
 
 /** Bot 现在的一句话状态 */
-export function botLine(s: AppState, bot: BotId): { text: string; tone: 'run' | 'warn' | 'ok' | 'idle' } {
-  const last = runs(s).filter((r) => r.bot === bot).at(-1)
+/** 检验跑完了，乙还没批准回传。这时甲看不到结果 */
+export const sealed = (s: AppState, role: Role) => role === 'jia' && s.utest === 'done' && s.cards.some((c) => c.kind === 'handoff' && c.status === 'open')
+/** 这个人看得到的记录 */
+export const runsFor = (s: AppState, role: Role): Run[] =>
+  runs(s).map((r) => (r.id === 'r-utest' && sealed(s, role) ? { ...r, line: '检验跑完了，等乙批准回传', out: undefined, calls: r.calls.map((c) => ({ ...c, got: '乙批准回传以后才能看', items: undefined })) } : r))
+
+export function botLine(s: AppState, bot: BotId, role: Role): { text: string; tone: 'run' | 'warn' | 'ok' | 'idle' } {
+  const last = runsFor(s, role).filter((r) => r.bot === bot).at(-1)
   if (!last) return { text: '还没有活', tone: 'idle' }
   return { text: last.line, tone: last.status }
 }

@@ -25,6 +25,7 @@ const PATHS = {
   back: 'm12 5-5 5 5 5',
   book: 'M4 4h5a2 2 0 0 1 1 1.7A2 2 0 0 1 11 4h5v11h-5a1.5 1.5 0 0 0-1 .6 1.5 1.5 0 0 0-1-.6H4zM10 5.7v9.9',
   close: 'M5 5l10 10M15 5 5 15',
+  plug: 'M7 2.5V7M13 2.5V7M4.5 7h11v2.5a5.5 5.5 0 0 1-11 0zM10 15v3',
   trash: 'M4 6h12M8 6V4h4v2M5.5 6l.7 10.5h7.6L14.5 6',
 } as const
 export type IconName = keyof typeof PATHS

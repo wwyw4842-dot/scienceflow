@@ -105,7 +105,7 @@ describe('每个 Bot 都是小组长', () => {
   const soul = (id: string) => readFileSync(join(import.meta.dirname, `../src/bots/${id}/soul.md`), 'utf8')
   it.each(BOT_IDS)('%s 的 soul.md 写明：自己做、派子 Agent、找别的 Bot、谁来收尾', (id) => {
     const part = soul(id).split('## 我怎么带小组')[1].split('\n## ')[0]
-    for (const k of ['自己做', '派子 Agent', '找别的 Bot', '卡住了', '我来收尾']) expect(part).toContain(`- **${k}**：`)
+    for (const k of ['自己做', '派子 Agent', '找别的 Bot', '排队', '卡住了', '我来收尾']) expect(part).toContain(`- **${k}**：`)
     expect(part).toContain('不用你安排')
     expect(part).toContain('不能再往下派')
     expect(part).toContain('写明怎样算做好')
@@ -232,7 +232,11 @@ describe('消息', () => {
 describe('问 Bot', () => {
   it('只说已经发生的事', () => {
     expect(answer('stat', '拐点是多少？', stateAt(1), 'jia')).toContain('还没跑')
-    expect(answer('stat', '拐点是多少？', stateAt(4), 'jia')).toContain('1.11')
+    // 乙还没批准回传，甲问不到；乙自己问得到。回传以后甲也问得到
+    expect(answer('stat', '拐点是多少？', stateAt(4), 'jia')).not.toContain('1.11')
+    expect(answer('main', '拐点是多少？', stateAt(4), 'jia')).not.toContain('1.11')
+    expect(answer('stat', '拐点是多少？', stateAt(4), 'yi')).toContain('1.11')
+    expect(answer('stat', '拐点是多少？', stateAt(5), 'jia')).toContain('1.11')
     expect(answer('check', '哪条红线没过？', stateAt(1), 'jia')).toContain('强论断必须有检验')
     expect(answer('main', '现在到哪一步了？', stateAt(6), 'jia')).toContain('张老师')
     expect(answer('gate', '两版差在哪里？', stateAt(5), 'jia')).toBe('现在只有一版。')

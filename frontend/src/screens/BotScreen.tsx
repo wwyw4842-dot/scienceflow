@@ -7,7 +7,7 @@ import { MEMBERS } from '../domain/copy'
 import { partyName } from '../domain/feed'
 import { toRemember } from '../domain/memory'
 import { plan } from '../domain/plan'
-import { digest, orderOf, runs, type Output, type Run } from '../domain/runs'
+import { digest, orderOf, runsFor, type Output, type Run } from '../domain/runs'
 import { changedAnchor, currentDraft, nextStep } from '../domain/state'
 import type { AppState, BotId, Party, Role, Slot } from '../domain/types'
 import { detectAnchorConflict, detectSlots } from '../replay/fakeAi'
@@ -15,6 +15,7 @@ import { useStore } from '../store'
 import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
 import { Icon } from '../ui/Icon'
+import { Team } from '../ui/Team'
 import { Avatar } from '../ui/bits'
 import { OutputView, RunView } from '../ui/blocks'
 
@@ -29,7 +30,7 @@ function story(s: AppState, role: Role): Line[] {
   for (const e of s.trace)
     if (['interpret', 'anchors'].includes(e.node) && e.by && (e.kind === 'decide' || e.kind === 'final'))
       out.push({ id: e.id, order: orderOf(e.id), t: 'did', by: e.by, text: e.title.replace(/^(张老师|乙)/, '') + (e.quote ? `：“${e.quote}”` : ''), at: e.at })
-  for (const r of runs(s)) if (orderOf('c10') < r.order) out.push({ id: r.id, order: r.order, t: 'run', r })
+  for (const r of runsFor(s, role)) if (orderOf('c10') < r.order) out.push({ id: r.id, order: r.order, t: 'run', r })
   return [...out, ...private_(s, 'main', role)].sort((a, b) => a.order - b.order)
 }
 /** 自己和这个 Bot 的问答，只有自己看得到 */
@@ -45,12 +46,13 @@ export function BotScreen({ id }: { id: BotId }) {
   const files = route.sub === 'files'
   const main = id === 'main'
   const planning = main && route.sub === 'plan'
+  const team = route.sub === 'team'
   const queue = useMemo(() => asks(s, role), [s, role])
   // 主线的问题，也出现在干这活的 Bot 那里（只有它的主人看得到）
   const ask = queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && BOTS[id].owner === role))
   const small = main ? queue.filter((a) => a !== ask) : []
   const turn = nextStep(s)
-  const lines = useMemo<Line[]>(() => (main ? story(s, role) : [...runs(s).filter((r) => r.bot === id).map((r) => ({ id: r.id, order: r.order, t: 'run' as const, r })), ...private_(s, id, role)].sort((a, b) => a.order - b.order)), [s, role, id, main])
+  const lines = useMemo<Line[]>(() => (main ? story(s, role) : [...runsFor(s, role).filter((r) => r.bot === id).map((r) => ({ id: r.id, order: r.order, t: 'run' as const, r })), ...private_(s, id, role)].sort((a, b) => a.order - b.order)), [s, role, id, main])
   const log = useRef<HTMLDivElement>(null)
   const tail = lines.at(-1)?.id
   // 最新一稿直接摊开，旧稿收起。定稿后正文在最下面单独显示，这里都收起
@@ -62,17 +64,18 @@ export function BotScreen({ id }: { id: BotId }) {
     const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh' : '.ask')
     const bottom = el.scrollHeight - el.clientHeight
     el.scrollTo({ top: q && !job ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
-  }, [tail, ask?.id, job, files, planning])
+  }, [tail, ask?.id, job, files, planning, team])
   const doneSmall = small.length > 0
 
   return (
     <div className="chat">
       <div className="tabs" role="group" aria-label="看什么">
-        <button className={files || planning ? '' : 'on'} aria-pressed={!files && !planning} onClick={() => go(`bot/${id}`)}>聊天</button>
+        <button className={files || planning || team ? '' : 'on'} aria-pressed={!files && !planning && !team} onClick={() => go(`bot/${id}`)}>聊天</button>
         {main && <button className={planning ? 'on' : ''} aria-pressed={planning} onClick={() => go('bot/main/plan')}>计划</button>}
+        <button className={team ? 'on' : ''} aria-pressed={team} onClick={() => go(`bot/${id}/team`)}>小组协作</button>
         <button className={files ? 'on' : ''} aria-pressed={files} onClick={() => go(`bot/${id}/files`)}>档案</button>
       </div>
-      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : (
+      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : team ? <div className="files-w"><Team id={id} /></div> : (
         <>
           <div className="log" ref={log}>
             <div className="log-in">
@@ -117,7 +120,7 @@ function Plan() {
     <div className="files">
       <p className="mut">「结果解读」这一段的安排。前面的做完，总管就接着派下一件，要人批准的会先来问。</p>
       <ol className="plan-l">
-        {plan(s).map((x, i) => (
+        {plan(s, role).map((x, i) => (
           <li key={x.what} className={x.state} aria-current={x.state === 'now' ? 'step' : undefined}>
             <i>{x.state === 'done' ? '✓' : x.state === 'skip' ? '–' : i + 1}</i>
             <Avatar who={x.who} size="sm" />
@@ -173,7 +176,7 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
   const [unsure, setUnsure] = useState(false)
   const slots: Slot[] = ask?.input?.slots && !asking ? detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x)) : []
-  const clash = ask?.input?.slots ? detectAnchorConflict(text, s.anchors) : null
+  const clash = ask?.input?.slots && !asking ? detectAnchorConflict(text, s.anchors) : null
   const clear = () => { setText(''); setDropped([]); setWeak(false); setUnsure(false) }
   const say = () => run(submit!(text, slots), text, () => { clear(); if (id !== 'main') go('bot/main') })
   const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s, role) })) clear() }

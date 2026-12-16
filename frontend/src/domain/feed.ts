@@ -3,7 +3,7 @@
  * 会话按“对方是谁”来分，和聊天软件一样。卡片和检查结果从状态推导，不另存。
  */
 import { asks, type Ask } from './asks'
-import { BOTS, isBot } from './bots'
+import { BOTS, isBot, spaced } from './bots'
 import { MEMBERS, REDLINES } from './copy'
 import { proposals } from './memory'
 import { closeTip, orderOf, runs } from './runs'
@@ -69,7 +69,7 @@ export function posts(s: AppState): Post[] {
     if (r.id === 'r-w-v1' || (r.id === 'r-w-v2' && !draftOf(s, 'v1'))) out.push({ id: 'nt-gave', order: r.order + 0.05, from: 'write', to: 'yi', at: r.at, kind: 'work', text: '甲要求语气鲜明，所以这次没用「默认保守学术语气」。告诉你一声，不用回。' })
   }
   // Bot 想记一条规律，要人批准
-  for (const p of proposals(s)) out.push({ id: p.id, order: p.order, from: p.bot, to: p.to, at: p.at, kind: 'suggest', text: `我想记住一条：“${p.text}”。${p.why}`, ask: asks(s, p.to).find((a) => a.id === p.id), result: p.answer && (p.answer === 'yes' ? '批准了，已经记住' : '没批准，不记') })
+  for (const p of proposals(s)) out.push({ id: p.id, order: p.order, from: p.bot, to: p.to, at: p.at, kind: 'suggest', text: `我想${p.into === p.bot ? '' : `让${spaced(BOTS[p.into].name)}`}记住一条：“${p.text}”。${p.why}`, ask: asks(s, p.to).find((a) => a.id === p.id), result: p.answer && (!p.answer.keep ? '没批准，不记' : p.answer.text === p.text ? '批准了，已经记住' : `改成“${p.answer.text}”，已经记住`) })
   // 检查 Bot 的建议
   for (const r of runs(s)) {
     if (r.bot !== 'check' || r.out?.t !== 'checks') continue

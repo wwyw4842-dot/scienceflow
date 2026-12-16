@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
 import { BOTS } from '../domain/bots'
+import { mcpOf } from '../domain/mcp'
 import { DRAFT_NAME, closeTip, crewOf, fateOf, planOf, type Call, type Output, type Run } from '../domain/runs'
 import { partyName } from '../domain/feed'
 import { comparePair, draftOf, jiaWords } from '../domain/state'
@@ -89,6 +90,8 @@ function Checks({ d }: { d: Draft }) {
 
 /** 一次工具调用。点开看查到了什么、来自哪里 */
 function CallRow({ c, n }: { c: Call; n: number }) {
+  const { go } = useStore()
+  const m = mcpOf(c.code)
   return (
     <details className={c.bad ? 'call bad' : 'call'}>
       <summary>
@@ -105,7 +108,7 @@ function CallRow({ c, n }: { c: Call; n: number }) {
         <div><span className="k">得到</span><span className="words">{c.got}</span></div>
         {c.items && <ul>{c.items.map((x) => <li key={x.k}><span>{x.k}</span>{x.ref ? <Num r={x.ref} /> : x.v && <b>{x.v}</b>}{x.note && <em>{x.note}</em>}</li>)}</ul>}
         {c.from && <div><span className="k">来自</span><span>{c.from.join('、')}</span></div>}
-        <div><span className="k">工具</span><code>{c.code}</code></div>
+        <div><span className="k">工具</span><span><code>{c.code}</code>{m ? <button className="link via" onClick={() => go(`library/mcp/${m.id}`)}>{m.name} MCP</button> : <em className="via">Bot 自带</em>}</span></div>
       </div>
     </details>
   )

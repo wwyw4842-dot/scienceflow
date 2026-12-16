@@ -13,6 +13,8 @@ const SHOTS: [string, number, string, string, string?][] = [
   ['08-memory', 9, 'jia', 'library/bot/write', 'memory.md'],
   ['09-permissions', 6, 'yi', 'library/bot/stat', 'permissions.md'],
   ['10-plan', 4, 'yi', 'bot/main/plan'],
+  ['11-mcp', 6, 'jia', 'library/mcp'],
+  ['12-team', 3, 'yi', 'bot/main/team'],
 ]
 for (const [name, stage, role, to, file] of SHOTS)
   test(name, async ({ page }) => {

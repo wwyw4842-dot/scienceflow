@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
-import { runs } from '../domain/runs'
+import { runsFor } from '../domain/runs'
 import { nodeStatus, staleOf } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
@@ -28,7 +28,7 @@ export function StepPanel() {
   const [edit, setEdit] = useState<{ id: string; text: string } | null>(null)
   const st = nodeStatus(s, n)
   const mine = n.owner === role || role === 'pi'
-  const done = runs(s).filter((r) => RUNS[n.id]?.(r.id)).reverse()
+  const done = runsFor(s, role).filter((r) => RUNS[n.id]?.(r.id)).reverse()
   const naming = edit?.id === n.id ? edit.text : null
   return (
     <aside className="insp" aria-label={n.title}>
