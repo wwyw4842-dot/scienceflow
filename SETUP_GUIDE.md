@@ -166,27 +166,29 @@ backend/
 ├── app/
 │   ├── Http/
 │   │   ├── Controllers/     # ✅ 已完成（10个控制器）
-│   │   └── Middleware/      # ✅ 已完成（2个中间件）
-│   ├── Models/              # ✅ 已完成（17个模型）
+│   │   └── Middleware/      # ✅ 已完成（ValidateRole / CheckRole / ForceJsonResponse）
+│   ├── Models/              # ✅ 已完成（17个模型，User 支持 Sanctum 令牌）
 │   ├── Services/            # ✅ 已完成（4个服务）
-│   ├── Console/             # ⏳ 待创建
-│   ├── Exceptions/          # ⏳ 待创建
-│   └── Providers/           # ⏳ 待创建
-├── bootstrap/               # ⏳ 待创建
+│   ├── Console/             # ✅ 已完成（Kernel）
+│   ├── Exceptions/          # ✅ 已完成（Handler）
+│   └── Providers/           # ✅ 已完成（App / RouteServiceProvider）
+├── bootstrap/               # ✅ 已完成（app.php 内核绑定）
 │   └── app.php
-├── config/                  # ⚠️ 部分完成
-│   └── database.php         # ✅ 已完成
+├── config/                  # ✅ 已完成
+│   ├── auth.php / sanctum.php / cors.php
+│   ├── database.php / logging.php / cache.php / queue.php / filesystems.php
 ├── database/
-│   └── migrations/          # ⏳ 待创建
+│   ├── migrations/          # ✅ 已完成（17张业务表 + 令牌表，共7个迁移）
+│   └── seeders/             # ✅ 已完成（DatabaseSeeder 演示数据）
 ├── routes/
-│   └── api.php              # ✅ 已完成（42个端点）
-├── storage/                 # ⏳ 待创建
+│   └── api.php              # ✅ 已完成（42个端点 + 登录发令牌）
+├── storage/                 # ✅ 已完成（含各运行目录 .gitkeep 占位）
 ├── tests/                   # ✅ 部分完成
-├── vendor/                  # ⏳ 正在安装
-├── artisan                  # ⏳ 待创建
+├── vendor/                  # ✅ 由 composer install 生成（不入库）
+├── artisan                  # ✅ 已完成
 ├── composer.json            # ✅ 已完成
-├── composer.lock            # ⏳ 待生成
-├── .env                     # ⏳ 待创建
+├── composer.lock            # ✅ 已完成
+├── .env.example             # ✅ 已完成（真实 .env 不入库）
 ├── setup-env.bat            # ✅ 已完成
 └── init-laravel.ps1         # ✅ 已完成
 ```
@@ -219,6 +221,8 @@ backend/
 
 **当前进度**：
 - PHP + Composer：✅ 100%
-- 依赖安装：⏳ 进行中
-- Laravel 核心文件：❌ 0%
+- 依赖安装：✅ 已完成（`composer install`）
+- Laravel 核心骨架：✅ 100%（内核 / Provider / config 齐备）
+- 数据库迁移：✅ 100%（17 张业务表 + 令牌表，`php artisan migrate` 一键建库）
 - 业务代码：✅ 100%
+- 版本库清理：✅ vendor / 密钥 / 运行时缓存不再入库
