@@ -9,8 +9,7 @@ import statSoul from '../bots/stat/soul.md?raw'
 import statFlow from '../bots/stat/workflow.md?raw'
 import writeSoul from '../bots/write/soul.md?raw'
 import writeFlow from '../bots/write/workflow.md?raw'
-import { CATEGORIES, SKILLS, skillsOf, usedIn } from '../domain/bots'
-import { MEMBERS } from '../domain/copy'
+import { CATEGORIES, SKILLS, skillsOf } from '../domain/bots'
 import { jiaWords, piNote } from '../domain/state'
 import { DATASET } from '../domain/stats'
 import type { AppState, BotId } from '../domain/types'
@@ -32,12 +31,10 @@ function memoryMd(s: AppState, id: BotId): string {
   const words = jiaWords(s)
   const note = piNote(s)
   const yi = s.utterances.findLast((u) => u.by === 'yi' && u.where === '改判规范')
-  const relayed = s.utterances.filter((u) => u.relayedBy && u.confirmed)
   const said = [
     words && `- 甲，${words.at}：“${words.text}”`,
     yi && `- 乙，${yi.at}：“${yi.text}”`,
     note && `- 张老师，${note.at}：“${note.text}”`,
-    ...relayed.map((u) => `- ${MEMBERS[u.by].name}，${u.at}：“${u.text}”（${MEMBERS[u.relayedBy!].name}代记，本人确认过）`),
   ].filter(Boolean)
   const anchors = `## 课题锚点\n${s.anchors.map((a) => `- **${a.label}**：${a.value}`).join('\n')}`
   const data = `## 数据和表\n- ${DATASET.file}：${DATASET.firms.toLocaleString('en-US')} 家企业，${DATASET.years}（示例数据）\n- 表 2：基准回归\n${s.utest === 'done' ? '- 表 3：倒 U 型检验\n' : ''}`
@@ -46,7 +43,7 @@ function memoryMd(s: AppState, id: BotId): string {
 }
 
 const FILES = ['soul.md', 'workflow.md', 'skills.md', 'memory.md'] as const
-const NOTE: Record<(typeof FILES)[number], string> = { 'soul.md': '它是谁，守什么规矩', 'workflow.md': '它怎么干活', 'skills.md': '它会的技能，自动整理', 'memory.md': '它记得的事，随进度更新' }
+const NOTE: Record<(typeof FILES)[number], string> = { 'soul.md': '它是谁，怎么带小组，守什么规矩', 'workflow.md': '它怎么干活', 'skills.md': '它会的技能，自动整理', 'memory.md': '它记得的事，随进度更新' }
 
 export function BotFiles({ id, onSkill }: { id: BotId; onSkill?: (skill: string) => void }) {
   const { s, go } = useStore()
@@ -66,4 +63,3 @@ export function BotFiles({ id, onSkill }: { id: BotId; onSkill?: (skill: string)
     </div>
   )
 }
-export const skillPlace = (id: string) => usedIn(id).map((u) => `${u.flow.name}第 ${u.n} 步`)

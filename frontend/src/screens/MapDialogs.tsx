@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MEMBERS, ZONE } from '../domain/copy'
-import type { Anchor, Role, Zone } from '../domain/types'
+import type { Anchor, Zone } from '../domain/types'
 import { YI_SAMPLE_REASON } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { Dialog, Quote } from '../ui/bits'
@@ -28,28 +28,6 @@ export function AddStepDialog({ onClose }: { onClose: () => void }) {
         </div>
         <p className="mut">新步骤由{role === 'pi' ? '张老师' : '你'}主责，可以拖动，也可以从圆点拉线连到别的步骤。</p>
         <div className="dialog-a"><button type="button" className="btn sec" onClick={onClose}>取消</button><button className="btn pri" disabled={!title.trim()}>新增</button></div>
-      </form>
-    </Dialog>
-  )
-}
-
-export function RelayDialog({ by, onClose }: { by: Role; onClose: () => void }) {
-  const { s, act, role, notify } = useStore()
-  const [at, setAt] = useState('interpret')
-  const [text, setText] = useState('')
-  const name = MEMBERS[by].name
-  return (
-    <Dialog title={`记一句${name}说的话`} onClose={onClose}>
-      <form onSubmit={(e) => {
-        e.preventDefault()
-        if (act({ type: 'relay', as: role, by, text, nodeId: at })) { onClose(); notify(`已请${name}确认，确认前不算数`) }
-      }}>
-        <p className="mut">比如组会或微信里说的。{name}确认以后，才算作本人的原话。</p>
-        <label className="f-l" htmlFor="rl-t">原话</label>
-        <textarea id="rl-t" autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="照原样写，不要概括" />
-        <label className="f-l" htmlFor="rl-n">关于哪一步</label>
-        <select id="rl-n" value={at} onChange={(e) => setAt(e.target.value)}>{s.nodes.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}</select>
-        <div className="dialog-a"><button type="button" className="btn sec" onClick={onClose}>取消</button><button className="btn pri" disabled={!text.trim()}>请{name}确认</button></div>
       </form>
     </Dialog>
   )

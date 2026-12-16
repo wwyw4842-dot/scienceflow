@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { checkAdherence, plainText, runRedlines } from '../src/domain/checks'
 import { ARTIFACTS, U, U_ESTIMATE, uTest } from '../src/domain/stats'
 import {
-  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, relayedOn, snippetStats, stageOf, stateAt,
+  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, snippetStats, stageOf, stateAt,
 } from '../src/domain/state'
 import { JIA_WORDS, PI_NOTE, YI_REASON, detectSlots } from '../src/replay/fakeAi'
 import type { Action } from '../src/domain/state'
@@ -206,29 +206,6 @@ describe('原话逐字保存', () => {
   it('规则理由不替用户编引语', () => {
     const s = reduce(initialState(), say('写得有力！'))
     expect(s.utterances.at(-1)!.rule![0].reason).not.toContain('结论要写得鲜明')
-  })
-})
-
-describe('代录原话', () => {
-  const text = '机制先别写进结论。'
-  const s1 = reduce(initialState(), { type: 'relay', as: 'jia', by: 'pi', text, nodeId: 'interpret' })
-  const card = s1.cards.at(-1)!
-  it('本人确认前不生效，确认后逐字出现在那一步', () => {
-    expect(inbox(s1, 'pi').map((c) => c.id)).toEqual([card.id])
-    expect(relayedOn(s1, 'interpret')).toEqual([])
-    const s2 = reduce(s1, { type: 'resolveCard', as: 'pi', card: card.id, result: '已确认' })
-    expect(relayedOn(s2, 'interpret').map((u) => u.text)).toEqual([text])
-  })
-  it('否认后不生效；别人不能代替确认；不能代录自己', () => {
-    expect(relayedOn(reduce(s1, { type: 'resolveCard', as: 'pi', card: card.id, result: '不是原话，未生效' }), 'interpret')).toEqual([])
-    expect(reduce(s1, { type: 'resolveCard', as: 'jia', card: card.id, result: '已确认' })).toBe(s1)
-    const s0 = initialState()
-    expect(reduce(s0, { type: 'relay', as: 'jia', by: 'jia', text, nodeId: 'interpret' })).toBe(s0)
-  })
-  it('同时有两句待确认时，只确认卡片对应的那句', () => {
-    const s = reduce(reduce(initialState(), { type: 'relay', as: 'yi', by: 'jia', text, nodeId: 'lit' }), { type: 'resolveCard', as: 'jia', card: 'c-relay', result: '已确认' })
-    expect(relayedOn(s, 'idea')).toHaveLength(1)
-    expect(relayedOn(s, 'lit')).toHaveLength(0)
   })
 })
 

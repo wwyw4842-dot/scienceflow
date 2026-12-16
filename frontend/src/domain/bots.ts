@@ -24,7 +24,7 @@ export const CATEGORIES: { id: Category; name: string; note: string }[] = [
   { id: 'check', name: '检查', note: '前三条是红线，有一条没过就不能定稿。原话遵从只是提醒。' },
   { id: 'norm', name: '写作规范', note: '可用可不用。和成员的原话冲突时，自动让位。' },
   { id: 'method', name: '统计方法', note: '固定的算法，同样的数据得到同样的结果。' },
-  { id: 'team', name: '协作', note: '记原话、派活、交接、对比，让三个人接得上。' },
+  { id: 'team', name: '协作', note: '记原话、派活、分工、交接，让三个人和五个 Bot 接得上。' },
 ]
 
 export interface Skill { id: string; name: string; desc: string; cat: Category; snippet?: SnippetId; redline?: keyof typeof REDLINES }
@@ -53,6 +53,8 @@ export const SKILLS: Skill[] = [
   { id: 'remember', name: '记住原话和批注', desc: '一字不改地保存，之后的写作都照着来。', cat: 'team' },
   { id: 'anchorGuard', name: '核对锚点', desc: '原话和锚点对不上时，去问张老师，不直接改。', cat: 'team' },
   { id: 'dispatch', name: '派活给 Bot', desc: '看这件事该谁做，交给对应的 Bot。', cat: 'team' },
+  { id: 'crew', name: '派子 Agent 分头做', desc: '几件事互不影响时，一件派一个，同时做，组长核对后合起来。', cat: 'team' },
+  { id: 'askBot', name: '找别的 Bot 帮忙', desc: '只问它已经有的结果。要它开新的活，先请它的主人点头。', cat: 'team' },
   { id: 'handoff', name: '起草交接单', desc: '附上原话和完成标准，等人点发送。', cat: 'team' },
   { id: 'branch', name: '另写一版', desc: '有人不同意时另写一版，原来那版不动。', cat: 'team' },
   { id: 'compare', name: '并排对比两版', desc: '指出两版到底差在哪里，其余是否相同。', cat: 'team' },
@@ -65,13 +67,13 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
   {
     id: 'interpret', name: '结果解读写作', uses: ['interpret'],
     steps: [
-      { name: '读懂原话', bot: 'main', skills: ['slots', 'remember', 'anchorGuard', 'dispatch'] },
-      { name: '挑规范，写正文', bot: 'write', skills: ['conservative', 'coefReport', 'threeLine', 'turningPoint', 'logUnit', 'litExpand'] },
-      { name: '查红线和原话', bot: 'check', skills: ['backlink', 'claim', 'unit', 'adherence'] },
+      { name: '读懂原话', bot: 'main', skills: ['slots', 'remember', 'anchorGuard', 'crew', 'dispatch'] },
+      { name: '挑规范，写正文', bot: 'write', skills: ['conservative', 'coefReport', 'threeLine', 'turningPoint', 'logUnit', 'litExpand', 'crew', 'askBot'] },
+      { name: '查红线和原话', bot: 'check', skills: ['backlink', 'claim', 'unit', 'adherence', 'crew', 'askBot'] },
       { name: '缺证据就交接', bot: 'main', human: '发起人点发送', skills: ['handoff'] },
       { name: '意见不同就另写一版', bot: 'write', human: '同学复核', skills: ['branch'] },
-      { name: '把两版摆在一起', bot: 'gate', skills: ['compare'] },
-      { name: '送老师定稿', bot: 'gate', human: '张老师决定', skills: ['digest', 'remember'] },
+      { name: '把两版摆在一起', bot: 'gate', skills: ['compare', 'crew'] },
+      { name: '送老师定稿', bot: 'gate', human: '张老师决定', skills: ['digest', 'askBot', 'remember'] },
     ],
   },
   {
@@ -79,9 +81,9 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
     steps: [
       { name: '认数据', bot: 'stat', skills: ['probe', 'variableTable'] },
       { name: '跑回归', bot: 'stat', skills: ['twfe', 'fixedEffects'] },
-      { name: '再算一遍', bot: 'stat', skills: ['recompute'] },
-      { name: '出表', bot: 'stat', skills: ['table', 'threeLine'] },
-      { name: '稳健性检验', bot: 'stat', skills: ['robustOrder'] },
+      { name: '再算一遍', bot: 'stat', skills: ['recompute', 'crew'] },
+      { name: '出表', bot: 'stat', skills: ['table', 'threeLine', 'askBot'] },
+      { name: '稳健性检验', bot: 'stat', skills: ['robustOrder', 'crew'] },
     ],
   },
   {
@@ -89,14 +91,20 @@ export const FLOWS: { id: string; name: string; uses: string[]; steps: FlowStep[
     steps: [
       { name: '认数据', bot: 'stat', skills: ['probe'] },
       { name: '加二次项回归', bot: 'stat', skills: ['twfe'] },
-      { name: '检验形状', bot: 'stat', skills: ['sasabuchi'] },
-      { name: '算拐点区间', bot: 'stat', skills: ['fieller', 'turningPoint'] },
-      { name: '再算一遍', bot: 'stat', skills: ['recompute'] },
-      { name: '出表和图', bot: 'stat', skills: ['table'] },
+      { name: '检验形状', bot: 'stat', skills: ['sasabuchi', 'crew'] },
+      { name: '算拐点区间', bot: 'stat', skills: ['fieller', 'turningPoint', 'crew'] },
+      { name: '再算一遍', bot: 'stat', skills: ['recompute', 'crew'] },
+      { name: '出表和图', bot: 'stat', skills: ['table', 'askBot'] },
     ],
   },
 ]
 /** 这个技能用在哪条配方的第几步 */
 export const usedIn = (id: string) =>
   FLOWS.flatMap((f) => f.steps.flatMap((x, i) => (x.skills.includes(id) ? [{ flow: f, n: i + 1, step: x }] : [])))
+/** 写成一句话：同一条配方的几步并在一起 */
+export const placeOf = (id: string) =>
+  FLOWS.flatMap((f) => {
+    const n = usedIn(id).filter((u) => u.flow === f).map((u) => u.n)
+    return n.length ? [`${f.name}第 ${n.join('、')} 步`] : []
+  }).join('，')
 export const skillsOf = (bot: BotId) => SKILLS.filter((k) => usedIn(k.id).some((u) => u.step.bot === bot))

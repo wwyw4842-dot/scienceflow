@@ -3,6 +3,7 @@
  * 全部从状态推导，不另存一份，所以和正文、卡片不会对不上。
  */
 import { JIA_WORDS, canReplayNote } from '../replay/fakeAi'
+import { BOTS, spaced } from './bots'
 import { hedgesIn, refsOf } from './checks'
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
 import { changedAnchor, comparePair, draftOf, jiaWords, piNote } from './state'
@@ -23,6 +24,12 @@ export interface Call {
   /** 知识来源 */
   from?: string[]
   bad?: boolean
+  /** 派给第几个子 Agent。不写就是组长自己做的 */
+  sub?: number
+  /** 找哪个 Bot 帮的忙 */
+  help?: BotId
+  /** 子 Agent 还没交回来 */
+  wait?: boolean
 }
 export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair' } | { t: 'handoff' }
 export interface Run {
@@ -32,6 +39,8 @@ export interface Run {
   /** 谁派的 */
   by: Party
   task: string
+  /** 组长为什么这样安排：自己做、派子 Agent，还是找别的 Bot 帮忙 */
+  why: string
   /** 一句话结果 */
   line: string
   at: string
@@ -41,9 +50,19 @@ export interface Run {
   out?: Output
 }
 
+/** 这趟活派了几个子 Agent、找了哪些 Bot。数目从调用记录里数，不另写，所以不会对不上 */
+export const crewOf = (r: Run) => new Set(r.calls.flatMap((c) => c.sub ?? [])).size
+export const helpersOf = (r: Run) => [...new Set(r.calls.flatMap((c) => c.help ?? []))]
+export function planOf(r: Run): string {
+  const n = crewOf(r)
+  const help = helpersOf(r).map((b) => BOTS[b].name).join('、')
+  const how = [n && `派了 ${n} 个子 Agent`, help && `找${spaced(help)}帮忙`].filter(Boolean).join('，')
+  return `${how || '自己做，没派子 Agent'}。${r.why}`
+}
+
 /** 初始记录的先后。之后的记录用自增编号排序 */
 const SEED_ORDER: Record<string, number> = {
-  m1: 1, m2: 2, u2: 3, 'c-relay': 3, 't-l1': 4, 't-b1': 5, 't-b2': 5.1, m4: 6, m5: 7, 'c-stale': 8, 't-b3': 9, 'c-done': 9, u1: 0,
+  m1: 1, m2: 2, 't-l1': 4, 't-b1': 5, 't-b2': 5.1, m4: 6, m5: 7, 'c-stale': 8, 't-b3': 9, 'c-done': 9, u1: 0,
 }
 export const orderOf = (id: string) => SEED_ORDER[id] ?? Number(id.slice(1))
 const when = (e: TraceEvent) => e.at.split('，')[0]
@@ -65,6 +84,7 @@ function writeCalls(s: AppState, d: Draft): Call[] {
     base.splice(1, 0, { tool: '读复核意见', code: 'read_review', ask: '乙要改什么，为什么', got: `乙要求用上「${SNIPPETS[why.snippet].name}」。理由：“${why.reason}”`, from: ['原话记录'] })
   }
   if (d.id === 'v3' && note) base.splice(1, 0, { tool: '读批注', code: 'read_note', ask: '张老师的批注', got: `“${note.text}”`, from: ['原话记录'] })
+  if (d.id === 'v2') base.splice(1, 0, { tool: '核对表 3', code: 'ask_bot', ask: '表 3 是不是最新的，能不能引用', got: '是最新的，两套算法结果一致，可以引用', from: ['统计 Bot 的记录'], help: 'stat' })
   for (const t of tablesOf(d)) {
     const refs = [...new Set(refsOf(d.segs))].filter((r) => r.startsWith(t)) as NumRef[]
     base.push({
@@ -73,11 +93,26 @@ function writeCalls(s: AppState, d: Draft): Call[] {
     })
   }
   base.push({ tool: '写正文', code: 'write_paragraph', ask: d.id === 'v1' ? '写初稿' : d.id === 'B' ? '另写一版，A 版不动' : '改写', got: d.id === 'B' ? '写好了 B 版' : `写好了${DRAFT_NAME[d.id]}`, from: ['录制回放'] })
-  return base
+  // 初稿和第二稿要查好几样，互不影响，一样派一个子 Agent；B 版和第三稿只改一处，自己做
+  if (d.id !== 'v1' && d.id !== 'v2') return base
+  let n = 0
+  return base.map((c) => (/^(search_|read_table)/.test(c.code) ? { ...c, sub: ++n } : c))
 }
 const sp = (x: string) => (/^[A-Za-z]/.test(x) ? ` ${x}` : x)
 export const DRAFT_NAME: Record<Draft['id'], string> = { v1: '初稿', v2: '第二稿', B: 'B 版', v3: '第三稿' }
 
+const WRITE_WHY: Record<Draft['id'], string> = {
+  v1: '规范、文献和数字互不影响，分头查更快。',
+  v2: '规范和数字分头查。表 3 是统计 Bot 出的，先问它能不能用。',
+  B: '只改语气这一处，自己改更稳。',
+  v3: '只照批注改一处，自己改更稳。',
+}
+
+/** 42 篇笔记分给三个子 Agent 读，组长合并去重 */
+const READ_NOTES: Call[] = [
+  ...[['第 1–14 篇', '标出 3 个研究空白'], ['第 15–28 篇', '标出 2 个研究空白'], ['第 29–42 篇', '标出 3 个研究空白']].map(([ask, got], i) => ({ tool: '读文献笔记', code: 'search_notes', ask, got, from: ['文献笔记（示例）'], sub: i + 1 })),
+  { tool: '合并去重', code: 'merge_results', ask: '三份结果有没有重复', got: '去掉 2 个重复的，剩 6 个研究空白' },
+]
 const LIT: Call = {
   tool: '查文献笔记', code: 'search_notes', ask: '数字经济、绿色创新、倒 U 型', got: '42 篇笔记里有 3 条相关',
   items: [
@@ -110,11 +145,11 @@ const reg = (t: ArtifactId): Call[] => [
   { tool: '跑回归', code: 'run_regression', ask: t === 't3' ? '加入 dig_index 的二次项，控制企业和年份' : '控制企业和年份，标准误按企业聚类', got: `算出${ARTIFACTS[t].name}的系数`, items: (t === 't3' ? (['t3.b1', 't3.b2'] as NumRef[]) : (['t2.b'] as NumRef[])).map((r) => ({ k: ARTIFACTS[t].fields[r.split('.')[1]].label, v: num(r), ref: r })), from: ['录制回放'] },
   ...(t === 't3'
     ? [
-        { tool: '检验形状', code: 'sasabuchi_test', ask: '曲线两端的斜率方向是否相反', got: `t = ${num('t3.t')}，p = ${num('t3.p')}，支持倒 U 型`, from: ['录制回放'] },
-        { tool: '算拐点区间', code: 'fieller_interval', ask: '拐点在哪里，可能落在哪一段', got: `拐点 ${num('t3.turning')}，95% 区间 ${num('t3.ciLow')} 至 ${num('t3.ciHigh')}`, from: ['录制回放'] },
+        { tool: '检验形状', code: 'sasabuchi_test', ask: '曲线两端的斜率方向是否相反', got: `t = ${num('t3.t')}，p = ${num('t3.p')}，支持倒 U 型`, from: ['录制回放'], sub: 1 },
+        { tool: '算拐点区间', code: 'fieller_interval', ask: '拐点在哪里，可能落在哪一段', got: `拐点 ${num('t3.turning')}，95% 区间 ${num('t3.ciLow')} 至 ${num('t3.ciHigh')}`, from: ['录制回放'], sub: 2 },
       ]
     : []),
-  { tool: '再算一遍', code: 'recompute', ask: '换一套算法，结果是否一致', got: '一致', from: ['录制回放'] },
+  { tool: '再算一遍', code: 'recompute', ask: '换一套算法，结果是否一致', got: '一致', from: ['录制回放'], sub: t === 't3' ? 3 : 1 },
   { tool: '存成表', code: 'save_table', ask: '出三线表' + (t === 't3' ? '和曲线图' : ''), got: `存为${ARTIFACTS[t].name}（${ARTIFACTS[t].hash}）` },
 ]
 
@@ -124,13 +159,13 @@ export function runs(s: AppState): Run[] {
   const ev = (f: (e: TraceEvent) => boolean) => s.trace.filter(f)
 
   for (const e of ev((x) => x.id === 't-l1'))
-    add({ id: 'r-lit', order: orderOf(e.id), bot: 'write', by: 'jia', task: '整理文献与研究空白', line: '整理了 42 篇文献，标出 6 个研究空白', at: when(e), status: 'ok', calls: [{ ...LIT, ask: '数字经济与绿色创新', got: '读了 42 篇笔记，标出 6 个研究空白', items: undefined }] })
+    add({ id: 'r-lit', order: orderOf(e.id), bot: 'write', by: 'jia', task: '整理文献与研究空白', line: '整理了 42 篇文献，标出 6 个研究空白', at: when(e), status: 'ok', calls: READ_NOTES, why: '笔记多，分成三份同时读，我来合并。' })
   for (const e of ev((x) => x.id === 't-b1'))
-    add({ id: 'r-base', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '跑基准回归', line: '跑完了基准回归，存为表 2', at: when(e), cost: cost(e), status: 'ok', calls: reg('t2'), out: { t: 'table', id: 't2' } })
+    add({ id: 'r-base', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '跑基准回归', line: '跑完了基准回归，存为表 2', at: when(e), cost: cost(e), status: 'ok', calls: reg('t2'), why: '复算派给它，不让它看第一遍的结果。', out: { t: 'table', id: 't2' } })
   add(
     s.utest === 'done'
-      ? { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '三组稳健性检验都跑完了，结论不变', at: '周三', status: 'ok', calls: ROBUST.map((x) => ({ ...x })) }
-      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '稳健性检验跑了 1 组，还有 2 组', at: '周三', status: 'run', calls: ROBUST.slice(0, 1) },
+      ? { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '三组稳健性检验都跑完了，结论不变', at: '周三', status: 'ok', calls: ROBUST, why: ROBUST_WHY }
+      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '稳健性检验跑了 1 组，还有 2 组', at: '周三', status: 'run', calls: ROBUST.map((c, i) => (i ? { ...c, got: '还在跑', wait: true } : c)), why: ROBUST_WHY },
   )
 
   // 甲说过的每一句都留记录，包括没有录制、碰到锚点的
@@ -139,16 +174,17 @@ export function runs(s: AppState): Run[] {
     add({
       id: `r-say-${u.id}`, order: orderOf(u.id) + 0.1, bot: 'main', by: 'jia', task: '读懂甲的原话', at: u.at, status: clash ? 'warn' : 'ok',
       line: clash ? '这句话和主样本对不上，已请张老师决定' : '记下了原话，交给写作 Bot',
+      why: clash ? '原话不能转手。对不上锚点，就先不往下派。' : '原话不能转手，记好了再交给写作 Bot。',
       calls: [
         { tool: '记原话', code: 'remember', ask: '甲刚说的话', got: `“${u.text}”，一字不改`, from: ['原话记录'] },
         { tool: '认要求', code: 'detect_slots', ask: '这句话里有哪些要求', got: u.slots.length ? u.slots.map((x) => `${x.label}：${x.value}`).join('，') : '没有认出要求', from: ['关键词规则'] },
         { tool: '核对锚点', code: 'check_anchors', ask: '和四个锚点有没有冲突', got: clash ? '和主样本不一致' : '没有冲突', items: s.anchors.map((x) => ({ k: x.label, v: x.value })), from: ['课题锚点'], bad: clash },
-        ...(clash ? [] : [{ tool: '派活', code: 'dispatch', ask: '该谁来做', got: '交给写作 Bot' }]),
+        ...(clash ? [] : [{ tool: '派活', code: 'dispatch', ask: '该谁来做，谁先谁后', got: '写作 Bot 先写，检查 Bot 再查' }]),
       ],
     })
     if (u.rule)
       add({
-        id: `r-rule-${u.id}`, order: orderOf(u.id) + 0.2, bot: 'write', by: 'main', task: '按甲的原话写初稿', line: '这句话没有录制过，没有写出正文', at: u.at, status: 'warn',
+        id: `r-rule-${u.id}`, order: orderOf(u.id) + 0.2, bot: 'write', by: 'main', task: '按甲的原话写初稿', line: '这句话没有录制过，没有写出正文', at: u.at, status: 'warn', why: '先看有没有录制，没有就停下。',
         calls: [
           { tool: '查规范库', code: 'search_skills', ask: '这一步能用哪些写作规范', got: '离线时按默认规则挑选', items: decisionItems(u.rule), from: ['规范库'] },
           { tool: '写正文', code: 'write_paragraph', ask: '写初稿', got: changedAnchor(s) ? '锚点改过，没有对应的录制' : `没有录制。示例原话是“${JIA_WORDS}”`, bad: true },
@@ -163,39 +199,40 @@ export function runs(s: AppState): Run[] {
     const at = d.at
     const o = orderOf(e.id)
     add({
-      id: `r-w-${d.id}`, order: o, bot: 'write', by: 'main', at, cost: cost(e), status: 'ok', out: { t: 'draft', id: d.id }, calls: writeCalls(s, d),
+      id: `r-w-${d.id}`, order: o, bot: 'write', by: 'main', at, cost: cost(e), status: 'ok', out: { t: 'draft', id: d.id }, calls: writeCalls(s, d), why: WRITE_WHY[d.id],
       task: d.id === 'v1' ? '按甲的原话写初稿' : d.id === 'v2' ? '用表 3 更新正文' : d.id === 'B' ? '按乙的意见另写一版' : '按张老师的批注改正文',
       line: d.id === 'B' ? '另写了 B 版，甲的 A 版没有动' : `写好了${DRAFT_NAME[d.id]}`,
     })
     add({
-      id: `r-c-${d.id}`, order: o + 0.1, bot: 'check', by: 'main', at, cost: '0.1 秒', status: n === 3 ? 'ok' : 'warn', out: { t: 'checks', id: d.id }, calls: checkCalls(s, d),
+      id: `r-c-${d.id}`, order: o + 0.1, bot: 'check', by: 'main', at, cost: '0.1 秒', status: n === 3 ? 'ok' : 'warn', out: { t: 'checks', id: d.id }, calls: checkCalls(s, d), why: '只有一段，代码一下就查完。',
       task: `检查${sp(DRAFT_NAME[d.id])}`, line: n === 3 ? `${DRAFT_NAME[d.id]}的三条红线都过了` : `${DRAFT_NAME[d.id]}有 ${3 - n} 条红线没过：${d.checks.filter((c) => !c.ok).map((c) => REDLINES[c.id].name).join('、')}`,
     })
     if (d.id === 'B' && comparePair(s))
       add({
-        id: 'r-g-pair', order: o + 0.2, bot: 'gate', by: 'main', at: '周四 15:24', status: 'ok', task: '把两版摆给张老师', line: '把两版摆在了一起，等张老师选', out: { t: 'pair' },
+        id: 'r-g-pair', order: o + 0.2, bot: 'gate', by: 'main', at: '周四 15:24', status: 'ok', task: '把两版摆给张老师', line: '把两版摆在了一起，等张老师选', out: { t: 'pair' }, why: '两边各看各的，免得偏向一边。',
         calls: [
           { tool: '对比输入', code: 'compare_inputs', ask: 'A、B 两版的数据、表和写作要求', got: '数据和表都一样，写作要求只差一条：语气要不要保守', from: ['原话记录', '规范库', '表 3'] },
-          { tool: '摆证据', code: 'collect_evidence', ask: '双方的原话和引用的表', got: '甲、乙的原话各一句，表 3', from: ['原话记录', '表 3'] },
+          { tool: '收 A 版的依据', code: 'collect_evidence', ask: '甲为什么这样写', got: '甲的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 1 },
+          { tool: '收 B 版的依据', code: 'collect_evidence', ask: '乙为什么要改', got: '乙的原话一句，引用表 3', from: ['原话记录', '表 3'], sub: 2 },
           { tool: '送去决定', code: 'ask_person', ask: '张老师选哪一版', got: '已发到张老师的消息里' },
         ],
       })
   }
   for (const e of ev((x) => x.kind === 'wait' && x.title === '交接给乙'))
     add({
-      id: 'r-hand', order: orderOf(e.id), bot: 'main', by: 'jia', task: '请乙补检验', line: '把交接单发给了乙', at: when(e), status: 'ok', out: { t: 'handoff' },
+      id: 'r-hand', order: orderOf(e.id), bot: 'main', by: 'jia', task: '请乙补检验', line: '把交接单发给了乙', at: when(e), status: 'ok', out: { t: 'handoff' }, why: '要发给人的东西，不转手。',
       calls: [
         { tool: '写交接单', code: 'draft_handoff', ask: '缺什么，怎样算完成', got: '附上甲的原话和两条完成标准', from: ['原话记录', '检查结果'] },
         { tool: '发消息', code: 'send_message', ask: '甲点了发送', got: '已发到乙的消息里' },
       ],
     })
   for (const e of ev((x) => x.node === 'utest' && x.kind === 'code'))
-    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '做倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), out: { t: 'table', id: 't3' } })
+    add({ id: 'r-utest', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '做倒 U 型检验', line: `检验支持倒 U 型，拐点 ${num('t3.turning')}`, at: when(e), cost: cost(e), status: 'ok', calls: reg('t3'), why: '回归出来以后，检验、区间和复算互不影响，同时做。', out: { t: 'table', id: 't3' } })
   for (const e of ev((x) => x.node === 'signoff'))
     add({
-      id: 'r-g-sign', order: orderOf(e.id), bot: 'gate', by: 'main', at: when(e), status: 'ok', task: '送老师定稿', line: '把正文送给张老师定稿',
+      id: 'r-g-sign', order: orderOf(e.id), bot: 'gate', by: 'main', at: when(e), status: 'ok', task: '送老师定稿', line: '把正文送给张老师定稿', why: '红线过没过，它最清楚。',
       calls: [
-        { tool: '核对红线', code: 'check_ready', ask: '三条红线都过了吗', got: '都过了', from: ['检查结果'] },
+        { tool: '核对红线', code: 'check_ready', ask: '三条红线都过了吗', got: '都过了', from: ['检查结果'], help: 'check' },
         { tool: '整理变化', code: 'collect_digest', ask: '这周有哪些变化要告诉张老师', got: `${digest(s).length} 条`, items: digest(s).map((x) => ({ k: x.text, note: x.at })), from: ['各个 Bot 的记录'] },
         { tool: '送去决定', code: 'ask_person', ask: '能不能定稿', got: '已发到张老师的消息里' },
       ],
@@ -203,7 +240,7 @@ export function runs(s: AppState): Run[] {
   const note = piNote(s)
   if (note)
     add({
-      id: 'r-note', order: orderOf(note.id) + 0.1, bot: 'gate', by: 'pi', task: '记下张老师的批注', line: '记下了批注，交给写作 Bot', at: note.at, status: 'ok',
+      id: 'r-note', order: orderOf(note.id) + 0.1, bot: 'gate', by: 'pi', task: '记下张老师的批注', line: '记下了批注，交给写作 Bot', at: note.at, status: 'ok', why: '批注要一字不改，不转手。',
       calls: [
         { tool: '记批注', code: 'remember', ask: '张老师写的话', got: `“${note.text}”，一字不改`, from: ['原话记录'] },
         { tool: '找录制', code: 'find_recording', ask: '有没有按这条批注改写的录制', got: canReplayNote(note.text, draftOf(s, 'v3')?.branch ?? draftOf(s, s.adopted)?.branch ?? 'A') ? '有' : '没有，正文不会变' },
@@ -212,7 +249,8 @@ export function runs(s: AppState): Run[] {
   return out.sort((a, b) => a.order - b.order)
 }
 
-const ROBUST: Call[] = ['换变量：把专利申请数换成发明专利数', '换样本：去掉前两年的数据', '换方法：把线性回归换成泊松回归'].map((x) => ({ tool: '跑回归', code: 'run_regression', ask: x, got: '方向和显著性不变', from: ['录制回放'] }))
+const ROBUST_WHY = '三组检验互不影响，一组派一个，同时跑。'
+const ROBUST: Call[] = ['换变量：把专利申请数换成发明专利数', '换样本：去掉前两年的数据', '换方法：把线性回归换成泊松回归'].map((x, i) => ({ tool: '跑回归', code: 'run_regression', ask: x, got: '方向和显著性不变', from: ['录制回放'], sub: i + 1 }))
 
 /** 把关 Bot 给张老师的“这周有什么变化”。只列真实发生过的 */
 export function digest(s: AppState): { text: string; at: string; bot: BotId }[] {
@@ -229,6 +267,11 @@ export const closeTip = () => `拐点 ${num('t3.turning')} 离样本上界 ${num
 
 /** 一趟活交出去以后怎样了 */
 export function fateOf(s: AppState, r: Run): string | null {
+  if (r.out?.t === 'table') {
+    const { id } = r.out
+    const used = s.drafts.filter((d) => tablesOf(d).includes(id)).map((d) => DRAFT_NAME[d.id])
+    return used.length ? `写作 Bot 在${used.join('、').replace(/^B/, ' B')}里用了它的数字` : null
+  }
   if (r.out?.t !== 'draft') return null
   const adopted = draftOf(s, s.adopted)
   switch (r.out.id) {

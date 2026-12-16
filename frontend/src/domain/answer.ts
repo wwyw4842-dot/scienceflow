@@ -1,6 +1,7 @@
 /** 离线版的问答：只按关键词回答已经发生的事，答不上来就直说。 */
 import { MEMBERS, REDLINES, SNIPPETS, usedLabel } from './copy'
-import { DRAFT_NAME, digest } from './runs'
+import { BOTS, BOT_IDS, spaced } from './bots'
+import { DRAFT_NAME, crewOf, digest, planOf, runs } from './runs'
 import { changedAnchor, comparePair, currentDraft, nextStep } from './state'
 import { num } from './stats'
 import type { AppState, BotId } from './types'
@@ -14,7 +15,7 @@ const CAN: Record<BotId, string> = {
 }
 
 /** 这句话像不像在提问。没打问号也算 */
-export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在/.test(t.trim()) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
+export const isQuestion = (t: string) => /[?？]\s*$/.test(t) || /(吗|呢|么|没有|了没)[。！!]?\s*$|^(什么|怎么|为什么|哪|谁|几|多少)|到哪|多少|怎么用|是什么|哪一?步|哪条|差在|几个子/.test(t.trim()) || /^(你好|您好|hi|hello|在吗)/i.test(t.trim())
 export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 
 export function answer(bot: BotId, text: string, s: AppState): string {
@@ -22,6 +23,13 @@ export function answer(bot: BotId, text: string, s: AppState): string {
   const d = currentDraft(s)
   if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。要改得张老师同意。`
   if (/红线.*(什么|意思|是啥)|什么.*红线/.test(text)) return '红线是三条必须过的检查：数字有出处、强结论有检验、读法和变量形式对得上。有一条没过就不能定稿。'
+  if (/子 ?agent|分工|怎么安排|帮手|小组/i.test(text)) {
+    const list = runs(s)
+    // 总管说全组的情况，别的 Bot 说自己最近一趟
+    if (bot === 'main') return `我派活给四个 Bot，它们各带一个小组，派不派子 Agent 自己判断。到现在：${BOT_IDS.filter((b) => b !== 'main').map((b) => { const n = list.filter((r) => r.bot === b).reduce((k, r) => k + crewOf(r), 0); return `${spaced(BOTS[b].name)}${n ? `派过 ${n} 个` : '没派过'}` }).join('，')}。`
+    const r = list.findLast((x) => x.bot === bot)
+    return r ? `最近一趟活是${r.task}。${planOf(r)}` : '我还没有干过活。活来了，我自己判断是自己做，还是派子 Agent。'
+  }
   if (hit(/到哪|哪一步|进度|下一步|轮到|该谁/, 'write', 'stat', 'check', 'gate')) {
     if (changedAnchor(s)) return '锚点改过了，后面的步骤先停下，等张老师决定。'
     const n = nextStep(s)
@@ -36,6 +44,6 @@ export function answer(bot: BotId, text: string, s: AppState): string {
     return bad.length ? `${DRAFT_NAME[d.id]}没过「${bad.map((c) => REDLINES[c.id].name).join('、')}」。补一份倒 U 型检验就能过。` : `${DRAFT_NAME[d.id]}的三条红线都过了。`
   }
   if (hit(/规范|语气|为什么|怎么写/, 'write')) return d ? `${DRAFT_NAME[d.id]}的规范：${d.decisions.map((x) => `${SNIPPETS[x.snippet].name}（${usedLabel(x)}）`).join('、')}。` : '还没开始写。'
-  if (/^(你好|您好|hi|hello|在吗)/i.test(text.trim())) return `你好。可以问我：${CAN[bot]}。`
-  return `${UNKNOWN}现在可以问我：${CAN[bot]}。${bot === 'main' ? '' : '要派活，跟总管说。'}`
+  if (/^(你好|您好|hi|hello|在吗)/i.test(text.trim())) return `你好。可以问我：${CAN[bot]}、怎么分工。`
+  return `${UNKNOWN}现在可以问我：${CAN[bot]}、怎么分工。${bot === 'main' ? '' : '要派活，跟总管说。'}`
 }

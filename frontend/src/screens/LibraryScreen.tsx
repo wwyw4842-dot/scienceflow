@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, skill, skillsOf, usedIn } from '../domain/bots'
+import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, placeOf, skill, skillsOf, usedIn } from '../domain/bots'
 import { REDLINES, STRENGTH_LABEL, SNIPPETS, usedLabel } from '../domain/copy'
 import { DRAFT_NAME } from '../domain/runs'
 import { blockedCount, snippetStats } from '../domain/state'
@@ -54,7 +54,7 @@ function ByCategory({ onSkill }: { onSkill: (id: string) => void }) {
                 return (
                   <button key={k.id} className="sk" onClick={() => onSkill(k.id)}>
                     <b>{k.name}</b><span>{k.desc}</span>
-                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : [...new Set(at.map((u) => `${u.flow.name}第 ${u.n} 步`))].join('、')}</span>
+                    <span className="sk-f">{[...new Set(at.map((u) => u.step.bot!))].map((b) => <Avatar key={b} who={b} size="sm" />)}{f ? `第 ${at.map((u) => u.n).join('、')} 步` : placeOf(k.id)}</span>
                   </button>
                 )
               })}

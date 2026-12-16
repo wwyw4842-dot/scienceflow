@@ -70,7 +70,7 @@ function mainAsk(s: AppState, role: Role): Ask {
       return {
         id: 'say', from: 'main', main: true, q: s.phase === 'empty' ? '「结果解读」这一段，你想怎么写？' : '换一句试试？',
         more: s.phase === 'unrecorded' ? '上一句记下了，但没有录制过，写不出正文。用下面这句可以往下走。' : s.cards.some((c) => c.kind === 'anchor' && c.type === 'conflict' && c.status === 'open') ? '上一句提到的样本，要等张老师决定。你可以先换个说法往下写。' : '这是演示版，只录了下面这一句的结果。你也可以自己说，我会原样记下，但写不出正文。',
-        sample: JIA_WORDS, options: [{ ...say(JIA_WORDS, detectSlots(JIA_WORDS)), label: '用这句试试', rec: true }],
+        sample: JIA_WORDS, options: [{ ...say(JIA_WORDS, detectSlots(JIA_WORDS)), label: '用这句试试', rec: true, job: '写作 Bot 派了 3 个子 Agent，正在写（播放录好的示例）' }],
         input: { hint: '也可以用你自己的话说', slots: true, submit: say },
       }
     }
@@ -92,7 +92,7 @@ function mainAsk(s: AppState, role: Role): Ask {
         return {
           id: 'run-test', from: 'jia', main: true, card: h?.id, q: '甲请你补一份倒 U 型检验。现在跑吗？', more: `看绿色专利申请数（green_pat）怎样随数字经济指数（dig_index）变化，控制企业和年份，样本是 ${s.anchors.find((x) => x.id === 'sample')!.value}。${h?.note ? `\n甲还说：“${h.note}”` : ''}`, quotes: quote,
           options: [
-            { label: '运行', rec: true, job: '统计 Bot 正在算（播放录好的示例）', run: () => [...(s.utest === 'none' ? [{ type: 'addUTest', as: 'yi' } as const] : []), { type: 'runUTest', as: 'yi' }] },
+            { label: '运行', rec: true, job: '统计 Bot 派了 3 个子 Agent，正在算（播放录好的示例）', run: () => [...(s.utest === 'none' ? [{ type: 'addUTest', as: 'yi' } as const] : []), { type: 'runUTest', as: 'yi' }] },
             { label: '换一份数据', open: 'data', run: () => [] },
           ],
         }
@@ -100,7 +100,7 @@ function mainAsk(s: AppState, role: Role): Ask {
       if (role === 'yi') return { id: 'return-test', from: 'stat', main: true, card: card('handoff')?.id, q: '检验支持倒 U 型。回传给甲吗？', more: '两套算法结果一致。', show: { t: 'table', id: 't3' }, options: [{ label: '回传给甲', rec: true, done: '已回传给甲', run: () => [{ type: 'returnHandoff', as: 'yi' }] }] }
       return {
         id: 'rewrite', from: 'stat', main: true, card: card('handoffReturn')?.id, q: '检验有了。用它更新正文吗？', more: '结果支持倒 U 型，两套算法一致。', show: { t: 'table', id: 't3' },
-        options: [{ label: '更新正文', rec: true, job: '写作 Bot 正在改（播放录好的示例）', run: () => [{ type: 'rewrite', as: 'jia' }] }],
+        options: [{ label: '更新正文', rec: true, job: '写作 Bot 派了 2 个子 Agent，正在改（播放录好的示例）', run: () => [{ type: 'rewrite', as: 'jia' }] }],
       }
     }
     case 'passed': {
@@ -154,10 +154,6 @@ function cardAsk(s: AppState, c: Card): Ask | null {
   const done = (text: string, result: string, rec = false): Option => ({ label: text, rec, run: () => [{ type: 'resolveCard', as, card: c.id, result }] })
   const base = { id: c.id, card: c.id, main: false }
   switch (c.kind) {
-    case 'relay': {
-      const u = s.utterances.find((x) => x.id === c.utteranceId)!
-      return { ...base, from: c.from, short: `${MEMBERS[c.from].name}替你记了一句话，等你确认`, q: `${MEMBERS[c.from].name}替你记了一句话，是你说的吗？`, more: '你确认以后才算数。', quotes: [{ by: u.by, text: u.text }], options: [done('是我说的', '已确认', true), done('不是我的原话', '不是原话，未生效')] }
-    }
     case 'override':
       return { ...base, from: 'write', short: '有一条写作规范这次没用，告诉你一声', q: `甲要求语气鲜明，所以这次没用「${SNIPPETS.conservative.name}」。`, more: '复核时如果不同意，可以要求另写一版。', options: [done('知道了', '已知悉', true)] }
     case 'stale':

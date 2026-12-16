@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { BOTS, BOT_IDS, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
-import { orderOf, runs, type Run } from '../domain/runs'
+import { crewOf, orderOf, runs, type Run } from '../domain/runs'
 import type { TraceEvent } from '../domain/types'
 import { useStore } from '../store'
 import { Avatar } from '../ui/bits'
@@ -15,6 +15,7 @@ export function TraceScreen() {
   const all = runs(s)
   const list = all.filter((r) => (!bot || r.bot === bot) && (!only || r.calls.some(isLookup))).reverse()
   const calls = list.reduce((n, r) => n + (only ? r.calls.filter(isLookup) : r.calls).length, 0)
+  const crew = list.reduce((n, r) => n + crewOf(r), 0)
   // 人做的决定也插进来，看得出 Bot 交的东西后来怎样了
   const people = bot || only ? [] : s.trace.filter((e) => e.by && (e.kind === 'decide' || e.kind === 'final'))
   const rows: { order: number; at: string; r?: Run; e?: TraceEvent }[] = [...list.map((r) => ({ order: r.order, at: r.at, r })), ...people.map((e) => ({ order: orderOf(e.id), at: e.at, e }))].sort((a, b) => b.order - a.order)
@@ -30,7 +31,7 @@ export function TraceScreen() {
           </div>
           <label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />只看查了什么</label>
         </div>
-        <p className="mut">{list.length} 趟活，{calls} 次工具调用，最新的在上面。点开能看到查了什么、来自哪里、交出了什么。</p>
+        <p className="mut">{list.length} 趟活，{calls} 次工具调用{crew > 0 && `，派过 ${crew} 个子 Agent`}。最新的在上面，点开能看到怎么安排的、查了什么、来自哪里。</p>
         {rows.map((x, i) => {
           const d = x.at.split(' ')[0]
           const sep = d !== day

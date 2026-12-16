@@ -6,7 +6,7 @@ import { asks, type Ask } from '../src/domain/asks'
 import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, skillsOf, usedIn } from '../src/domain/bots'
 import { SNIPPET_IDS } from '../src/domain/copy'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
-import { runs } from '../src/domain/runs'
+import { crewOf, fateOf, helpersOf, planOf, runs } from '../src/domain/runs'
 import { STAGES, currentDraft, initialState, nextStep, reduce, stateAt, type Action } from '../src/domain/state'
 import type { AppState, Role } from '../src/domain/types'
 
@@ -98,6 +98,73 @@ describe('过程追溯', () => {
   it('没有录制的原话：写作 Bot 说明没写出来', () => {
     const s = reduce(initialState(), { type: 'say', as: 'jia', text: '写得更有文采', slots: [] })
     expect(runs(s).find((r) => r.id.startsWith('r-rule-'))!.calls.at(-1)).toMatchObject({ bad: true })
+  })
+})
+
+describe('每个 Bot 都是小组长', () => {
+  const soul = (id: string) => readFileSync(join(import.meta.dirname, `../src/bots/${id}/soul.md`), 'utf8')
+  it.each(BOT_IDS)('%s 的 soul.md 写明：自己做、派子 Agent、找别的 Bot、谁来收尾', (id) => {
+    const part = soul(id).split('## 我怎么带小组')[1].split('\n## ')[0]
+    for (const k of ['自己做', '派子 Agent', '找别的 Bot', '我来收尾']) expect(part).toContain(`- **${k}**：`)
+    expect(part).toContain('不用你安排')
+    expect(part).toContain('不能再往下派')
+    // 让别的 Bot 开新的活，要它的主人同意
+    expect(soul(id)).toMatch(/开新的活，(先请它的主人|得乙)点头/)
+    expect(skillsOf(id).map((k) => k.id)).toContain('crew')
+    expect(skillsOf(id).some((k) => k.id === 'askBot' || k.id === 'dispatch')).toBe(true)
+  })
+  it.each(stages)('第 %i 步：每趟活都说明怎么安排，人数和调用记录一致', (i) => {
+    for (const r of runs(stateAt(i))) {
+      const subs = r.calls.flatMap((c) => c.sub ?? [])
+      expect(r.why, r.id).toMatch(/。$/)
+      expect([...new Set(subs)], r.id).toEqual(Array.from({ length: crewOf(r) }, (_, k) => k + 1))
+      expect(planOf(r).includes('没派子 Agent'), r.id).toBe(!crewOf(r) && !helpersOf(r).length)
+      if (crewOf(r)) expect(planOf(r), r.id).toContain(`派了 ${crewOf(r)} 个子 Agent`)
+      expect(helpersOf(r), r.id).not.toContain(r.bot)
+      // 子 Agent 的几步连在一起，中间不夹组长自己做的
+      const at = r.calls.flatMap((c, k) => (c.sub ? [k] : []))
+      if (at.length) expect(at.at(-1)! - at[0] + 1, r.id).toBe(at.length)
+    }
+  })
+  it('大活派出去，小活自己做，需要时找别的 Bot', () => {
+    const list = runs(stateAt(9))
+    const of = (id: string) => list.find((r) => r.id === id)!
+    expect(crewOf(of('r-w-v1'))).toBe(3)
+    expect(helpersOf(of('r-w-v2'))).toEqual(['stat'])
+    expect(crewOf(of('r-w-B'))).toBe(0)
+    expect(crewOf(of('r-c-v1'))).toBe(0)
+    expect(crewOf(of('r-g-pair'))).toBe(2)
+    expect(helpersOf(of('r-g-sign'))).toEqual(['check'])
+    expect(of('r-utest').calls.at(-1)!.sub).toBeUndefined()
+  })
+  it('进度提示里说的子 Agent 数，和做完以后的记录一致', () => {
+    let seen = 0
+    // “更新正文”那一步不在跳转点里，单独加上
+    const states = [...stages.map(stateAt), apply(stateAt(4), [{ type: 'returnHandoff', as: 'yi' }])]
+    for (const s of states) for (const r of ROLES) for (const o of asks(s, r).flatMap((a) => a.options)) {
+      const n = o.job?.match(/派了 (\d) 个子 Agent/)?.[1]
+      if (!n) continue
+      const before = new Set(runs(s).map((x) => x.id))
+      const made = runs(apply(s, o.run(''))).filter((x) => !before.has(x.id) && ['write', 'stat'].includes(x.bot))
+      expect(made.map(crewOf), o.label).toEqual([Number(n)])
+      seen++
+    }
+    expect(seen).toBeGreaterThanOrEqual(3)
+  })
+  it('稳健性检验没跑完时，分得清哪个子 Agent 还在跑', () => {
+    const robust = (i: number) => runs(stateAt(i)).find((r) => r.id === 'r-robust')!.calls.map((c) => !!c.wait)
+    expect(robust(0)).toEqual([false, true, true])
+    expect(robust(9)).toEqual([false, false, false])
+  })
+  it('两边都看得到协作：统计 Bot 的表被谁用了', () => {
+    const s = stateAt(5)
+    expect(fateOf(s, runs(s).find((r) => r.id === 'r-utest')!)).toBe('写作 Bot 在第二稿里用了它的数字')
+    expect(fateOf(stateAt(4), runs(stateAt(4)).find((r) => r.id === 'r-utest')!)).toBeNull()
+  })
+  it('问它怎么分工，答的是真实记录', () => {
+    expect(answer('stat', '你派了几个子 Agent', stateAt(5))).toContain('派了 3 个子 Agent')
+    expect(answer('main', '大家怎么分工？', stateAt(1))).toContain('检查 Bot 没派过')
+    expect(answer('gate', '你怎么分工？', stateAt(0))).toContain('还没有干过活')
   })
 })
 

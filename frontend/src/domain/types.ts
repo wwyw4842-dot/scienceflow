@@ -53,17 +53,13 @@ export interface Draft {
 export interface Utterance {
   id: string
   by: Role
-  relayedBy?: Role
   text: string
   at: string
   where: string
   slots: Slot[]
-  confirmed: boolean
   /** 甲说想法后的结果。没有录制、碰到锚点时，也随这句话留着，不会因为再说一句就丢掉 */
   outcome?: 'ok' | 'unrecorded' | 'conflict'
   rule?: Decision[]
-  /** 代录时选的步骤，确认后显示在那一步 */
-  nodeId?: string
 }
 
 export type Zone = 'explore' | 'verify'
@@ -85,7 +81,7 @@ export interface StepEdge {
 
 export type CardType = 'review' | 'signoff' | 'conflict' | 'handoff' | 'stale'
 export type CardKind =
-  | 'relay'
+  | 'review'
   | 'override'
   | 'abReview'
   | 'applyNote'
@@ -112,8 +108,6 @@ export interface Card {
   note?: string
   /** anchor：变更提议 */
   change?: { anchor: Anchor['id']; before: string; after: string; reason: string }
-  /** relay：对应哪句代录的话 */
-  utteranceId?: string
   /** stale：受影响的步骤 */
   nodeId?: string
 }

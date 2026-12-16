@@ -6,9 +6,9 @@ const SHOTS: [string, number, string, string][] = [
   ['01-chat', 1, 'jia', 'bot/main'],
   ['02-mentor-choose', 6, 'pi', 'bot/main'],
   ['03-messages', 5, 'yi', 'msg/jia'],
-  ['04-trace', 6, 'yi', 'trace/write'],
+  ['04-trace', 6, 'yi', 'trace/stat'],
   ['05-recipes-by-category', 6, 'jia', 'library'],
-  ['06-recipes-by-bot', 6, 'jia', 'library/bot/stat'],
+  ['06-recipes-by-bot', 6, 'jia', 'library/bot/write'],
   ['07-map', 6, 'jia', 'map/interpret'],
 ]
 for (const [name, stage, role, to] of SHOTS)

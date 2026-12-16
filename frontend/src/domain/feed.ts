@@ -32,10 +32,8 @@ export interface Thread { key: Party; posts: Post[]; unread: number; waiting: bo
 const cardText = (s: AppState, c: Card): { from: Party; text: string; quote?: Post['quote'] } | null => {
   const words = jiaWords(s)
   switch (c.kind) {
-    case 'relay': {
-      const u = s.utterances.find((x) => x.id === c.utteranceId)
-      return u ? { from: c.from, text: '我替你记了一句话，你确认一下。', quote: { by: u.by, text: u.text } } : { from: c.from, text: `${c.title}，请你复核。` }
-    }
+    case 'review':
+      return { from: c.from, text: `${c.title}，请你复核。` }
     case 'override':
       return { from: 'write', text: '甲要求语气鲜明，所以这次没用「默认保守学术语气」。告诉你一声。' }
     case 'handoff':

@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { runs } from '../domain/runs'
-import { nodeStatus, relayedOn, staleOf } from '../domain/state'
+import { nodeStatus, staleOf } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
-import { Avatar, Quote } from '../ui/bits'
+import { Avatar } from '../ui/bits'
 import { RunView } from '../ui/blocks'
 import { botOf } from './MapScreen'
 
@@ -43,7 +43,6 @@ export function StepPanel() {
       <p className={st.tone === 'warn' ? 'warn-t' : 'mut'}>{st.label}，{st.desc}</p>
       <p>{ABOUT[n.id] ?? '新加的步骤，还没有记录。'}</p>
       <div className="who-row"><Avatar who={n.owner} size="sm" />{n.owner === role ? '你' : MEMBERS[n.owner].name}负责<Avatar who={botOf(n.id)} size="sm" />{spaced(BOTS[botOf(n.id)].name)}干活</div>
-      {relayedOn(s, n.id).map((u) => <Quote key={u.id} by={u.by} text={u.text} meta={`${MEMBERS[u.relayedBy!].name}代记，本人确认过`} />)}
       {n.owner === role && staleOf(s, n.id) === 'rerun' && s.stale[n.id] === 'rerun' && <button className="btn sec" onClick={() => act({ type: 'settleStale', as: role, id: n.id })}>改好了，不用重做</button>}
       {done.length > 0 && <><h3>Bot 做过的事</h3>{done.map((r) => <RunView key={r.id} r={r} full />)}</>}
       {n.id === 'interpret' && <button className="btn pri" onClick={() => go('bot/main')}>去和总管聊这一步</button>}

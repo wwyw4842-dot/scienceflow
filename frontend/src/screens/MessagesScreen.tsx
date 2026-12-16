@@ -8,7 +8,6 @@ import { useStore } from '../store'
 import { AskCard } from '../ui/AskCard'
 import { Icon } from '../ui/Icon'
 import { Avatar, Quote } from '../ui/bits'
-import { RelayDialog } from './MapDialogs'
 
 const FILTERS = [['all', '全部'], ['todo', '要我处理'], ['people', '人'], ['bots', 'Bot']] as const
 const TAG = { task: '任务', suggest: '建议', work: '', msg: '' }
@@ -47,7 +46,6 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
   const { s, role, act, go, notify } = useStore()
   const [text, setText] = useState('')
   const [task, setTask] = useState(false)
-  const [relay, setRelay] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const tail = posts.at(-1)?.id
   useEffect(() => {
@@ -81,18 +79,12 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
         })}
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
-        {!bot && (
-          <div className="comp-opt">
-            {role === 'pi' && <label><input type="checkbox" checked={task} onChange={(e) => setTask(e.target.checked)} />作为任务派给{MEMBERS[who as Role].name}</label>}
-            <button type="button" className="link" onClick={() => setRelay(true)}>记一句{MEMBERS[who as Role].name}在别处说的话</button>
-          </div>
-        )}
+        {!bot && role === 'pi' && <div className="comp-opt"><label><input type="checkbox" checked={task} onChange={(e) => setTask(e.target.checked)} />作为任务派给{MEMBERS[who as Role].name}</label></div>}
         <div className="comp-row">
           <textarea rows={1} aria-label="写消息" placeholder={bot ? `问${spaced(BOTS[who].name)}一句` : task ? '写下要做什么，什么时候要' : '写消息'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <button className="send" aria-label="发送" disabled={!text.trim()}><Icon name="send" /></button>
         </div>
       </form>
-      {relay && !bot && <RelayDialog by={who as Role} onClose={() => setRelay(false)} />}
     </div>
   )
 }

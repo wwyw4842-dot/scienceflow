@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
-import { DRAFT_NAME, closeTip, fateOf, type Call, type Output, type Run } from '../domain/runs'
+import { BOTS } from '../domain/bots'
+import { DRAFT_NAME, closeTip, crewOf, fateOf, planOf, type Call, type Output, type Run } from '../domain/runs'
 import { partyName } from '../domain/feed'
 import { comparePair, draftOf, jiaWords } from '../domain/state'
 import { ARTIFACTS, num } from '../domain/stats'
@@ -93,6 +94,8 @@ function CallRow({ c, n }: { c: Call; n: number }) {
       <summary>
         <span className="call-ic">{c.bad ? '!' : n}</span>
         <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span></span>
+        {c.sub && <span className="call-w">子 Agent {c.sub}{c.wait && '，还在跑'}</span>}
+        {c.help && <span className="call-w"><Avatar who={c.help} size="sm" />{BOTS[c.help].name}</span>}
         <Icon name="down" small />
       </summary>
       <div className="call-x">
@@ -107,25 +110,41 @@ function CallRow({ c, n }: { c: Call; n: number }) {
 
 export const isLookup = (c: Call) => /^(search|read|probe|trace|check)/.test(c.code)
 
-/** 一趟活：先一句话结果，展开是每一步 */
+/** 连着的几步都是子 Agent 做的，就圈在一起，看得出是同时做的 */
+function grouped(calls: Call[]) {
+  const out: { crew: boolean; list: { c: Call; n: number }[] }[] = []
+  calls.forEach((c, i) => {
+    const crew = !!c.sub
+    if (out.at(-1)?.crew !== crew) out.push({ crew, list: [] })
+    out.at(-1)!.list.push({ c, n: i + 1 })
+  })
+  return out
+}
+
+/** 一趟活：先一句话结果，展开是组长怎么安排、每一步谁做的 */
 export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: boolean; only?: (c: Call) => boolean; chat?: boolean; full?: boolean }) {
   const { s, go } = useStore()
   const [on, setOn] = useState(open)
   const fate = full ? fateOf(s, r) : null
   const calls = only ? r.calls.filter(only) : r.calls
+  const crew = crewOf(r)
   if (!calls.length) return null
   return (
     <div className={`run ${r.status}`}>
       <button className="run-h" aria-expanded={on} onClick={() => setOn(!on)}>
         <Avatar who={r.bot} size="sm" />
         <span className="run-t">{r.line}</span>
-        <span className="run-m">{r.status === 'run' ? '进行中' : `${calls.length} 步${r.cost ? `，${r.cost}` : ''}`}</span>
+        <span className="run-m">{[crew > 0 && `${crew} 个子 Agent`, r.status === 'run' ? '进行中' : `${calls.length} 步`, r.status !== 'run' && r.cost].filter(Boolean).join('，')}</span>
         <Icon name="down" small />
       </button>
       {on && (
         <div className="run-x">
           <div className="run-by">{r.at}，{partyName(r.by)}让它做的：{r.task}</div>
-          {calls.map((c, i) => <CallRow key={c.code + i} c={c} n={i + 1} />)}
+          <p className="plan"><b>怎么安排：</b>{planOf(r)}</p>
+          {grouped(calls).map((g) => {
+            const rows = g.list.map(({ c, n }) => <CallRow key={n} c={c} n={n} />)
+            return g.crew ? <div key={g.list[0].n} className="crew" role="group" aria-label="子 Agent 同时做">{rows}</div> : rows
+          })}
           {full && r.out && <details className="gave"><summary>交出了什么<Icon name="down" small /></summary><OutputView out={r.out} /></details>}
           {fate && <p className="fate">后来：{fate}</p>}
           {chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}
