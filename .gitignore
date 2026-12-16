@@ -22,6 +22,10 @@ __pycache__/
 .coverage
 htmlcov/
 
+# PHP（已停用，防止旧的本机文件被带回来）
+vendor/
+storage/logs/
+
 # Node / Frontend
 node_modules/
 dist/
