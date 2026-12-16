@@ -31,7 +31,6 @@ export function ProposeAnchor({ wish, onClose }: { wish: Wish; onClose: (sent: b
         if (!ok) return
         if (act(pi ? { type: 'changeAnchor', as: role, anchor: id, value, reason } : { type: 'proposeAnchor', as: role, anchor: id, value, reason })) { onClose(true); notify(pi ? '锚点改好了，已经通知用到它的人' : '已发给张老师，批准之前锚点不变') }
       }}>
-        {!pi && <p className="mut">锚点一改，用到它的结果都要重算，所以要张老师批准。</p>}
         <label className="f-l" htmlFor="an-i">改哪一个</label>
         <select id="an-i" value={id} onChange={(e) => { setId(e.target.value as Anchor['id']); setTyped({ reason: typed.reason }) }}>{s.anchors.map((x) => <option key={x.id} value={x.id}>{x.label}：{x.value}</option>)}</select>
         {pending && <p className="mut">{MEMBERS[pending.from].name}已提议改为“{pending.change!.after}”，{pi ? '在等你决定。你直接改的话，那条提议就作废。' : '等张老师决定。'}</p>}

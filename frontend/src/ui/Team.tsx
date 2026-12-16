@@ -25,7 +25,7 @@ export function Team({ id }: { id: BotId }) {
           return (
             <section key={b} className="q" aria-label={`${spaced(BOTS[b].name)}手上的活`}>
               {main && <h3><Avatar who={b} size="sm" />{BOTS[b].name}</h3>}
-              {q.length === 0 && <p className="mut">空着，随时能接活。</p>}
+              {q.length === 0 && <p className="mut">空着</p>}
               <ol>{q.map((x, i) => <li key={i} className={x.state}><i>{i + 1}</i><span><b>{x.what}</b><em>{x.note}</em></span><span className="q-s">{SLOT[x.state]}</span></li>)}</ol>
             </section>
           )
@@ -33,7 +33,7 @@ export function Team({ id }: { id: BotId }) {
       </div>
       <details className="rules"><summary>排队的规矩<Icon name="down" small /></summary><ol>{RULES.map((x) => <li key={x}>{x}</li>)}</ol></details>
       <h2>小组之间的消息</h2>
-      {list.length === 0 && <p className="mut">还没有。需要的时候它们才会互相发。</p>}
+      {list.length === 0 && <p className="mut">还没有。</p>}
       <ul className="letters">
         {list.map((l) => (
           <li key={l.id}>

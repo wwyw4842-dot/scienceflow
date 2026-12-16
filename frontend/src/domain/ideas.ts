@@ -20,6 +20,8 @@ export function whoSees(view: IdeaView, me: Role): string {
   if (view === 'pi' && me !== 'pi') return `张老师也看得到，${me === 'jia' ? '乙' : '甲'}看不到。这是张老师定的。`
   return `只有你看得到，${me === 'pi' ? '甲和乙' : '张老师'}也看不到。`
 }
+/** 写在输入框旁边的短说法。不能省：同学看着它才放心写，见 IDEA_INTENT.md */
+export const seenBy = (view: IdeaView, me: Role) => (view === 'all' ? '大家都看得到，收不回来' : view === 'pi' && me !== 'pi' ? '你和张老师看得到' : '只有你看得到')
 export const REPLY = { like: '支持', add: '补充', ask: '有疑问' } as const
 
 /** “我有个想法：……”。返回想法原话；只说了开头返回空字；不是这个意思返回 null */

@@ -36,7 +36,7 @@ export function TraceScreen() {
           </div>
           {!via && <label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />只看查了什么</label>}
         </div>
-        <p className="mut">{list.length} 趟活，{calls} 次工具调用{crew > 0 && `，派过 ${crew} 个子 Agent`}。最新的在上面，点开能看到怎么安排的、查了什么、来自哪里。</p>
+        <p className="mut">{list.length} 趟活，{calls} 次工具调用{crew > 0 && `，派过 ${crew} 个子 Agent`}</p>
         {rows.map((x, i) => {
           const d = x.at.split(' ')[0]
           const sep = d !== day

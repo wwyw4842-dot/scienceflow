@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ROLES } from './domain/copy'
+import { whoIn } from './domain/account'
+import { MEMBERS } from './domain/copy'
 import { held, spread, ticksOf } from './domain/live'
 import { runs, runsFor, type Run } from './domain/runs'
 import { SCHEMA, isStopped, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
@@ -10,7 +11,7 @@ const KEY = 'scienceflow-prototype'
 /** after：做完以后的状态，只在本机内存里；ids：这次会干的几趟活；tick：放到第几拍。ids 为空就只显示一句话 */
 export interface Job { title: string; by: Role; after: AppState | null; ids: string[]; tick: number }
 const TICK = 240
-const PAGES = ['bot', 'msg', 'trace', 'library', 'map'] as const
+const PAGES = ['bot', 'msg', 'trace', 'library', 'map', 'me'] as const
 export interface Route { page: (typeof PAGES)[number]; id?: string; sub?: string }
 /** 右侧抽屉：完整的表，或者选数据 */
 export type Panel = { t: 'table'; id: ArtifactId } | { t: 'data' } | null
@@ -31,7 +32,10 @@ interface Store {
   /** 不看过程，直接看结果 */
   skip: () => void
   go: (to: string) => void
+  /** 地址里写了是谁。没写就先选身份，这时 role 不算数 */
+  signedIn: boolean
   setRole: (r: Role, to?: string) => void
+  signOut: () => void
   jump: (stage: number) => void
   notify: (text: string) => void
   showSource: (v: Store['source']) => void
@@ -79,10 +83,6 @@ function save(s: AppState) {
     /* 无痕模式下不能存，原型仍可用 */
   }
 }
-const readRole = (): Role => {
-  const r = new URLSearchParams(location.search).get('as') as Role
-  return ROLES.includes(r) ? r : 'jia'
-}
 const readRoute = (): Route => {
   const [page, id, sub] = location.hash.replace(/^#\/?/, '').split('/')
   return (PAGES as readonly string[]).includes(page) ? { page: page as Route['page'], id: id || undefined, sub } : { page: 'bot', id: 'main' }
@@ -90,13 +90,15 @@ const readRoute = (): Route => {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [s, setS] = useState(load)
-  const [role, setRoleState] = useState(readRole)
+  const [who, setWho] = useState(() => whoIn(location.search))
+  const role = who ?? 'jia'
   const [route, setRoute] = useState(readRoute)
   const [job, setJob] = useState<Job | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [source, showSource] = useState<Store['source']>(null)
   const [panel, setPanel] = useState<Panel>(null)
   const live = useRef(s)
+  const me = useRef(who)
   const timer = useRef(0)
   const toastTimer = useRef(0)
 
@@ -108,6 +110,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onHash = () => {
+      // 按“后退”会带回上一个人的地址。是谁只认最后一次选的，地址跟着改过来；退出以后什么都不带
+      if (whoIn(location.search) !== me.current) {
+        const url = new URL(location.href)
+        if (me.current) url.searchParams.set('as', me.current)
+        history.replaceState(null, '', me.current ? url : url.pathname)
+      }
       setRoute(readRoute())
       showSource(null)
       setPanel(null)
@@ -120,9 +128,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setS(next)
     }
     addEventListener('hashchange', onHash)
+    addEventListener('popstate', onHash)
     addEventListener('storage', onStorage)
     return () => {
       removeEventListener('hashchange', onHash)
+      removeEventListener('popstate', onHash)
       removeEventListener('storage', onStorage)
       clearTimeout(timer.current)
       clearTimeout(toastTimer.current)
@@ -185,14 +195,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const now = readRoute()
     const hash = to ?? (now.page === 'msg' ? 'msg' : [now.page, now.id, now.sub].filter(Boolean).join('/'))
     url.hash = '/' + hash
+    me.current = r
     history.replaceState(null, '', url)
-    setRoleState(r)
+    setWho(r)
     // 上一个人的提示不留给下一个人看
     setToast(null)
     setRoute(readRoute())
     showSource(null)
     setPanel(null)
   }, [])
+
+  const signOut = useCallback(() => {
+    me.current = null
+    history.replaceState(null, '', location.pathname)
+    setWho(null)
+    setToast(null)
+    setRoute(readRoute())
+    showSource(null)
+    setPanel(null)
+  }, [])
+  // 开三个窗口时，标签页上认得出哪个是谁
+  useEffect(() => { document.title = who ? `${MEMBERS[who].name} · ScienceFlow` : 'ScienceFlow' }, [who])
 
   const jump = useCallback((stage: number) => {
     clearInterval(timer.current)
@@ -204,8 +227,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, route, job, toast, source, panel, setPanel, act, play, skip, go, setRole, jump, notify, showSource }),
-    [s, role, route, job, toast, source, panel, act, play, skip, go, setRole, jump, notify],
+    () => ({ s, role, signedIn: !!who, route, job, toast, source, panel, setPanel, act, play, skip, go, setRole, signOut, jump, notify, showSource }),
+    [s, role, who, route, job, toast, source, panel, act, play, skip, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

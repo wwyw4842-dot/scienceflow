@@ -22,7 +22,6 @@ const SOUL: Record<BotId, string> = { main: mainSoul, write: writeSoul, stat: st
 const FLOW: Record<BotId, string> = { main: mainFlow, write: writeFlow, stat: statFlow, check: checkFlow, gate: gateFlow }
 
 const FILES = ['soul.md', 'workflow.md', 'memory.md', 'permissions.md'] as const
-const NOTE: Record<(typeof FILES)[number], string> = { 'soul.md': '它是谁，怎么带小组，守什么规矩。只能看，不能改。', 'workflow.md': '它怎么干活。只能看，不能改。', 'memory.md': '一条记一件事，新的在上面。它每次干活前都会先看。', 'permissions.md': '什么自己做，什么要先问。' }
 
 /** 技能和 MCP 是大家共用的，各有自己的页面。这里只列出相关的，点了跳过去 */
 function Related({ id, onOpen }: { id: BotId; onOpen: (o: Open) => void }) {
@@ -52,7 +51,6 @@ export function BotFiles({ id, onOpen }: { id: BotId; onOpen?: (o: Open) => void
       <div className="file-tabs" role="group" aria-label="文件">
         {FILES.map((f) => <button key={f} className={f === file ? 'on' : ''} aria-pressed={f === file} onClick={() => setFile(f)}><Icon name="file" small />{f}</button>)}
       </div>
-      <div className="file-note">{NOTE[file]}</div>
       {file === 'memory.md' ? <MemoryList id={id} /> : file === 'permissions.md' ? <Permissions id={id} /> : <Markdown text={file === 'soul.md' ? SOUL[id] : FLOW[id]} onSkill={byName} />}
     </div>
   )
