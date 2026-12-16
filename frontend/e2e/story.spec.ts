@@ -731,3 +731,49 @@ test('标题下面不放解释小字；谁看得到仍写在输入框旁边', as
   await page.reload()
   await expect(page.locator('.ideas > .lock-n')).toHaveText('只有你看得到')
 })
+
+test('填 key：只有张老师看得到；存了只剩最后四位，浏览器里一点不留', async ({ page }) => {
+  const KEY = 'sk-test-only-not-a-real-key-WXYZ'
+  let saved = ''
+  await page.route('**/api/key?as=pi', async (r) => {
+    const m = r.request().method()
+    if (m === 'PUT') {
+      const { key } = r.request().postDataJSON()
+      if (key.includes('bad')) return r.fulfill({ status: 200, json: { error: 'OpenAI 说这个 key 不对，或者已经停用' } })
+      saved = key
+    }
+    if (m === 'DELETE') saved = ''
+    await r.fulfill({ json: saved ? { set: true, tail: saved.slice(-4), at: '2026-12-15T08:00:00Z', env: false, checked: true } : { set: false, env: false } })
+  })
+  await page.goto('/?as=jia#/me')
+  await expect(page.getByRole('heading', { name: '课题组成员' })).toBeVisible()
+  await expect(page.getByText('API key')).toHaveCount(0)
+  await as(page, '张老师')
+  await expect(page.getByText('还没填')).toBeVisible()
+  const box = page.getByLabel('OpenAI 的 key')
+  await expect(box).toHaveAttribute('type', 'password')
+  await box.fill('sk-bad-key-aaaaaaaaaaaa')
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByRole('alert')).toContainText('不对')
+  await box.fill(KEY)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.key-now')).toContainText('最后四位 WXYZ')
+  expect(saved).toBe(KEY)
+  await expect(box).toHaveCount(0)
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }) + document.documentElement.outerHTML + location.href)).not.toContain('not-a-real-key')
+  await page.getByRole('button', { name: '删掉' }).click()
+  await page.getByRole('button', { name: '不删' }).click()
+  await page.getByRole('button', { name: '换一个' }).click()
+  await expect(box).toBeFocused()
+  await page.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '删掉' }).click()
+  await page.getByRole('button', { name: '确定删掉' }).click()
+  await expect(page.getByText('还没填')).toBeVisible()
+  expect(saved).toBe('')
+})
+
+test('后端没开时，填 key 的地方照实说', async ({ page }) => {
+  await page.goto('/?as=pi#/me')
+  await expect(page.getByText('后端没开，现在填不了')).toBeVisible()
+  await expect(page.getByLabel('OpenAI 的 key')).toHaveCount(0)
+})

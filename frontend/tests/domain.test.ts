@@ -162,10 +162,10 @@ describe('离线回放不编造', () => {
     expect(currentDraft(s)).toEqual(before)
     expect(piNote(s)!.text).toBe(note)
   })
-  it('源码里没有网络调用', () => {
+  it('源码里没有网络调用，只有填 key 那一处能找本机后端', () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
     for (const f of walk(join(import.meta.dirname, '../src')))
-      expect(readFileSync(f, 'utf8'), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org)/)
+      expect(readFileSync(f, 'utf8').replace(f.endsWith('KeyCard.tsx') ? "await fetch('/api/key?as=pi'," : '\0', ''), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org)/)
   })
 })
 

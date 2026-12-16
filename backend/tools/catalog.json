@@ -1,0 +1,19 @@
+{
+  "mcps": {
+    "memory": { "name": "课题记忆", "tools": ["read_memory", "remember", "check_anchors", "read_review", "read_note", "collect_evidence"] },
+    "norms": { "name": "规范库", "tools": ["search_skills"] },
+    "notes": { "name": "文献笔记", "tools": ["search_notes"] },
+    "stats": { "name": "统计计算", "tools": ["probe_fields", "run_regression", "sasabuchi_test", "fieller_interval", "recompute", "compare_results"] },
+    "tables": { "name": "结果表", "tools": ["read_table", "trace_numbers", "save_table"] },
+    "checks": { "name": "正文检查", "tools": ["check_claims", "check_units", "check_words", "check_ready"] },
+    "messages": { "name": "消息", "tools": ["draft_handoff", "send_message", "ask_person"] }
+  },
+  "writes": ["remember", "save_table", "send_message", "ask_person"],
+  "bots": {
+    "main": ["memory", "messages"],
+    "write": ["memory", "norms", "notes", "tables"],
+    "stat": ["memory", "norms", "stats", "tables", "messages"],
+    "check": ["memory", "tables", "checks"],
+    "gate": ["memory", "messages"]
+  }
+}
