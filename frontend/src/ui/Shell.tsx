@@ -7,28 +7,29 @@ import { PROGRESS, STAGES, changedAnchor, nextStep, stageOf } from '../domain/st
 import { lookup } from '../domain/stats'
 import type { BotId } from '../domain/types'
 import { DataPicker, Result } from '../screens/Result'
-import { useStore, type Panel } from '../store'
+import { isOver } from '../domain/live'
+import { useLive, useStore, type Panel } from '../store'
 import { Icon, type IconName } from './Icon'
 import { LiveBar } from './Live'
 import { subHref, useSubs } from './Subs'
 import { Avatar, useModal } from './bits'
 
-const KEEP = 4
-/** 一个 Bot：点名字进主聊天；派过子 Agent 的，下面能展开副聊天 */
+/** 一个 Bot：点名字进主聊天。下面能展开当前这趟活的副聊天；一开新的活，旧的就收走，在过程追溯里看 */
 function BotRow({ b }: { b: BotId }) {
-  const { s, role, route, job } = useStore()
+  const { s, role, route } = useStore()
   const turn = nextStep(s)
-  const subs = useSubs(b)
+  const { here: subs, busy } = useSubs(b)
   const here = route.page === 'bot' && (route.id ?? 'main') === b
   const sub = here && route.sub?.startsWith('sub-') ? route.sub.slice(4) : null
-  const busy = subs.some((x) => job?.runs.includes(x.run))
   // 正在看它就展开；它派活时自动弹出来，做完也留着。自己点过箭头，以自己点的为准
   const [mine, setMine] = useState<boolean | null>(null)
-  const [all, setAll] = useState(false)
   useEffect(() => { if (busy) setMine(true) }, [busy])
   const open = subs.length > 0 && (mine ?? here)
-  const line = b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
-  const shown = all ? subs : subs.slice(0, Math.max(KEEP, subs.findIndex((x) => x.key === sub) + 1))
+  const live = useLive()
+  const doing = live.findLast((x) => x.r.bot === b && !isOver(x.r, x.t))?.r
+  const line = live.length && (b === 'main' || doing) ? { text: doing ? `正在做：${doing.task}` : '正在安排', tone: doing ? 'run' : 'ok' } : b === 'main' ? { text: turn ? (turn.role === role ? `等你：${turn.text}` : `等${MEMBERS[turn.role].name}：${turn.text}`) : changedAnchor(s) ? '先停下了' : '已定稿', tone: turn?.role === role ? 'ask' : 'ok' } : botLine(s, b, role)
+  // 手上有两趟活时，分开写明各是为了什么
+  const many = new Set(subs.map((x) => x.run)).size > 1
   return (
     <div className="bot-w">
       <div className={here && !sub ? 'bot-l on' : 'bot-l'}>
@@ -43,13 +44,11 @@ function BotRow({ b }: { b: BotId }) {
       {open && (
         <ul className="subs" aria-label={`${spaced(BOTS[b].name)}的聊天`}>
           <li><a href={`#/bot/${b}`} className={here && !sub ? 'on' : ''}><Icon name="home" small /><span>主聊天</span></a></li>
-          {shown.map((x) => (
-            <li key={x.key}><a href={subHref(x)} className={x.key === sub ? 'on' : ''} aria-current={x.key === sub ? 'page' : undefined} title={`子 Agent ${x.n}：${x.name}，为了“${x.run.task}”`}>
-              {x.state === 'run' ? <span className="spin sm" /> : <i className={x.state}>{x.state === 'done' ? '✓' : '·'}</i>}<span>{x.name}</span><time>{x.state === 'run' ? '正在做' : x.state === 'wait' ? '等着' : x.run.at.split(' ')[0]}</time>
+          {subs.map((x, i) => (
+            <li key={x.key}>{many && subs[i - 1]?.run !== x.run && <span className="subs-c">{x.run.task}</span>}<a href={subHref(x)} className={x.key === sub ? 'on' : ''} aria-current={x.key === sub ? 'page' : undefined} title={`子 Agent ${x.n}：${x.name}，为了“${x.run.task}”`}>
+              {x.state === 'run' ? <span className="spin sm" /> : <i className={x.state}>{x.state === 'done' ? '✓' : x.state === 'stop' ? '‖' : '·'}</i>}<span>{x.name}</span><time>{{ run: '正在做', wait: '等着', stop: '停下了', done: x.run.at.split(' ')[0] }[x.state]}</time>
             </a></li>
           ))}
-          {subs.length > shown.length && <li><button onClick={() => setAll(true)}>更早的 {subs.length - shown.length} 个</button></li>}
-          {all && subs.length > KEEP && <li><button onClick={() => setAll(false)}>收起更早的</button></li>}
         </ul>
       )}
     </div>

@@ -14,7 +14,7 @@ export function plan(s: AppState, me?: Role): PlanStep[] {
   const split = !!draftOf(s, 'B')
   const chose = ['decided', 'signoff', 'final'].includes(s.phase)
   const list: { what: string; who: Party; done: boolean; wait: string; now: string; skip?: string }[] = [
-    { what: '说想法', who: 'jia', done: first, wait: '', now: `等${n('jia')}说一句` },
+    { what: '说怎么写', who: 'jia', done: first, wait: '', now: `等${n('jia')}说一句` },
     { what: '写初稿', who: 'write', done: first, wait: '等第 1 件', now: '正在写' },
     { what: '查三条红线', who: 'check', done: first, wait: '等第 2 件', now: '正在查' },
     { what: '补倒 U 型检验', who: 'stat', done: s.utest === 'done', wait: '初稿缺检验才要做', now: sent ? (s.declined ? `${n('yi')}没批准，先放着` : `等${n('yi')}批准`) : `等${n('jia')}批准，发给${n('yi')}` },

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { MEMBERS } from '../domain/copy'
-import { usesAnchors } from '../domain/state'
+import { anchorCost } from '../domain/state'
 import type { Anchor } from '../domain/types'
-import { RECORDED_ANCHORS, YI_SAMPLE_REASON } from '../replay/fakeAi'
+import { YI_SAMPLE_REASON } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { Avatar, Dialog } from './bits'
 
@@ -22,9 +22,7 @@ export function ProposeAnchor({ wish, onClose }: { wish: Wish; onClose: (sent: b
   const pending = s.cards.find((c) => c.kind === 'anchor' && c.status === 'open' && c.change?.anchor === id)
   const blocked = !pi && pending
   const changed = !!value.trim() && value.trim() !== a.value
-  // 改回录制时的值，而且别的锚点都没动过，旧结果就能接着用
-  const back = value.trim() === RECORDED_ANCHORS[id] && s.anchors.every((x) => x.id === id || x.value === RECORDED_ANCHORS[x.id])
-  const hit = usesAnchors(s)
+  const { back, steps: hit } = anchorCost(s, id, value)
   const ok = changed && !blocked && (pi || !!reason.trim())
   return (
     <Dialog title={pi ? '改锚点' : '提议改锚点'} onClose={() => onClose(false)}>

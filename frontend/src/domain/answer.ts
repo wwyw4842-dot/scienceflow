@@ -27,7 +27,7 @@ export const UNKNOWN = '这是录好的演示，这句话我还不会处理。'
 
 export function answer(bot: BotId, text: string, s: AppState, role: Role): string {
   const keep = toRemember(text)
-  if (keep !== null) return whyNot(s, role, bot, keep) ?? `记住了，新增一条：“${keep}”。想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
+  if (keep !== null) return whyNot(s, role, bot, keep, role) ?? `记住了，新增一条：“${keep}”。${BOTS[bot].owner ? '只有你看得到。' : '记在我这里的，大家都看得到。'}想改或忘掉，在我的档案 memory.md 里。离线版只记下来，不会改变录好的正文。`
   const idea = toIdea(text)
   if (idea !== null) {
     if (bot !== 'main' && bot !== homeOf(role)) return `想法先跟你自己的${spaced(BOTS[homeOf(role)].name)}说，我这里没有记。`
@@ -54,7 +54,7 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
     return n ? `现在轮到${MEMBERS[n.role].name}：${n.text}。` : '这一段已经定稿了。'
   }
   if (hit(/差在|差别|区别|两版|A ?版|B ?版/i, 'gate', 'write')) return comparePair(s) ? `数据和表都一样，写作要求只差一条：「${SNIPPETS.conservative.name}」A 版没用，B 版用了。` : '现在只有一版。'
-  if (hit(/变化|这周|本周/, 'gate')) return `这周的变化：${digest(s).map((x) => `${x.at}，${x.text}`).join('；')}。`
+  if (hit(/变化|这周|本周/, 'gate')) return `这周的变化：${digest(s, role).map((x) => `${x.at}，${x.text}`).join('；')}。`
   if (hit(/拐点|区间|p ?值|显著|检验|结果|系数/i, 'stat') && sealed(s, role)) return '倒 U 型检验跑完了，等乙批准回传以后才能告诉你。'
   if (hit(/拐点|区间|p ?值|显著|检验|结果|系数/i, 'stat')) return s.utest === 'done' ? `检验支持倒 U 型。拐点 ${num('t3.turning')}，95% 区间 ${num('t3.ciLow')} 至 ${num('t3.ciHigh')}，p = ${num('t3.p')}。这些是示例数据。` : `倒 U 型检验还没跑。基准回归的系数是 ${num('t2.b')}，在表 2。`
   if (hit(/红线|没过|怎么补|问题|通过/, 'check')) {

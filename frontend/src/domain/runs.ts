@@ -6,7 +6,7 @@ import { JIA_WORDS, RECORDED_ANCHORS, canReplayNote } from '../replay/fakeAi'
 import { BOTS, spaced } from './bots'
 import { hedgesIn, refsOf } from './checks'
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
-import { changedAnchor, comparePair, draftOf, jiaWords, piNote } from './state'
+import { changedAnchor, comparePair, draftOf, jiaWords, piNote, isStopped, robust } from './state'
 import { ARTIFACTS, DATASET, U, U_ESTIMATE, num } from './stats'
 import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, TraceEvent } from './types'
 
@@ -176,9 +176,9 @@ export function runs(s: AppState): Run[] {
   for (const e of ev((x) => x.id === 't-b1'))
     add({ id: 'r-base', order: orderOf(e.id), bot: 'stat', by: 'yi', task: '跑基准回归', line: '跑完了基准回归，存为表 2', at: when(e), cost: cost(e), status: 'ok', calls: reg('t2'), why: '复算派给它，它看不到第一份结果，两份由我来核对。', out: { t: 'table', id: 't2' } })
   add(
-    s.utest === 'done'
+    robust(s).over
       ? { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '三组稳健性检验都跑完了，结论不变', at: '周三', status: 'ok', calls: ROBUST, why: ROBUST_WHY }
-      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '稳健性检验跑了 1 组，还有 2 组', at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 ? c : i < 3 ? { ...c, got: '还没跑完', wait: '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
+      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: `稳健性检验跑了 ${robust(s).done} 组，还有 ${3 - robust(s).done} 组`, at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 || (i < 3 && s.utest === 'done' && !isStopped(s, `r-robust-${i + 1}`)) ? c : i < 3 ? { ...c, got: '还没跑完', wait: isStopped(s, `r-robust-${i + 1}`) ? '被叫停了' : '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
   )
 
   // 甲说过的每一句都留记录，包括没有录制、碰到锚点的
@@ -247,7 +247,7 @@ export function runs(s: AppState): Run[] {
       id: 'r-g-sign', order: orderOf(e.id), bot: 'gate', by: 'main', at: when(e), status: 'ok', task: '送老师定稿', line: '把正文送给张老师定稿', why: '红线过没过，它最清楚。',
       calls: [
         { tool: '核对红线', code: 'check_ready', ask: '三条红线都过了吗', got: '都过了', from: ['检查结果'], help: 'check', need: '三条逐条说过没过' },
-        { tool: '整理变化', code: 'collect_digest', ask: '这周有哪些变化要告诉张老师', got: `${digest(s).length} 条`, items: digest(s).map((x) => ({ k: x.text, note: x.at })), from: ['各个 Bot 的记录'] },
+        { tool: '整理变化', code: 'collect_digest', ask: '这周有哪些变化要告诉张老师', got: `${digest(s, 'pi').length} 条`, items: digest(s, 'pi').map((x) => ({ k: x.text, note: x.at })), from: ['各个 Bot 的记录'] },
         { tool: '送去决定', code: 'ask_person', ask: '能不能定稿', got: '已发到张老师的消息里' },
       ],
     })
@@ -274,9 +274,9 @@ ROBUST.push(
 )
 
 /** 把关 Bot 给张老师的“这周有什么变化”。只列真实发生过的 */
-export function digest(s: AppState): { text: string; at: string; bot: BotId }[] {
+export function digest(s: AppState, role: Role): { text: string; at: string; bot: BotId }[] {
   const out: { text: string; at: string; bot: BotId }[] = [{ text: '基准回归跑完了，数字经济和绿色创新正相关', at: '周二', bot: 'stat' }]
-  if (s.utest === 'done') out.push({ text: `倒 U 型检验做完了，结果支持，拐点 ${num('t3.turning')}`, at: '周三', bot: 'stat' }, { text: '三组稳健性检验都跑完了，结论不变', at: '周三', bot: 'stat' })
+  if (s.utest === 'done') out.push({ text: sealed(s, role) ? '倒 U 型检验跑完了，等乙批准回传' : `倒 U 型检验做完了，结果支持，拐点 ${num('t3.turning')}`, at: '周三', bot: 'stat' }, ...(robust(s).over ? [{ text: '三组稳健性检验都跑完了，结论不变', at: '周三', bot: 'stat' as const }] : []))
   else if (s.phase === 'blocked') out.push({ text: '「结果解读」写了初稿，还缺一份检验，甲和乙在补', at: '周三', bot: 'check' })
   if (draftOf(s, 'v2')) out.push({ text: '「结果解读」第二稿的三条红线都过了', at: '周三', bot: 'check' })
   if (draftOf(s, 'B')) out.push({ text: '乙觉得语气太满，写作 Bot 另写了 B 版', at: '周四', bot: 'write' })

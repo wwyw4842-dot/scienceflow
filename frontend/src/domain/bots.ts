@@ -7,7 +7,7 @@ import type { BotId, GrantId, Role, SnippetId } from './types'
 
 export const BOT_IDS: BotId[] = ['main', 'write', 'stat', 'check', 'gate']
 export const BOTS: Record<BotId, { name: string; mark: string; owner: Role | null; job: string; mine?: string }> = {
-  main: { name: '总管', mark: '总', owner: null, job: '听你说想法，派活，告诉你结果' },
+  main: { name: '总管', mark: '总', owner: null, job: '听你说怎么写，派活，告诉你结果' },
   write: { name: '写作 Bot', mark: '写', owner: 'jia', job: '照甲的原话写正文', mine: '照你的原话写正文' },
   stat: { name: '统计 Bot', mark: '统', owner: 'yi', job: '跑回归和检验，再算一遍核对' },
   check: { name: '检查 Bot', mark: '查', owner: null, job: '查三条红线，看有没有偏离原话' },

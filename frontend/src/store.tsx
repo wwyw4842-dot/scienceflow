@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
-import { ticksOf } from './domain/live'
+import { held, spread, ticksOf } from './domain/live'
 import { runs, runsFor, type Run } from './domain/runs'
-import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
+import { SCHEMA, isStopped, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
 import type { AppState, ArtifactId, NumRef, Role } from './domain/types'
 
 const KEY = 'scienceflow-prototype'
 
-/** runs：这次会干的几趟活；tick：放到第几拍。runs 为空就只显示一句话 */
-export interface Job { title: string; by: Role; runs: Run[]; tick: number }
+/** after：做完以后的状态，只在本机内存里；ids：这次会干的几趟活；tick：放到第几拍。ids 为空就只显示一句话 */
+export interface Job { title: string; by: Role; after: AppState | null; ids: string[]; tick: number }
 const TICK = 240
 const PAGES = ['bot', 'msg', 'trace', 'library', 'map'] as const
 export interface Route { page: (typeof PAGES)[number]; id?: string; sub?: string }
@@ -39,6 +39,28 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null)
 export const useStore = () => useContext(Ctx)!
+
+/** 正在放的几趟活，各自放到第几拍。按现在是谁在看来过滤，没批准回传的结果，中途换人看也不会露出来 */
+export function useLive(): { r: Run; t: number }[] {
+  const { job, role } = useStore()
+  return useMemo(() => {
+    if (!job?.after) return []
+    const list = runsFor(job.after, role).filter((r) => job.ids.includes(r.id))
+    const at = spread(list, job.tick)
+    return list.map((r, i) => ({ r, t: at[i] })).filter((x) => x.t >= 0)
+  }, [job, role])
+}
+
+/** 这个人看得到的记录。正在放的时候，手上那趟已经收尾的，先按收尾后的样子显示，免得看着像两趟一起做 */
+export function useRuns(): Run[] {
+  const { s, job, role } = useStore()
+  return useMemo(() => {
+    const now = runsFor(s, role)
+    if (!job?.after) return now
+    const then = runsFor(job.after, role)
+    return now.map((r) => (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r)
+  }, [s, job?.after, role])
+}
 
 function read(): AppState | null {
   try {
@@ -141,12 +163,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     // 先在副本上走一遍，拿到这次会干的几趟活，再一拍一拍放出来。系统设了“减少动态效果”就不放
     const had = new Set(runs(now).map((r) => r.id))
-    const fresh = matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : runsFor(list.reduce(reduce, now), j.by).filter((r) => !had.has(r.id))
+    const after = list.reduce(reduce, now)
+    const fresh = matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : runs(after).filter((r) => !had.has(r.id))
     const total = fresh.reduce((n, r) => n + ticksOf(r), 0)
     let tick = 0
-    setJob({ ...j, runs: fresh, tick })
+    setJob({ ...j, after: fresh.length ? after : null, ids: fresh.map((r) => r.id), tick })
     timer.current = total
-      ? window.setInterval(() => { if (++tick >= total) ending.current?.(); else setJob((x) => x && { ...x, tick }) }, TICK)
+      ? window.setInterval(() => { if (held(fresh, tick, (k) => isStopped(live.current, k))) return; if (++tick >= total) ending.current?.(); else setJob((x) => x && { ...x, tick }) }, TICK)
       : window.setTimeout(() => ending.current?.(), ms)
   }, [act, notify])
   const skip = useCallback(() => ending.current?.(), [])
@@ -164,6 +187,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     url.hash = '/' + hash
     history.replaceState(null, '', url)
     setRoleState(r)
+    // 上一个人的提示不留给下一个人看
+    setToast(null)
     setRoute(readRoute())
     showSource(null)
     setPanel(null)

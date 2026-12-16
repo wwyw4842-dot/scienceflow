@@ -5,7 +5,7 @@
 import { BOTS, spaced } from './bots'
 import { JIA_WORDS, PI_NOTE, YI_REASON, canReplayNote, detectSlots } from '../replay/fakeAi'
 import { MEMBERS } from './copy'
-import { RERUN, changedAnchor, draftOf, inbox, jiaWords, nextStep, piNote, type Action } from './state'
+import { RERUN, anchorCost, changedAnchor, draftOf, inbox, jiaWords, nextStep, piNote, type Action } from './state'
 import { closeTip, type Output } from './runs'
 import { DATASET } from './stats'
 import { proposals } from './memory'
@@ -176,6 +176,11 @@ function mainAsk(s: AppState, role: Role): Ask {
   }
 }
 
+/** 批准之前，先写清哪几步会作废 */
+const costText = (s: AppState, c: Card) => {
+  const { back, steps } = anchorCost(s, c.change!.anchor, c.change!.after)
+  return back ? '这是原来的锚点。改回来以后，旧结果能接着用' : steps.length ? `这 ${steps.length} 步的结果作废，要重新算：${steps.map((n) => n.title).join('、')}。后面的步骤先停下` : '还没有步骤用到它，不影响现有结果'
+}
 const label = (s: AppState, c: Card) => s.anchors.find((x) => x.id === c.change!.anchor)!.label
 
 /** 主线以外、要这个人回一句的事 */
@@ -193,7 +198,7 @@ function cardAsk(s: AppState, c: Card): Ask | null {
       const pick = (text: string, choice: 'keep' | 'approve' | 'parallel'): Option => ({ label: text, run: () => [{ type: 'decideAnchor', as: 'pi', card: c.id, choice }] })
       return {
         ...base, urgent: true, from: c.from, q: c.type === 'conflict' ? `甲这句话里的年份和主样本对不上，要把主样本改成 ${c.change!.after}吗？` : `${MEMBERS[c.from].name}想改${label(s, c)}，批准吗？`,
-        permit: { bot: 'main', does: `把${label(s, c)}从 ${c.change!.before}，改成 ${c.change!.after}`, affects: '现有结果全部作废，要重新算，后面的步骤先停下', undo: '可以改回来' }, more: '建议先定这件事，再看别的。', quotes: [...(pi ? [{ by: 'pi' as const, text: pi.text }] : []), { by: c.from, text: c.change!.reason }],
+        permit: { bot: 'main', does: `把${label(s, c)}从 ${c.change!.before}，改成 ${c.change!.after}`, affects: costText(s, c), undo: '可以改回来' }, more: '建议先定这件事，再看别的。', quotes: [...(pi ? [{ by: 'pi' as const, text: pi.text }] : []), { by: c.from, text: c.change!.reason }],
         options: [pick('不批准，保持原样', 'keep'), pick('批准修改', 'approve'), pick('另开一条支线试试', 'parallel')],
       }
     }

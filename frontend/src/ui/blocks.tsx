@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { REDLINES, SNIPPETS } from '../domain/copy'
 import { BOTS } from '../domain/bots'
 import { groups } from '../domain/live'
@@ -124,7 +124,11 @@ export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: 
   const { s, go } = useStore()
   const [on, setOn] = useState(open)
   const [again, setAgain] = useState(false)
-  const stop = useCallback(() => setAgain(false), [])
+  const btn = useRef<HTMLButtonElement>(null)
+  const ended = useRef(false)
+  const stop = useCallback(() => { ended.current = true; setAgain(false) }, [])
+  // 重放完，焦点回到按钮上
+  useEffect(() => { if (!again && ended.current) { ended.current = false; btn.current?.focus({ preventScroll: true }) } }, [again])
   const fate = full ? fateOf(s, r) : null
   const calls = only ? r.calls.filter(only) : r.calls
   const crew = crewOf({ calls })
@@ -148,7 +152,7 @@ export function RunView({ r, open = false, only, chat, full }: { r: Run; open?: 
           })}
           {full && r.out && <details className="gave"><summary>交出了什么<Icon name="down" small /></summary><OutputView out={r.out} /></details>}
           {fate && <p className="fate">后来：{fate}</p>}
-          <div className="run-a">{!only && r.status !== 'run' && <button className="link" onClick={() => setAgain(true)}><Icon name="play" small />重放调度过程</button>}{chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}</div>
+          <div className="run-a">{!only && r.status !== 'run' && <button ref={btn} className="link" onClick={() => setAgain(true)}><Icon name="play" small />重放调度过程</button>}{chat && <button className="link" onClick={() => go(`bot/${r.bot}`)}>打开它的聊天</button>}</div>
         </div>
       )}
     </div>

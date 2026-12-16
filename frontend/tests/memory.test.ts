@@ -3,7 +3,7 @@ import { answer } from '../src/domain/answer'
 import { asks } from '../src/domain/asks'
 import { BOT_IDS, GRANTS, RIGHTS } from '../src/domain/bots'
 import { posts, threads } from '../src/domain/feed'
-import { allMemos, mayDrop, memosOf, proposals, toRemember } from '../src/domain/memory'
+import { allMemos, mayDrop, maySee, memosOf, proposals, toRemember, whyNot } from '../src/domain/memory'
 import { plan } from '../src/domain/plan'
 import { letters, queueOf } from '../src/domain/team'
 import { STAGES, initialState, nextStep, reduce, stateAt, type Action } from '../src/domain/state'
@@ -198,6 +198,25 @@ describe('Bot 自己总结的，要批准才记', () => {
   })
 })
 
+describe('教过什么，别人试不出来', () => {
+  const SAME = '报告拐点时，同时写出 95% 区间'
+  it('甲私下教过同一句，张老师批准的那条照样单独记下，甲忘掉自己的也不影响', () => {
+    let s = apply(stateAt(9), { type: 'memoAdd', as: 'jia', bot: 'write', text: SAME }, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
+    expect(allMemos(s).filter((m) => m.text === SAME && maySee('pi', m)).map((m) => m.by)).toEqual(['pi'])
+    s = apply(s, { type: 'memoDrop', as: 'jia', id: s.memos[0].id })
+    expect(texts(s, 'write')).toContain(SAME)
+  })
+  it('张老师改自己那条时，不会被告诉“已经记着了”', () => {
+    const s = apply(stateAt(9), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' }, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
+    expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'pi')).toBeNull()
+    expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'jia')).toContain('已经记着')
+  })
+  it('记给总管的，回答里就写明大家都看得到；记给自己 Bot 的，写明只有自己', () => {
+    expect(answer('main', '记住：周会改到周五', initialState(), 'jia')).toContain('大家都看得到')
+    expect(answer('write', '记住：周会改到周五', initialState(), 'jia')).toContain('只有你看得到')
+  })
+})
+
 describe('批准卡片和长期许可', () => {
   it.each(stages)('第 %i 步：每张批准卡片都写明做什么、影响什么、能不能撤回，而且能拒绝或另选', (i) => {
     const s = stateAt(i)
@@ -241,6 +260,13 @@ describe('批准卡片和长期许可', () => {
     for (const r of ['yi', 'pi'] as Role[]) expect(u(r)).toContain(num('t3.turning'))
     expect(reduce(s, { type: 'rewrite', as: 'jia' })).toBe(s)
     expect(JSON.stringify(letters(s, 'jia'))).not.toContain('支持倒 U 型')
+  })
+  it('乙没批准回传前，甲怎么问都问不到结果', () => {
+    for (const b of BOT_IDS) for (const q of ['这周有什么变化？', '本周检验怎么样？', '检验有什么变化', '拐点是多少？', '现在到哪一步了？', '你手上有什么活？', '你派了几个子 Agent']) {
+      const a = answer(b, q, stateAt(4), 'jia')
+      for (const w of [num('t3.turning'), num('t3.p'), '结果支持', '支持倒 U 型']) expect(a, `${b} ${q}`).not.toContain(w)
+    }
+    expect(answer('main', '这周有什么变化？', stateAt(4), 'pi')).toContain(num('t3.turning'))
   })
   it('乙不批准：原因发给甲，活停在那里，之后还能批准', () => {
     const s0 = stateAt(3)

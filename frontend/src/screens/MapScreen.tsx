@@ -141,7 +141,7 @@ function Canvas() {
 
   const built = useMemo<Node[]>(() => [
     { id: 'band', type: 'band', position: { x: -1200, y: -900 }, data: {}, zIndex: -2 },
-    { id: 'lab-ex', type: 'label', position: { x: 28, y: 12 }, data: { zone: 'explore' }, zIndex: -1 },
+    { id: 'lab-ex', type: 'label', position: { x: 28, y: Math.min(...s.nodes.filter((n) => n.zone === 'explore').map((n) => n.y)) - 52 }, data: { zone: 'explore' }, zIndex: -1 },
     { id: 'lab-ve', type: 'label', position: { x: 300, y: 372 }, data: { zone: 'verify' }, zIndex: -1 },
     { id: 'anchors', type: 'anchors', position: { x: ANCHOR.x, y: ANCHOR.y }, data: { onPick: setAnchor }, zIndex: 3 },
     ...s.nodes.map((n) => ({ id: n.id, type: 'step', position: { x: n.x, y: n.y }, data: { step: n, selected: n.id === selected }, zIndex: 2 })),

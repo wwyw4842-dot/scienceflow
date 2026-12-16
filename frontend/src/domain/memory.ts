@@ -7,7 +7,7 @@ import { canReplayNote, detectAnchorConflict } from '../replay/fakeAi'
 import { BOTS, spaced } from './bots'
 import { MEMBERS } from './copy'
 import { orderOf } from './runs'
-import { changedAnchor, draftOf, piNote, type Action } from './state'
+import { changedAnchor, draftOf, piNote, robust, type Action } from './state'
 import { DATASET } from './stats'
 import type { AppState, BotId, Party, Role, TraceEvent } from './types'
 
@@ -99,13 +99,13 @@ export const mayDrop = (as: Role, m: Memo) => !m.lock && !m.off && (m.from === '
 export const mayRestore = (as: Role, m: Memo) => !!m.off?.undo && (m.off.undo !== 'pi' || as === 'pi') && mayDrop(as, { ...m, off: undefined })
 
 const same = (a: string, b: string) => { const k = (t: string) => t.trim().replace(/\s+/g, '').replace(/[。.！!；;]+$/, ''); return k(a) === k(b) }
-/** 这条为什么不能记。能记就返回 null。as 为 null 表示权限已经查过，只看内容 */
-export function whyNot(s: AppState, as: Role | null, bot: BotId, text: string, except?: string): string | null {
+/** 这条为什么不能记。能记就返回 null。as 为 null 表示权限已经查过，只看内容。查重只和 me 看得到的比，免得试出别人私下教过什么 */
+export function whyNot(s: AppState, as: Role | null, bot: BotId, text: string, me: Role, except?: string): string | null {
   if (!/[\p{L}\p{N}]/u.test(text)) return '要记住什么？在“记住：”后面写一句。'
   if (as && !mayTeach(as, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，只有${MEMBERS[BOTS[bot].owner!].name}能教我。你可以发消息说一声。`
   const clash = detectAnchorConflict(text, s.anchors)
   if (clash) return `这和主样本（${clash.before}）对不上，所以没有记。锚点只有张老师能改，可以在总管那里点“${as === 'pi' ? '' : '提议'}改锚点”。`
-  if (memosOf(s, bot).some((m) => m.id !== except && same(m.text, text))) return '这一条已经记着了。'
+  if (memosOf(s, bot).some((m) => m.id !== except && maySee(me, m) && same(m.text, text))) return '这一条已经记着了。'
   return null
 }
 
@@ -126,7 +126,7 @@ export function proposals(s: AppState): Proposal[] {
   const add = (id: string, e: TraceEvent | undefined, p: Pick<Proposal, 'bot' | 'into' | 'to' | 'text' | 'why' | 'at'>) => e && out.push({ id, order: orderOf(e.id) + 0.4, answer: s.memoAsk[id], ...p })
   const v2 = draftOf(s, 'v2')
   const strong = s.utterances.some((u) => u.where === '结果解读与成文' && u.slots.some((x) => x.id === 'strength' && x.value === '强'))
-  add('mem-zero', s.trace.find((e) => e.node === 'utest' && e.kind === 'code'), { bot: 'stat', into: 'stat', to: 'yi', at: '周三 16:40', text: '做泊松回归前，先去掉每年专利数都是 0 的企业', why: '这次第一遍没算出来，去掉以后才跑通。' })
+  if (robust(s).over) add('mem-zero', s.trace.find((e) => e.node === 'utest' && e.kind === 'code'), { bot: 'stat', into: 'stat', to: 'yi', at: '周三 16:40', text: '做泊松回归前，先去掉每年专利数都是 0 的企业', why: '这次第一遍没算出来，去掉以后才跑通。' })
   if (v2 && strong) add('mem-tone', s.trace.find((e) => e.draft === 'v2'), { bot: 'write', into: 'write', to: 'jia', at: v2.at, text: '写结果解读时，结论要鲜明', why: `这次你这样要求，${draftOf(s, 'v1') ? '两稿都' : '正文'}照着写了。` })
   const note = piNote(s)
   const v3 = draftOf(s, 'v3')
@@ -154,7 +154,7 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
   if (a.type === 'memoAdd') {
     // 在“加一条”里也打了“记住：”，只记后面的话
     const text = toRemember(a.text) ?? a.text.trim()
-    if (whyNot(s, a.as, a.bot, text)) return false
+    if (whyNot(s, a.as, a.bot, text, a.as)) return false
     push(a.bot, text, '手动加的')
     log(`让${name(a.bot)}记住一条`, text, a.bot)
     return true
@@ -163,8 +163,8 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
     const p = proposals(s).find((x) => x.id === a.id)
     if (!p || p.answer || p.to !== a.as) return false
     const text = a.text.trim() || p.text
-    const known = memosOf(s, p.into).some((m) => same(m.text, text))
-    if (a.keep && !known && whyNot(s, null, p.into, text)) return false
+    const known = memosOf(s, p.into).some((m) => maySee(a.as, m) && same(m.text, text))
+    if (a.keep && !known && whyNot(s, null, p.into, text, a.as)) return false
     s.memoAsk[a.id] = { keep: a.keep, text }
     if (a.keep && !known) push(p.into, text, '批准的')
     log(`${a.keep ? '批准' : '没批准'}${name(p.into)}记住一条`, text, p.into)
@@ -175,7 +175,7 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
   if (a.type === 'memoEdit') {
     const text = a.text.trim()
     // 改 = 加一条新的，旧的停用，不在原来那条上改字
-    if (!mayDrop(a.as, m) || text === m.text || whyNot(s, null, m.bot, text, m.id)) return false
+    if (!mayDrop(a.as, m) || text === m.text || whyNot(s, null, m.bot, text, a.as, m.id)) return false
     push(m.bot, text, m.from as '手动加的')
     s.memoOff[m.id] = { at: s.now, why: '改过了，用新的一条' }
     log(`改了${name(m.bot)}的一条记忆`, text, m.bot)
@@ -187,7 +187,7 @@ export function applyMemo(s: AppState, a: MemoAction): boolean {
     log(`让${name(m.bot)}忘掉一条`, m.text, m.bot)
     return true
   }
-  if (!mayRestore(a.as, m) || whyNot(s, null, m.bot, m.text)) return false
+  if (!mayRestore(a.as, m) || whyNot(s, null, m.bot, m.text, a.as)) return false
   delete s.memoOff[a.id]
   log(`恢复了${name(m.bot)}的一条记忆`, m.text, m.bot)
   return true

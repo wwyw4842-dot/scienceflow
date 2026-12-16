@@ -1,14 +1,16 @@
 import { BOTS, BOT_IDS, spaced } from '../domain/bots'
 import { partyName } from '../domain/feed'
-import { KIND, RULES, SLOT, letters, queueOf } from '../domain/team'
+import { isOver } from '../domain/live'
+import { KIND, RULES, SLOT, letters, queueOf, type Slot } from '../domain/team'
 import type { BotId } from '../domain/types'
-import { useStore } from '../store'
+import { useLive, useStore } from '../store'
 import { Icon } from './Icon'
 import { Avatar } from './bits'
 
 /** 小组协作：每个小组手上的活怎么排，小组之间说了什么 */
 export function Team({ id }: { id: BotId }) {
   const { s, role } = useStore()
+  const live = useLive()
   const main = id === 'main'
   const bots = main ? BOT_IDS.filter((b) => b !== 'main') : [id]
   const list = letters(s, role).filter((l) => main || l.from === id || l.to === id)
@@ -17,12 +19,14 @@ export function Team({ id }: { id: BotId }) {
       <h2>手上的活</h2>
       <div className={main ? 'q-grid' : ''}>
         {bots.map((b) => {
-          const q = queueOf(s, b)
+          // 正在放过程的那趟排在最前，等人点头的那条就是它，不重复列
+          const now = live.findLast((x) => x.r.bot === b && !isOver(x.r, x.t))?.r
+          const q: Slot[] = now ? [{ what: now.task, from: now.by, state: 'doing', note: '刚开始做' }, ...queueOf(s, b).filter((x) => x.state === 'wait')] : queueOf(s, b)
           return (
             <section key={b} className="q" aria-label={`${spaced(BOTS[b].name)}手上的活`}>
               {main && <h3><Avatar who={b} size="sm" />{BOTS[b].name}</h3>}
               {q.length === 0 && <p className="mut">空着，随时能接活。</p>}
-              <ol>{q.map((x, i) => <li key={x.what} className={x.state}><i>{i + 1}</i><span><b>{x.what}</b><em>{x.note}</em></span><span className="q-s">{SLOT[x.state]}</span></li>)}</ol>
+              <ol>{q.map((x, i) => <li key={i} className={x.state}><i>{i + 1}</i><span><b>{x.what}</b><em>{x.note}</em></span><span className="q-s">{SLOT[x.state]}</span></li>)}</ol>
             </section>
           )
         })}

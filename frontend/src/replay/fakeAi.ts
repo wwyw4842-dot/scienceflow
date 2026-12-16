@@ -44,8 +44,10 @@ export function detectAnchorConflict(text: string, anchors: Anchor[]) {
 export function detectAnchorWish(text: string, anchors: Anchor[]): { id: Anchor['id']; value?: string } | null {
   const clash = detectAnchorConflict(text, anchors)
   if (clash && /改|换|样本/.test(text)) return { id: clash.anchor, value: clash.after }
-  const hit = anchors.find((a) => new RegExp(`(改|换|调整).{0,6}${a.label}|${a.label}.{0,6}(改|换|调整)`).test(text))
-  return hit ? { id: hit.id } : /(改|换|调整).{0,4}锚点|锚点.{0,4}(改|换|调整)/.test(text) ? { id: 'sample' } : null
+  if (/(不|别|不要|不用)(想|用|再)?(改|换|调整)/.test(text)) return null
+  // 要改的是锚点本身，不是它的写法：“改主样本”“主样本换成……”，而不是“换一种方式写研究问题”
+  const hit = anchors.find((a) => new RegExp(`(改|换|调整)(一下|下|掉)?${a.label}|${a.label}(想|要|得|能不能)?(改|换|调整)(一下|下|成|为|掉)?([，。,]|$|[^，。]{0,12}(制造业|指数|年))`).test(text))
+  return hit ? { id: hit.id } : /(改|换|调整)(一下|下)?锚点|锚点(想|要|得)?(改|换|调整)/.test(text) ? { id: 'sample' } : null
 }
 
 const locksStrong = (slots: Slot[]) => slots.some((s) => s.id === 'strength' && s.value === '强')

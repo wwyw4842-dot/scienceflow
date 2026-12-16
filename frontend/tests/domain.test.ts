@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { checkAdherence, plainText, runRedlines } from '../src/domain/checks'
 import { ARTIFACTS, U, U_ESTIMATE, uTest } from '../src/domain/stats'
 import {
-  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, snippetStats, stageOf, stateAt, usesAnchors,
+  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, shortTitle, snippetStats, stageOf, stateAt, usesAnchors,
 } from '../src/domain/state'
 import { asks } from '../src/domain/asks'
 import { threads } from '../src/domain/feed'
@@ -289,7 +289,7 @@ describe('研究地图只看不改', () => {
     const ids = STAGES.map((_, i) => stateAt(i).nodes.length)
     expect(ids).toEqual([5, 5, 5, 5, 6, 6, 6, 6, 6, 6])
     const s = branch(initialState())
-    expect(s.nodes.at(-1)).toMatchObject({ side: true, owner: 'yi' })
+    expect(s.nodes.at(-1)).toMatchObject({ title: '支线：2015–2022 制造业', owner: 'yi', side: expect.stringContaining('把主样本换成“2015–2022 制造业”') })
     expect(s.edges.at(-1)).toMatchObject({ source: 'robust', target: s.nodes.at(-1)!.id })
   })
   it('支线不装作会跑完：写明排着、没有录制；两条支线不叠在一起', () => {
@@ -297,7 +297,7 @@ describe('研究地图只看不改', () => {
     expect(nodeStatus(s, s.nodes.at(-1)!)).toMatchObject({ label: '排队中', desc: '演示版没有录制，跑不出结果' })
     expect(queueOf(s, 'stat').at(-1)).toMatchObject({ from: 'pi', state: 'wait' })
     s = branch(s)
-    const at = s.nodes.filter((n) => n.side).map((n) => n.x)
+    const at = s.nodes.filter((n) => n.side).map((n) => `${n.x},${n.y}`)
     expect(new Set(at).size).toBe(2)
   })
   it('要重做的步骤，在消息里说“改好了”，地图自己更新', () => {
@@ -325,6 +325,39 @@ describe('研究地图只看不改', () => {
     expect(nodeStatus(s, n)).toMatchObject({ label: '已完成', desc: '乙说做完了' })
     expect(queueOf(s, 'stat').some((x) => x.what === n.title)).toBe(false)
   })
+  it('步骤名去掉编号，小数点不断句，不会变成“1”或空白', () => {
+    expect(shortTitle('1. 按企业规模分组回归，2. 画边际效应图')).toBe('按企业规模分组回归')
+    expect(shortTitle('2.5% 缩尾后再跑一遍')).toBe('2.5% 缩尾后再跑一遍')
+    expect(shortTitle('U.S. 样本也跑一下')).toBe('U.S. 样本也跑一下')
+    expect(shortTitle('。先做异质性')).toBe('先做异质性')
+    for (const x of ['1', '...', '（1）', '。']) expect(shortTitle(x), x).not.toBe('')
+  })
+  it('想法公开、试试看、再公开，地图上谁也不压住谁，也不往右撑宽', () => {
+    let s = initialState()
+    for (const t of ['先看补贴的作用', '再看地区差别']) { s = reduce(s, { type: 'ideaAdd', as: 'jia', text: t }); s = reduce(s, { type: 'ideaShare', as: 'jia', id: s.ideas.at(-1)!.id }) }
+    s = reduce(s, { type: 'ideaTry', as: 'pi', id: s.ideas.at(-2)!.id })
+    for (const t of ['试试分行业', '换个测度', '看国企']) { s = reduce(s, { type: 'ideaAdd', as: 'yi', text: t }); s = reduce(s, { type: 'ideaShare', as: 'yi', id: s.ideas.at(-1)!.id }) }
+    for (const a of s.nodes) for (const b of s.nodes) if (a !== b) expect(Math.abs(a.x - b.x) >= 200 || Math.abs(a.y - b.y) >= 110, `${a.title} ${b.title}`).toBe(true)
+    expect(Math.max(...s.nodes.map((n) => n.x))).toBe(556)
+  })
+  it('改了两个锚点再改回一个：提醒里写的是还没改回来的那个；一次全改回，不会多发“改了”', () => {
+    const set = (s: AppState, anchor: 'sample' | 'measure', value: string) => reduce(s, { type: 'changeAnchor', as: 'pi', anchor, value, reason: '' })
+    let s = set(set(stateAt(6), 'sample', '2015–2022 制造业'), 'measure', '数字金融指数')
+    const open = () => s.cards.filter((c) => c.kind === 'stale' && c.change && c.status === 'open').map((c) => c.title)
+    expect(open().every((t) => t.startsWith('核心测度、主样本改了'))).toBe(true)
+    s = set(s, 'sample', '2011–2022 制造业')
+    expect(open().length).toBeGreaterThan(0)
+    expect(open().every((t) => t.startsWith('核心测度改了'))).toBe(true)
+    const n = s.cards.length
+    s = reduce(s, { type: 'restoreAnchors', as: 'pi' })
+    expect(s.cards.length).toBe(n)
+    expect(open()).toEqual([])
+  })
+  it('批准锚点提议前，列出哪几步作废；提议改回原值，就说旧结果能接着用', () => {
+    const card = (s: AppState, value: string) => { const p = reduce(s, { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value, reason: 'x' }); return asks(p, 'pi').find((a) => a.urgent)!.permit!.affects }
+    expect(card(stateAt(5), '2015–2022 制造业')).toContain('这 4 步的结果作废，要重新算：基准面板回归、稳健性检验')
+    expect(card(reduce(stateAt(5), { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' }), '2011–2022 制造业')).toContain('旧结果能接着用')
+  })
   it('本来就在地图上的任务，不会再多出一步', () => {
     const s = initialState()
     expect(reduce(s, { type: 'startTask', as: 'jia', id: 'm1' })).toBe(s)
@@ -348,7 +381,7 @@ describe('研究地图只看不改', () => {
     expect(detectAnchorWish('我想改核心测度', anchors)).toEqual({ id: 'measure' })
     expect(detectAnchorWish('主样本换成 2015–2022 年吧', anchors)).toEqual({ id: 'sample', value: '2015–2022 制造业' })
     expect(detectAnchorWish('锚点要调整一下', anchors)).toEqual({ id: 'sample' })
-    for (const x of ['结论写得鲜明', '2012–2018 的政策背景也写一句', '改一下第二句']) expect(detectAnchorWish(x, anchors), x).toBeNull()
+    for (const x of ['结论写得鲜明', '2012–2018 的政策背景也写一句', '改一下第二句', '主样本不改，文字短一点', '锚点不要改，直接写', '换一种方式写研究问题', '先交代研究问题，再换一段讲结果']) expect(detectAnchorWish(x, anchors), x).toBeNull()
   })
 })
 

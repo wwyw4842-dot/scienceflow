@@ -28,7 +28,7 @@ export function App() {
     case 'trace':
       return <Shell title="过程追溯" sub="每个 Bot 用了什么工具，查了什么，交出了什么"><TraceScreen /></Shell>
     case 'library':
-      return <Shell title="流程配方" sub="技能、Bot 和 MCP，点一个就能看到相关的"><LibraryScreen /></Shell>
+      return <Shell title="流程配方" sub="技能、Bot 和 MCP，点一个就能看到相关的"><LibraryScreen key={role} /></Shell>
     case 'map':
       return <Shell title="研究地图" sub="自动跟着进度走，只看，不用改"><MapScreen /></Shell>
   }

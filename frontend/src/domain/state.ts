@@ -7,16 +7,17 @@ import {
   canReplayNote, canReplayRejudge, detectAnchorConflict, detectSlots, pickByRule, replayNote, replayRejudge, replayWrite,
 } from '../replay/fakeAi'
 import { checkAdherence, passedCount, runRedlines } from './checks'
-import { GRANTS } from './bots'
+import { BOTS, GRANTS, spaced } from './bots'
 import { MEMBERS, SNIPPETS } from './copy'
+import { isHandedIn } from './live'
 import { applyIdea, ideaWhyNot, isIdeaAction, toIdea, homeOf, type IdeaAction } from './ideas'
 import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from './memory'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent,
+  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 11
+export const SCHEMA = 12
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -32,6 +33,9 @@ export type Action =
   | { type: 'revoke'; as: Role; id: GrantId }
   | MemoAction
   | IdeaAction
+  | { type: 'subStop'; as: Role; key: string }
+  | { type: 'subSay'; as: Role; key: string; text: string }
+  | { type: 'subGo'; as: Role; key: string }
   | { type: 'returnHandoff'; as: Role }
   | { type: 'rewrite'; as: Role }
   | { type: 'approveDraft'; as: Role }
@@ -70,7 +74,7 @@ export function initialState(): AppState {
     ],
     nodes: [
       { id: 'lit', title: '文献脉络与研究空白', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 64, y: 64 },
-      { id: 'idea', title: '备选机制：融资约束的中介作用', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 470, y: 64, idea: 'i1' },
+      { id: 'idea', title: '备选机制：融资约束的中介作用', zone: 'explore', owner: 'jia', reviewer: 'yi', x: 556, y: 64, idea: 'i1' },
       { id: 'baseline', title: '基准面板回归', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 64, y: 436 },
       { id: 'robust', title: '稳健性检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 64, y: 636 },
       { id: 'interpret', title: '结果解读与成文', zone: 'verify', owner: 'jia', reviewer: 'yi', x: 556, y: 436 },
@@ -121,6 +125,7 @@ export function initialState(): AppState {
       { id: 'i1', by: 'jia', text: '数字经济可能是通过缓解融资约束，才带动了绿色创新', at: '周一 10:20', open: { at: '周一 10:40', seq: 2.6 }, nodeId: 'idea', replies: [{ by: 'yi', kind: 'add', text: '融资约束可以先用利息支出占比来衡量。', at: '周一 11:02', seq: 2.7 }] },
     ],
     ideaView: 'self',
+    steer: {},
     memos: [],
     memoOff: {},
     memoAsk: {},
@@ -148,6 +153,16 @@ export const comparePair = (s: AppState) => {
 }
 export const jiaWords = (s: AppState) => s.utterances.findLast((u) => u.by === 'jia' && u.where === '结果解读与成文')
 export const piNote = (s: AppState) => s.utterances.findLast((u) => u.by === 'pi' && u.where === '冲突裁决')
+/** 子 Agent 现在是不是被叫停了 */
+export const isStopped = (s: AppState, key: string) => s.steer[key]?.findLast((x) => x.kind !== 'say')?.kind === 'stop'
+/** 稳健性检验跑完几组。被叫停的那组，等人说了“接着做”才算 */
+export function robust(s: AppState) {
+  const held = ['r-robust-2', 'r-robust-3'].filter((k) => isStopped(s, k)).length
+  const done = s.utest === 'done' ? 3 - held : 1
+  return { held, done, over: done === 3 }
+}
+/** 这个副聊天归哪个 Bot */
+export const botOfSub = (key: string): BotId => (/^r-(base|robust|utest)/.test(key) ? 'stat' : /^r-g-/.test(key) ? 'gate' : 'write')
 export const availableArtifacts = (s: AppState): ArtifactId[] => (s.utest === 'done' ? ['t2', 't3'] : ['t2'])
 
 export const inbox = (s: AppState, role: Role) =>
@@ -182,9 +197,9 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
     case 'baseline':
       return { tone: 'ok', label: '已完成', desc: '表 2，两套算法结果一致', when: '周二' }
     case 'robust':
-      return s.utest === 'done'
+      return robust(s).over
         ? { tone: 'ok', label: '已完成', desc: '换变量、样本、方法，3 组都完成', when: '周三' }
-        : { tone: 'run', label: '运行中', desc: '换变量、样本、方法，完成 1 组', when: '周三' }
+        : { tone: 'run', label: '运行中', desc: `换变量、样本、方法，完成 ${robust(s).done} 组${robust(s).held ? `，${robust(s).held} 组被叫停` : ''}`, when: '周三' }
     case 'utest':
       return s.utest === 'done'
         ? { tone: 'ok', label: '已完成', desc: '表 3，两套算法结果一致', when: '周三' }
@@ -265,7 +280,7 @@ export function nextStep(s: AppState): { role: Role; text: string } | null {
 }
 
 /** 进度编号 1–5 */
-export const PROGRESS = ['说想法', '写初稿', '补检验', '乙复核', '老师定稿']
+export const PROGRESS = ['说怎么写', '写初稿', '补检验', '乙复核', '老师定稿']
 export function progress(s: AppState): number {
   switch (s.phase) {
     case 'empty': case 'unrecorded': return 0
@@ -400,7 +415,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       s.utest = 'done'
       s.declined = false
       log({ kind: 'decide', by: 'yi', title: '批准运行倒 U 型检验', detail: '', at: s.now })
-      finishTasks('robust')
+      if (robust(s).over) finishTasks('robust')
       // 乙自己先补上了，甲还没发出的草稿就不用发了
       s.cards = s.cards.filter((c) => !(c.kind === 'handoff' && c.status === 'draft'))
       for (const n of ['utest', 'interpret'])
@@ -548,7 +563,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.choice === 'keep') close(c, '不改')
       if (a.choice === 'parallel') {
         close(c, '另开一条支线')
-        s.nodes.push({ id: `n${++s.seq}`, title: `稳健性支线：${c.change.after}`, zone: 'verify', owner: 'yi', reviewer: 'jia', ...freeSpot(s), side: true })
+        s.nodes.push({ id: `n${++s.seq}`, title: `支线：${shortTitle(c.change.after)}`, zone: 'verify', owner: 'yi', reviewer: 'jia', ...freeSpot(s), side: `张老师没有改锚点，另开这条支线，试试把${s.anchors.find((x) => x.id === c.change!.anchor)!.label}换成“${c.change.after}”。` })
         s.edges.push({ id: `e${++s.seq}`, source: 'robust', target: s.nodes.at(-1)!.id })
       }
       if (a.choice === 'approve') {
@@ -574,7 +589,8 @@ export function reduce(prev: AppState, a: Action): AppState {
     }
     case 'restoreAnchors':
       if (a.as !== 'pi' || !changedAnchor(s)) return prev
-      for (const x of s.anchors) if (x.value !== RECORDED_ANCHORS[x.id]) setAnchor(x.id, RECORDED_ANCHORS[x.id])
+      for (const x of s.anchors) if (x.value !== RECORDED_ANCHORS[x.id]) write(x.id, RECORDED_ANCHORS[x.id])
+      settle(false)
       log({ node: 'anchors', kind: 'decide', by: 'pi', title: '张老师把锚点改回来了', detail: '', at: s.now })
       return s
     case 'settleStale': {
@@ -599,6 +615,36 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (!a.text.trim() || a.to === a.as || (a.type === 'assign' && a.as !== 'pi')) return prev
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.to, text: a.text, at: s.now, ...(a.type === 'assign' ? { task: 'open' as const } : {}) })
       return s
+    case 'subStop':
+    case 'subSay':
+    case 'subGo': {
+      // 只有 Bot 的主人能打断、插话；已经交活的不行（还在放过程的那几个，状态里还没有，放行）
+      const bot = botOfSub(a.key)
+      if (BOTS[bot].owner !== a.as || !/^r-.+-\d+$/.test(a.key) || isHandedIn(prev, a.key)) return prev
+      const stop = isStopped(s, a.key)
+      const list = (s.steer[a.key] ??= [])
+      const who = `${spaced(BOTS[bot].name)}的子 Agent ${a.key.split('-').at(-1)}`
+      const note = (title: string, quote?: string) => log({ node: 'steer', kind: 'decide', by: a.as, title, detail: '', quote, at: s.now })
+      if (a.type === 'subStop') {
+        if (stop) return prev
+        list.push({ by: a.as, kind: 'stop', text: '', at: s.now })
+        note(`打断了${who}`)
+      } else if (a.type === 'subGo') {
+        if (!stop) return prev
+        list.push({ by: a.as, kind: 'go', text: '', at: s.now })
+        note(`让${who}接着做`)
+      } else {
+        if (!a.text.trim()) return prev
+        // 人说的优先，但越不过锚点
+        const no = !!detectAnchorConflict(a.text, s.anchors)
+        list.push({ by: a.as, kind: 'say', text: a.text, at: s.now, ...(no && { no }) })
+        note(`引导了${who}`, a.text)
+        // 停着的，说完就接着做
+        if (stop && !no) list.push({ by: a.as, kind: 'go', text: '', at: s.now })
+      }
+      if (robust(s).over) finishTasks('robust')
+      return s
+    }
     case 'startTask': {
       // 张老师派的任务，同学让 Bot 开工，地图上就自动多一步
       const m = s.messages.find((x) => x.id === a.id)
@@ -658,24 +704,34 @@ export function reduce(prev: AppState, a: Action): AppState {
   }
   /** 锚点的唯一写入口：更新值，作废基于旧值的提议，再处理下游 */
   function setAnchor(id: Anchor['id'], value: string) {
+    write(id, value)
+    settle(value !== RECORDED_ANCHORS[id])
+  }
+  function write(id: Anchor['id'], value: string) {
     const x = s.anchors.find((k) => k.id === id)!
     x.value = value
     x.confirmedAt = s.now
     x.seq = ++s.seq
     for (const c of s.cards) if (c.kind === 'anchor' && c.status === 'open' && c.change?.anchor === id) close(c, '锚点已更新，需要时请重新提议')
-    if (!changedAnchor(s)) {
+  }
+  /** 锚点都改完以后，统一处理用到它们的步骤。more：这次真的又改了一个，而不是改回来 */
+  function settle(more: boolean) {
+    const moved = s.anchors.filter((x) => x.value !== RECORDED_ANCHORS[x.id])
+    if (!moved.length) {
       s.anchorStale = {}
       for (const c of s.cards) if (c.kind === 'stale' && c.change) close(c, '锚点改回来了，不用重做')
       return
     }
+    const names = moved.map((x) => x.label).join('、')
     for (const n of usesAnchors(s)) {
-      s.anchorStale[n.id] = 'check'
-      if (s.cards.some((c) => c.kind === 'stale' && c.status === 'open' && c.nodeId === n.id && c.change)) continue
-      push({
-        type: 'stale', kind: 'stale', from: 'pi', to: n.owner, at: s.now, nodeId: n.id,
-        title: `${x.label}改了，「${n.title}」用的是旧的`, body: '张老师更新了锚点，现有结果用的还是旧锚点。系统不会自动重跑，也不会覆盖它。',
-        change: { anchor: id, before: RECORDED_ANCHORS[id], after: value, reason: '' },
-      })
+      const title = `${names}改了，「${n.title}」用的是旧的`
+      const change = { anchor: moved[0].id, before: RECORDED_ANCHORS[moved[0].id], after: moved[0].value, reason: '' }
+      // 提醒里只写现在还没改回来的那几个
+      const open = s.cards.find((c) => c.kind === 'stale' && c.status === 'open' && c.nodeId === n.id && c.change)
+      if (open) Object.assign(open, { title, change })
+      if (more) s.anchorStale[n.id] = 'check'
+      if (open || !more) continue
+      push({ type: 'stale', kind: 'stale', from: 'pi', to: n.owner, at: s.now, nodeId: n.id, title, body: '张老师更新了锚点，现有结果用的还是旧锚点。系统不会自动重跑，也不会覆盖它。', change })
     }
   }
 }
@@ -683,16 +739,27 @@ export function reduce(prev: AppState, a: Action): AppState {
 /** 已经按现在的锚点做出结果的步骤。锚点一改，这些都要重算 */
 export const usesAnchors = (s: AppState) =>
   s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && !n.idea && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'))
-/** 自动多出来的步骤排在最下面，一行三个，不叠在一起 */
-export const freeSpot = (s: AppState) => {
-  const k = s.nodes.filter((n) => n.side || n.task || (n.idea && n.zone === 'verify')).length
-  return { x: 320 + (k % 3) * 224, y: 776 + Math.floor(k / 3) * 140 }
+/** 自动多出来的一步放在哪：找第一个空格子，不压住别的，也不把地图撑宽 */
+const COLS = [64, 310, 556]
+export const freeSpot = (s: AppState, zone: Zone = 'verify') => {
+  for (let row = 0; ; row++)
+    for (const x of COLS) {
+      const y = zone === 'explore' ? 64 - row * 150 : 776 + row * 150
+      if (!s.nodes.some((n) => Math.abs(n.x - x) < 200 && Math.abs(n.y - y) < 130)) return { x, y }
+    }
 }
-/** 取第一小句当步骤名；原话在详情里，一字不改 */
+/** 取第一小句当步骤名，去掉开头的编号；小数点、缩写里的点不算断句。原话在详情里，一字不改 */
 export const shortTitle = (text: string) => {
-  const t = text.trim().split(/[，。,.；;！!？?\n]/)[0]
-  return t.length > 16 ? `${t.slice(0, 15)}…` : t
+  const t = text.trim().replace(/^(?:[（(]?\d+[.、)）]\s*(?!\d)|[\s，。,.、；;：:！!？?·•\-]+)+/, '')
+  const one = t.split(/[，。；！？\n]|[,;!?](?=\s|$)|(?<!\b[A-Za-z])\.(?=\s|$)/)[0].trim() || t || text.trim()
+  const ch = [...one]
+  return ch.length > 16 ? `${ch.slice(0, 15).join('')}…` : one
 }
+/** 把这个锚点改成这个值的代价：改回原来的就能接着用旧结果，否则哪几步要作废 */
+export const anchorCost = (s: AppState, id: Anchor['id'], value: string) => ({
+  back: value.trim() === RECORDED_ANCHORS[id] && s.anchors.every((x) => x.id === id || x.value === RECORDED_ANCHORS[x.id]),
+  steps: usesAnchors(s),
+})
 const anchorTitle = (choice: AnchorChoice, label: string, c: NonNullable<Card['change']>) =>
   choice === 'approve' ? `张老师批准把${label}改成 ${c.after}` : choice === 'keep' ? `张老师没批准改${label}，还是 ${c.before}` : `张老师没改${label}，另开一条支线试 ${c.after}`
 

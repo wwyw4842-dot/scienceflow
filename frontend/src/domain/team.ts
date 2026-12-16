@@ -5,7 +5,7 @@
 import { canReplayNote } from '../replay/fakeAi'
 import { MEMBERS } from './copy'
 import { orderOf, runsFor, sealed } from './runs'
-import { changedAnchor, draftOf, piNote } from './state'
+import { changedAnchor, draftOf, piNote, robust } from './state'
 import type { AppState, BotId, Party, Role } from './types'
 
 export const KIND = { job: '派活', ask: '问一句', tell: '告诉一声' } as const
@@ -39,7 +39,8 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
   const open = hand?.status === 'open'
   const tested = s.utest === 'done'
   if (bot === 'stat') {
-    if (!tested) out.push({ what: '稳健性检验', from: 'yi', state: 'doing', note: '跑完 1 组，还有 2 组' })
+    const r = robust(s)
+    if (!r.over) out.push({ what: '稳健性检验', from: 'yi', state: r.held && tested ? 'hold' : 'doing', note: `跑完 ${r.done} 组，还有 ${3 - r.done} 组${r.held ? `，其中 ${r.held} 组被乙叫停` : ''}` })
     if (open && !tested) out.push({ what: '倒 U 型检验', from: 'main', state: 'hold', note: s.declined ? '乙没批准，先放着，不挡别的活' : '等乙批准。甲在等，批准后下一个就做它' })
     if (open && tested) out.push({ what: '把表 3 发给甲', from: 'main', state: 'hold', note: '等乙批准' })
   }

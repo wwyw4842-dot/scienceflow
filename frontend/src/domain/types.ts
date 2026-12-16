@@ -75,8 +75,8 @@ export interface StepNode {
   reviewer?: Role
   x: number
   y: number
-  /** 张老师没改锚点，另开的支线 */
-  side?: boolean
+  /** 张老师没改锚点，另开的支线。写明试的是什么 */
+  side?: string
   /** 张老师派的任务开工后自动出现的一步，对应哪条消息 */
   task?: string
   /** 由哪个想法来的 */
@@ -162,6 +162,9 @@ export interface Message {
   nodeId?: string
 }
 
+/** no：和锚点对不上，没有照做 */
+export interface Steer { by: Role; kind: 'stop' | 'say' | 'go'; text: string; at: string; no?: boolean }
+
 /** 新写的想法给谁看，由张老师定：只有本人、本人和张老师、大家 */
 export type IdeaView = 'self' | 'pi' | 'all'
 /** 想法。没有 open 就还没公开 */
@@ -212,6 +215,8 @@ export interface AppState {
   messages: Message[]
   ideas: Idea[]
   ideaView: IdeaView
+  /** 人对子 Agent 说过的话：打断、引导、接着做。键是副聊天的编号 */
+  steer: Record<string, Steer[]>
   /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
   memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
   /** 停用的记忆，不删除 */

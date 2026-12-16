@@ -16,7 +16,7 @@ export const ideasFor = (s: AppState, me: Role) => s.ideas.filter((i) => i.open 
 export const VIEW: Record<IdeaView, string> = { self: '只有本人看得到', pi: '本人和张老师看得到', all: '大家都看得到' }
 /** 现在写一条，谁会看到。写之前就说清楚 */
 export function whoSees(view: IdeaView, me: Role): string {
-  if (view === 'all') return '记下就会告诉大家，收不回来。这是张老师定的。'
+  if (view === 'all') return `记下就会告诉大家，收不回来。这是${me === 'pi' ? '你' : '张老师'}定的。`
   if (view === 'pi' && me !== 'pi') return `张老师也看得到，${me === 'jia' ? '乙' : '甲'}看不到。这是张老师定的。`
   return `只有你看得到，${me === 'pi' ? '甲和乙' : '张老师'}也看不到。`
 }
@@ -24,15 +24,20 @@ export const REPLY = { like: '支持', add: '补充', ask: '有疑问' } as cons
 
 /** “我有个想法：……”。返回想法原话；只说了开头返回空字；不是这个意思返回 null */
 export function toIdea(t: string): string | null {
-  const m = t.trim().match(/^(?:我)?(?:突然)?(?:有(?:一?个|点)?(?:新的?|小)?(?:想法|点子|灵感)|想到(?:一?个|了)?(?:新的?|小)?(?:想法|点子)?)([：:，,\s]*)(.*)$/s)
-  if (!m || (m[2] && !m[1]) || /[？?]$|[吗呢]$/.test(t.trim())) return null
+  const m = t.trim().match(/^(?:(?:总管|(?:写作|统计|检查|把关)\s*bot)[，,：:\s]*)?(?:我)?(?:刚刚?|又|突然|忽然|其实|这里)*(?:(?:有|冒出)了?(?:一?个|点|些)?[^，,。：:\s]{0,8}?(?:想法|点子|灵感|主意)|想到了?(?:一?个|些)?[^，,。：:\s]{0,6}?(?:想法|点子|主意)?)([：:，,\s]*)(.*)$/is)
+  if (!m || (m[2] && !m[1])) return null
+  // 用问句说的想法也算；只有“你有想法吗”这种没分隔的才是在提问
+  if (!(m[1] && m[2]) && /[？?]$|[吗呢]$/.test(t.trim())) return null
   return m[2].trim()
 }
+/** 提到了想法，但听不准是不是要私下记。先问一句，不能直接当写作要求发给大家 */
+export const maybeIdea = (t: string) => toIdea(t) === null && /想法|点子|灵感|主意/.test(t)
 const same = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '')
 /** 为什么不能记；能记返回 null */
 export function ideaWhyNot(s: AppState, as: Role, text: string): string | null {
   if (!/[\p{L}\p{N}]/u.test(text)) return '说说看，写在“我有个想法：”后面。'
-  return s.ideas.some((i) => i.by === as && same(i.text, text)) ? '这个想法已经记着了。' : null
+  const had = s.ideas.find((i) => i.by === as && same(i.text, text))
+  return had ? (had.dropped ? '这条你之前不要了，在“想法”页最下面可以捡回来。' : '这个想法已经记着了。') : null
 }
 
 export type IdeaAction =
@@ -50,9 +55,8 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
   const log = (title: string, quote: string, node = 'ideas') => s.trace.push({ id: `t${++s.seq}`, node, kind: 'decide', branch: 'A', by: a.as, title, detail: '', quote, at: s.now })
   const share = (i: Idea) => {
     i.open = { at: s.now, seq: ++s.seq }
-    const k = s.nodes.filter((n) => n.idea && n.zone === 'explore' && n.id !== 'idea').length
     i.nodeId = `n${++s.seq}`
-    s.nodes.push({ id: i.nodeId, title: shortTitle(i.text), zone: 'explore', owner: i.by, x: 694 + (k % 3) * 224, y: 64 - Math.floor(k / 3) * 150, idea: i.id })
+    s.nodes.push({ id: i.nodeId, title: shortTitle(i.text), zone: 'explore', owner: i.by, ...freeSpot(s, 'explore'), idea: i.id })
     s.edges.push({ id: `e${++s.seq}`, source: i.nodeId, target: 'anchors' })
     log('把一个想法告诉了大家', i.text, i.nodeId)
   }
@@ -69,7 +73,7 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
     if (a.as !== 'pi' || a.view === s.ideaView) return false
     s.ideaView = a.view
     // 改了就告诉甲和乙，不能悄悄改
-    for (const to of ['jia', 'yi'] as Role[]) s.messages.push({ id: `m${++s.seq}`, from: 'pi', to, text: `我改了一个设置：以后新写的想法，${VIEW[a.view]}。之前写的不变。`, at: s.now })
+    for (const to of ['jia', 'yi'] as Role[]) s.messages.push({ id: `m${++s.seq}`, from: 'pi', to, text: `我改了一个设置：以后新写的想法，${{ self: '只有写的人自己看得到，我也看不到', pi: '写的人和我看得到，另一位同学看不到', all: '一记下大家就都看得到' }[a.view]}。之前写的不变。`, at: s.now })
     log('改了新想法给谁看', VIEW[a.view])
     return true
   }
@@ -107,4 +111,4 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
 }
 /** 记下以后 Bot 怎么回。不评价好不好 */
 export const ideaNoted = (as: Role, view: IdeaView) =>
-  `记下了，原话、名字和时间都留着。${view === 'all' ? '按张老师的设置，已经告诉大家了。' : `${view === 'pi' && as !== 'pi' ? '按张老师的设置，现在你和张老师看得到。' : '现在只有你看得到。'}想好了，在${spaced(BOTS[homeOf(as)].name)}的“想法”里点“告诉大家”。`}好不好由你们定，我不评价。`
+  `记下了，原话、名字和时间都留着。${view === 'all' ? `按${as === 'pi' ? '你' : '张老师'}的设置，已经告诉大家了。` : `${view === 'pi' && as !== 'pi' ? '按张老师的设置，现在你和张老师看得到。' : '现在只有你看得到。'}想好了，在${spaced(BOTS[homeOf(as)].name)}的“想法”里点“告诉大家”。`}好不好由你们定，我不评价。`

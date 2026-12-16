@@ -3,8 +3,8 @@
  * 过程按记录一步一步放出来：先想怎么安排，再派子 Agent 同时做，交活后组长收尾。
  * 副聊天是组长和一个子 Agent 的对话，从同一份记录推导，不另写。
  */
-import { planOf, type Call, type Run } from './runs'
-import type { BotId } from './types'
+import { planOf, runs, type Call, type Run } from './runs'
+import type { AppState, BotId, Role, Steer } from './types'
 
 export type Step = 'wait' | 'run' | 'done'
 
@@ -26,7 +26,7 @@ const rank = (list: { c: Call }[]) => {
 /** 第 0 拍在想，第 1 拍定下怎么安排，之后开始做 */
 const START = 2
 /** 子 Agent 一起开工后，多停几拍再陆续交活，不然看不清是同时在做 */
-const HOLD = 2
+const HOLD = 5
 /** 一趟活要放几拍，最后留一拍显示结果 */
 export const ticksOf = (r: Run) => START + r.calls.length + HOLD * groups(r.calls).filter((g) => g.crew).length + 1
 /** 第 t 拍时，每一步是等着、在做，还是做完了 */
@@ -54,30 +54,48 @@ export function spread(list: Run[], tick: number): number[] {
 
 /* ---------- 副聊天 ---------- */
 
-export interface Sub { key: string; run: Run; bot: BotId; n: number; name: string; c: Call; state: Step }
+export interface Sub { key: string; run: Run; bot: BotId; n: number; name: string; c: Call; state: Step | 'stop' }
 const short = (t: string) => t.split(/[：，]/)[0].replace(/^第/, '读第')
-/** 一趟活派出去的子 Agent。t 不写就是已经做完的记录 */
-export function subsOf(r: Run, t?: number): Sub[] {
+/** 一趟活派出去的子 Agent。t 不写就是已经做完的记录。stopped：哪些被人叫停了 */
+export function subsOf(r: Run, t?: number, stopped: (key: string) => boolean = () => false): Sub[] {
   const steps = t === undefined ? null : stepsAt(r, t)
   return r.calls.flatMap((c, i) => {
     if (!c.sub) return []
-    const state: Step = steps ? steps[i] : c.wait ? (c.wait === '还在跑' ? 'run' : 'wait') : 'done'
+    const state: Step = steps ? steps[i] : c.wait ? (c.wait === '等前三组' ? 'wait' : 'run') : 'done'
     // 还没派出去的不显示，轮到它时才弹出来
     if (steps && state === 'wait') return []
     const same = r.calls.filter((x) => x.sub && x.tool === c.tool).length > 1
-    return [{ key: `${r.id}-${c.sub}`, run: r, bot: r.bot, n: c.sub, name: same ? short(c.ask) : c.tool, c, state }]
+    const key = `${r.id}-${c.sub}`
+    return [{ key, run: r, bot: r.bot, n: c.sub, name: same ? short(c.ask) : c.tool, c, state: state === 'run' && stopped(key) ? 'stop' as const : state }]
   })
 }
 
-export interface Talk { who: 'lead' | 'sub'; text: string; call?: boolean }
+/** 已经交活了，不能再打断 */
+export const isHandedIn = (s: AppState, key: string) => runs(s).some((r) => subsOf(r).some((x) => x.key === key && x.state === 'done'))
+/** 放到下一拍时，有没有哪个被叫停的会交活。有就先等着，别的照做 */
+export const held = (list: Run[], tick: number, stopped: (key: string) => boolean) => {
+  const now = spread(list, tick), next = spread(list, tick + 1)
+  return list.some((r, i) => next[i] >= 0 && subsOf(r, next[i]).some((x) => x.state === 'done' && stopped(x.key) && !subsOf(r, Math.max(now[i], 0)).some((y) => y.key === x.key && y.state === 'done')))
+}
+/** Bot 下面只留当前这趟活的副聊天。一开新的活，旧的就收走，去过程追溯里看；没做完的不收 */
+export const current = (list: Run[]) => list.filter((r, i) => i === list.length - 1 || r.status === 'run')
+
+export interface Talk { who: 'lead' | 'sub' | 'man'; by?: Role; text: string; call?: boolean }
 /** 组长交代什么、中途问过什么、怎么交活、组长收不收 */
-export function talkOf(x: Sub): Talk[] {
+export function talkOf(x: Sub, notes: Steer[] = []): Talk[] {
   const { c } = x
   const given = c.from?.filter((f) => f !== '录制回放')
   const out: Talk[] = [{ who: 'lead', text: `${c.tool}${c.ask.includes('：') ? '，' : '：'}${c.ask}。${given?.length ? `\n给你的材料：${given.join('、')}。` : ''}${c.need ? `\n这样算做好：${c.need}。` : ''}` }]
   if (x.state === 'wait') return [...out, { who: 'sub', text: `收到，${c.wait ?? '等一下再开始'}。` }]
   if (c.asked) out.push({ who: 'sub', text: c.asked.q }, { who: 'lead', text: c.asked.a })
+  // 人插的话，原样放进来
+  notes.forEach((k, i) => {
+    if (k.kind === 'stop') out.push({ who: 'man', by: k.by, text: '先停一下。' }, { who: 'sub', text: '停下了，等你说。' })
+    else if (k.kind === 'say') out.push({ who: 'man', by: k.by, text: k.text }, { who: 'sub', text: k.no ? '这和主样本对不上，我没有照做。要改锚点，在总管那里提议。' : '收到，接着做。' })
+    else if (notes[i - 1]?.kind !== 'say') out.push({ who: 'man', by: k.by, text: '接着做吧。' }, { who: 'sub', text: '好，接着做。' })
+  })
+  if (x.state === 'stop') return out
   if (x.state === 'run') return [...out, { who: 'sub', text: '正在做……' }]
   for (const k of c.tries ?? []) out.push({ who: 'sub', text: `${k.got}。` }, { who: 'lead', text: k.say })
-  return [...out, { who: 'sub', text: `做完了：${c.got}。`, call: true }, { who: 'lead', text: '核对过了，符合要求，收下。' }]
+  return [...out, { who: 'sub', text: `做完了：${c.got}。`, call: true }, { who: 'lead', text: notes.some((k) => k.kind === 'say' && !k.no) ? '核对过了，收下。演示版的结果是录好的，没有跟着你们插的话变。' : '核对过了，符合要求，收下。' }]
 }

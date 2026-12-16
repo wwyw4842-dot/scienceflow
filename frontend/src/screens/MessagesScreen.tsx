@@ -7,7 +7,7 @@ import type { Party, Role } from '../domain/types'
 import { useStore } from '../store'
 import { AskCard } from '../ui/AskCard'
 import { Icon } from '../ui/Icon'
-import { IdeaReply } from '../ui/Ideas'
+import { Hint, IdeaReply } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
 
 const FILTERS = [['all', '全部'], ['todo', '要我处理'], ['people', '人'], ['bots', 'Bot']] as const
@@ -81,6 +81,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
         {!bot && role === 'pi' && <div className="comp-opt"><label><input type="checkbox" checked={task} onChange={(e) => setTask(e.target.checked)} />作为任务派给{MEMBERS[who as Role].name}</label></div>}
+        {bot && <Hint text={text} bot={who} />}
         <div className="comp-row">
           <textarea rows={1} aria-label="写消息" placeholder={bot ? `问${spaced(BOTS[who].name)}一句` : task ? '写下要做什么，什么时候要' : '写消息'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <button className="send" aria-label="发送" disabled={!text.trim()}><Icon name="send" /></button>

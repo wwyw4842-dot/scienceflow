@@ -34,20 +34,20 @@ export function MemoryList({ id }: { id: BotId }) {
   const gone = all.filter((m) => m.off)
   const wants = asks(s, role).filter((a) => a.from === id && a.id.startsWith('mem-'))
   const add = () => {
-    const no = whyNot(s, role, id, toRemember(text) ?? text)
+    const no = whyNot(s, role, id, toRemember(text) ?? text, role)
     if (no) return notify(no)
     if (act({ type: 'memoAdd', as: role, bot: id, text })) { setText(''); notify('记住了') }
   }
   const save = (m: Memo) => {
     const next = edit!.text.trim()
-    const no = next === m.text ? null : whyNot(s, null, id, next, m.id)
+    const no = next === m.text ? null : whyNot(s, null, id, next, role, m.id)
     if (no) return notify(no)
     if (next !== m.text && act({ type: 'memoEdit', as: role, id: m.id, text: next })) notify('改好了，旧的一条留在下面')
     stop(m.id)
   }
   const stop = (mid: string) => { setEdit(null); setBack(mid) }
   const restore = (m: Memo) => {
-    const no = whyNot(s, null, id, m.text)
+    const no = whyNot(s, null, id, m.text, role)
     if (no) return notify(no)
     if (act({ type: 'memoRestore', as: role, id: m.id })) { notify('恢复了'); setBack(m.id) }
   }
@@ -81,6 +81,7 @@ export function MemoryList({ id }: { id: BotId }) {
         </form>
       ) : <p className="lock-n"><Icon name="lock" small />它归{MEMBERS[BOTS[id].owner!].name}管。{MEMBERS[BOTS[id].owner!].name}教它的，只有{MEMBERS[BOTS[id].owner!].name}看得到，这里只列课题的事。</p>}
       {mayTeach(role, id) && BOTS[id].owner && <p className="lock-n"><Icon name="lock" small />你教它的只有你看得到。</p>}
+      {!BOTS[id].owner && <p className="lock-n eye"><Icon name="eye" small />记在{spaced(BOTS[id].name)}这里的，大家都看得到。</p>}
       <h2 tabIndex={-1}>只有它记得的</h2>
       {own.length ? <ul>{own.map(row)}</ul> : <p className="mut">还没有。</p>}
       <h2>全组的 Bot 都记得的</h2>

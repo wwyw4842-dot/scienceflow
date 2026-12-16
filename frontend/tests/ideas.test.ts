@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { answer } from '../src/domain/answer'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
-import { homeOf, ideasFor, toIdea, whoSees } from '../src/domain/ideas'
+import { homeOf, ideaWhyNot, ideasFor, maybeIdea, toIdea, whoSees } from '../src/domain/ideas'
 import { allMemos, maySee } from '../src/domain/memory'
 import { plan } from '../src/domain/plan'
 import { runsFor } from '../src/domain/runs'
@@ -57,6 +57,7 @@ describe('想法默认只有自己看得到', () => {
     expect(reduce(s, { type: 'ideaAdd', as: 'jia', text: WORDS })).toBe(s)
     const d = apply(s, { type: 'ideaDrop', as: 'jia', id })
     expect(reduce(d, { type: 'ideaShare', as: 'jia', id })).toBe(d)
+    expect(ideaWhyNot(d, 'jia', WORDS)).toContain('捡回来')
     expect(last(apply(d, { type: 'ideaKeep', as: 'jia', id })).dropped).toBeUndefined()
   })
 })
@@ -112,7 +113,7 @@ describe('新想法给谁看，张老师有开关', () => {
     for (const as of ['jia', 'yi'] as Role[]) expect(reduce(s0, { type: 'ideaView', as, view: 'all' })).toBe(s0)
     const s = set(s0, 'pi')
     for (const r of ['jia', 'yi'] as Role[]) {
-      expect(threads(s, r).find((t) => t.key === 'pi')!.last!.text).toContain('以后新写的想法，本人和张老师看得到。之前写的不变')
+      expect(threads(s, r).find((t) => t.key === 'pi')!.last!.text).toContain('以后新写的想法，写的人和我看得到，另一位同学看不到。之前写的不变')
       expect(unreadTotal(s, r)).toBe(unreadTotal(s0, r) + 1)
     }
     expect(s.trace.at(-1)).toMatchObject({ by: 'pi', title: '改了新想法给谁看' })
@@ -151,7 +152,8 @@ describe('新想法给谁看，张老师有开关', () => {
     expect(whoSees('self', 'jia')).toBe('只有你看得到，张老师也看不到。')
     expect(whoSees('pi', 'jia')).toContain('张老师也看得到，乙看不到')
     expect(whoSees('pi', 'pi')).toContain('只有你看得到')
-    expect(whoSees('all', 'yi')).toContain('收不回来')
+    expect(whoSees('all', 'yi')).toContain('这是张老师定的')
+    expect(whoSees('all', 'pi')).toContain('这是你定的')
     expect(answer('main', `我有个想法：${WORDS.slice(0, -1)}`, set(initialState(), 'pi'), 'jia')).toContain('你和张老师看得到')
     expect(answer('main', `我有个想法：${WORDS.slice(0, -1)}`, set(initialState(), 'all'), 'jia')).toContain('已经告诉大家')
   })
@@ -164,6 +166,11 @@ describe('新想法给谁看，张老师有开关', () => {
 describe('跟 Bot 说一句就记下', () => {
   it('听得出“我有个想法”，普通要求和提问不算', () => {
     for (const t of ['我有个想法：' + WORDS.slice(0, -1), '突然想到一个点子，换个角度写', '有个新想法 先看补贴']) expect(toIdea(t), t).toBeTruthy()
+    // 用问句说的、带修饰的、先叫一声总管的，都算
+    for (const t of ['我有个想法：会不会是政府补贴在起作用？', '我有个不成熟的想法：倒 U 型关系可能是假的', '我刚有个想法：看补贴', '我又有个想法，换个测度', '总管，我有个想法：看补贴']) expect(toIdea(t), t).toBeTruthy()
+    // 听不准的不当想法，也不当写作要求直接发，要先问
+    for (const t of ['想法：先看补贴', '我的想法是，先讲机制', '按我的想法写，结论要鲜明']) { expect(toIdea(t), t).toBeNull(); expect(maybeIdea(t), t).toBe(true) }
+    expect(maybeIdea('结论要写得鲜明')).toBe(false)
     expect(toIdea('我有个想法：')).toBe('')
     for (const t of ['结论要写得鲜明', '我有个想法可以说吗', '你有想法吗？', '想法先放着']) expect(toIdea(t), t).toBeNull()
   })
