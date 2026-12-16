@@ -23,6 +23,7 @@ KINDS = frozenset((
     "stop", "say", "go",               # 人打断、插话、让它接着做
     "end",                             # 结束。data.ok 说做成没有
     "bots",                            # 自己建的 Bot 变了。不是一趟活
+    "act",                             # 连了课题组服务器：页面上的一个动作，按服务器排的先后
     "file",                            # 全组的资料多了一份，或者删了一份。不是一趟活
 ))
 
@@ -67,10 +68,11 @@ class Log:
         if thread:
             self._threads[run] = thread
 
-    def add(self, run: str, kind: str, sub: int | None = None, **data) -> Event:
+    def add(self, run: str, kind: str, sub: int | None = None, *, when: str = "", **data) -> Event:
+        """when：别的电脑上发生的，那边写的是几点"""
         if kind not in KINDS:
             raise ValueError(f"没有这种事件：{kind}")
-        e = Event(self.events[-1].seq + 1 if self.events else 1, run, kind, datetime.now(timezone.utc).isoformat(), sub, data, self._only.get(run, ""), self._threads.get(run, ""))
+        e = Event(self.events[-1].seq + 1 if self.events else 1, run, kind, when or datetime.now(timezone.utc).isoformat(), sub, data, self._only.get(run, ""), self._threads.get(run, ""))
         if self.path:
             with self.path.open("a", encoding="utf8") as f:
                 f.write(_line(e))
@@ -107,7 +109,7 @@ class Log:
         """后端重启后调一次：没做完的标成没做成，不能一直显示“正在做”"""
         open_ = {}
         for e in self.events:
-            if e.kind == "start":
+            if e.kind == "start" and re.match(r"r\d", e.run):        # 别人电脑上的，这里关不了
                 open_[e.run] = True
             elif e.kind == "end":
                 open_.pop(e.run, None)

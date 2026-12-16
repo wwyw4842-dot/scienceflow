@@ -8,9 +8,10 @@ import { publicMemory } from './domain/memory'
 import { homeOf } from './domain/ideas'
 import { held, spread, ticksOf } from './domain/live'
 import { RESULT, carry, nowOf, paperOf, type Part } from './domain/paper'
+import { ahead, blank, counts, outgoing, ownSeq, step, take, type Shared, type Waiting } from './domain/sync'
 import { orderOf, runs, type Run } from './domain/runs'
 import { AUTO, SCHEMA, autoStep, isStopped, initialState, reduce, stateAt, type Action, type AutoStep } from './domain/state'
-import type { AppState, ArtifactId, BotId, NumRef, OwnBot, OwnId, Role, Show, TeamFile } from './domain/types'
+import type { AppState, ArtifactId, BotId, KeyRow, NumRef, OwnBot, OwnId, Role, Show, TeamFile } from './domain/types'
 import { gap, lengthOf, reel } from './replay/reel'
 
 const KEY = 'scienceflow-prototype'
@@ -82,6 +83,11 @@ interface Store {
   folders: (bot: BotId, thread: string, x?: { how: 'ask' } | { how: 'drop'; path: string }) => Promise<string[] | null>
   login: () => void
   go: (to: string) => void
+  /** 课题组服务器。空着是还没问到本机后端 */
+  team: api.Team | null
+  teamIn: (url: string, person: Role, password: string) => Promise<string>
+  teamOut: () => void
+  teamKeys: (person?: Role, key?: string) => Promise<api.Got<{ keys: KeyRow[] }>>
   /** 地址里写了是谁。没写就先选身份，这时 role 不算数 */
   signedIn: boolean
   setRole: (r: Role, to?: string) => void
@@ -199,7 +205,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 同一浏览器开三个窗口时，状态互相同步
     const onStorage = (e: StorageEvent) => {
       if (e.key === BOTS_KEY) setLocal(readBots())
-      if (e.key !== KEY) return
+      if (e.key !== KEY || joined.current?.on) return
       const next = load()
       live.current = next
       setS(next)
@@ -222,7 +228,91 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600)
   }, [])
 
+  /* ---------- 课题组服务器：连上以后，状态从大家的动作里算，不用存档 ---------- */
+  const [team, setTeam] = useState<api.Team | null>(null)
+  const joined = useRef<api.Team | null>(null)
+  const shared = useRef<Shared>(blank())
+  const waiting = useRef<Waiting[]>([])
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const redraw = useRef(0)
+  const draw = useCallback(() => {
+    redraw.current = 0
+    const { s } = ahead(shared.current, waiting.current, me.current ?? 'jia', last.current)
+    live.current = s
+    setS(s)
+  }, [])
+  const hear = useCallback((e: Ev) => {
+    const d = e.data as { id: string; refused?: string }
+    const had = waiting.current.some((x) => x.id === d.id)
+    waiting.current = waiting.current.filter((x) => x.id !== d.id)
+    shared.current = take(shared.current, e, me.current ?? 'jia')
+    if (had && d.refused) notify(d.refused)
+    redraw.current ||= window.setTimeout(draw, 0)
+  }, [draw, notify])
+  const ask = useCallback(async () => {
+    const now = await api.team()
+    const was = joined.current
+    if (was?.on && now.on && was.person?.id === now.person?.id) joined.current = { ...now, waiting: undefined }
+    else if (was && was.on !== now.on) return location.reload()          // 在别的窗口登录、退出了，或者过期了
+    else {
+      joined.current = now
+      if (now.on && now.person) {
+        waiting.current = now.waiting ?? []
+        const url = new URL(location.href)
+        url.searchParams.set('as', now.person.id)
+        me.current = now.person.id
+        history.replaceState(null, '', url)
+        setWho(now.person.id)
+        draw()
+      }
+    }
+    setTeam((x) => (JSON.stringify(x) === JSON.stringify(joined.current) ? x : joined.current))
+  }, [draw])
+  useEffect(() => {
+    void ask()
+    const id = setInterval(() => { if (joined.current?.on && document.visibilityState === 'visible') void ask() }, 8000)
+    return () => clearInterval(id)
+  }, [ask])
+  const teamIn = useCallback<Store['teamIn']>(async (url, person, password) => {
+    const r = await api.teamIn(url, person, password)
+    if ('error' in r && r.error) return String(r.error)
+    const to = new URL(location.href)
+    to.searchParams.set('as', person)
+    to.hash = '/bot/main'
+    history.replaceState(null, '', to)
+    location.reload()
+    return ''
+  }, [])
+  const teamOut = useCallback(() => void api.teamOut(me.current ?? 'jia').then(() => { history.replaceState(null, '', location.pathname); location.reload() }), [])
+  const teamKeys = useCallback<Store['teamKeys']>((person, key) => api.teamKeys(me.current ?? 'jia', person, key), [])
+
   const act = useCallback((a: Action, quiet = false) => {
+    if (joined.current?.on) {
+      const as = me.current ?? 'jia'
+      let now = ahead(shared.current, waiting.current, as, last.current)
+      const was = now.s
+      for (const x of outgoing(now.s, a)) {
+        const next = step(now, x.act, as, !!x.private, last.current)
+        if (next.s === now.s) continue
+        // 私下的编号记下来，以后重算还是这个号
+        const one: Waiting = { ...x, id: crypto.randomUUID(), ...(x.private && { act: { ...x.act, seq: ownSeq(now, as) } as unknown as Action }) }
+        now = next
+        waiting.current = [...waiting.current, one]
+        queue.current = queue.current.then(() => api.act(as, one)).then((r) => {
+          if (!('error' in r) || !r.error) return
+          waiting.current = waiting.current.filter((y) => y.id !== one.id)
+          draw()
+          notify(`没存上：${r.error}`)
+        })
+      }
+      if (now.s === was) {
+        if (!quiet) notify('没有变化，可能别人已经处理过了')
+        return false
+      }
+      live.current = now.s
+      setS(now.s)
+      return true
+    }
     // 以存档为准：别的窗口可能刚写过，而同步事件还没到
     const now = read() ?? live.current
     const next = reduce(now, a)
@@ -235,18 +325,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     commit(next)
     return true
-  }, [commit, notify])
+  }, [commit, draw, notify])
 
   /** 手上这趟回放怎么收尾。auto：总管自己接着做的 */
   const ending = useRef<{ end: () => void; auto: boolean } | null>(null)
+  const current = () => (joined.current?.on ? live.current : read() ?? live.current)
   const start = useCallback((title: string, list: Action[], then?: () => void, auto?: AutoStep) => {
     clearInterval(timer.current)
-    const now = read() ?? live.current
+    const now = current()
     const end = () => {
       clearInterval(timer.current)
       ending.current = null
       setJob(null)
-      if ((read() ?? live.current).epoch !== now.epoch) return auto ? undefined : notify('演示进度已在别的窗口改动，这次回放取消了')
+      if (current().epoch !== now.epoch) return auto ? undefined : notify('演示进度已在别的窗口改动，这次回放取消了')
       if (list.every((x) => act(x, !!auto))) then?.()
     }
     ending.current = { end, auto: !!auto }
@@ -285,7 +376,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setGot({ who, events: [], lib: null, bots: null })
     setAgent(null)
-    if (!who) return
+    if (!who || !team || (team.on && team.person?.id !== who)) return
+    const from = team.on ? team.from ?? 0 : 0
+    shared.current = blank()
     let stop = () => {}
     let wait = 0
     let on = true
@@ -295,7 +388,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!on) return
       setAgent(now)
       if (now !== 'off')
-        stop = api.follow(who, last.current, (e) => { if (e.seq > last.current) { last.current = e.seq; setGot((x) => (x.who === who ? { ...x, events: [...x.events, e] } : x)) } }, () => { setAgent('off'); wait = window.setTimeout(() => void dial(true), 3000) })
+        stop = api.follow(who, last.current, (e) => { if (e.seq > last.current) { last.current = e.seq; if (!counts(e, team.on, from)) return; if (e.kind === 'act') return hear(e); setGot((x) => (x.who === who ? { ...x, events: [...x.events, e] } : x)) } }, () => { setAgent('off'); wait = window.setTimeout(() => void dial(true), 3000) })
       // 一开始就没开，就不再问；用着用着断了，隔几秒再问，通了从最后一号补齐
       else if (again) wait = window.setTimeout(() => void dial(true), 3000)
     }
@@ -305,7 +398,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     addEventListener('focus', back)
     addEventListener('hashchange', back)
     return () => { on = false; stop(); clearTimeout(wait); removeEventListener('focus', back); removeEventListener('hashchange', back) }
-  }, [who])
+    // 只在换人、登录、退出时重连，不跟着别的状态走
+  }, [who, team?.on, team?.from, team?.person?.id, !team, hear])
   const on = !!agent && agent !== 'off'
   // 做完一趟活，工具箱里可能多了东西
   const ended = events.findLast((e) => e.kind === 'end' || (e.kind === 'step' && e.data.mcp === 'toolbox'))?.seq
@@ -368,7 +462,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const id = setTimeout(() => setTape({ ...tape, n: tape.n + 1 }), gap(what, tape.n))
     return () => clearTimeout(id)
   }, [tape, what])
-  const paper = useMemo(() => (who ? paperOf(s, who, events, reels) : []), [s, who, events, reels])
+  const paper = useMemo(() => (who ? paperOf(s, who, events, reels, !!team?.on) : []), [s, who, events, reels, team?.on])
   const sheet = useRef(paper)
   sheet.current = paper
   const [view, setView] = useState<View>({})
@@ -395,8 +489,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** 说话时带上现在的稿子，和人正看着哪个小节 */
   const now = useRef(view)
   now.current = view
-  const withPaper = useCallback(() => {
-    const { draft, ids } = carry(sheet.current)
+  const withPaper = useCallback((open: boolean) => {
+    const { draft, ids } = carry(sheet.current, open)
     return { ids, more: { ...(draft.length && { draft }), part: now.current.part ?? sheet.current.at(-1)?.name ?? '' } }
   }, [])
   const playReel = useCallback<Store['playReel']>((bot, kind, thread, say) => {
@@ -407,7 +501,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const tell = useCallback<Store['tell']>(async (bot, text, thread = '') => {
     const ask = { key: talkKey(bot, thread), text }
     const after = last.current
-    const { ids, more } = withPaper()
+    const { ids, more } = withPaper(bot === 'main')
     setAsking((x) => [...x, ask])
     const r = await api.say(role, bot, text, { ...more, ...(thread && { thread }), ...(bot === 'main' && { memory: publicMemory(live.current, bot) }) })
     setAsking((x) => x.filter((y) => y !== ask))
@@ -500,8 +594,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, signedIn: !!who, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
-    [s, role, who, route, job, toast, source, panel, act, play, skip, agent, events, reels, tape, playReel, paper, view, look, bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
+    () => ({ s, role, signedIn: !!who, team, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
+    [s, role, who, team, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, events, reels, tape, playReel, paper, view, look, bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

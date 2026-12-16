@@ -236,5 +236,8 @@ export interface AppState {
   seq: number
 }
 
+/** 张老师看每个人有没有 key。永远只有最后四位 */
+export interface KeyRow { person: Role; set: boolean; tail?: string | null }
+
 /** 全组的一份资料。bot 空着就是人传的；v：同名的第几版 */
 export interface TeamFile { id: string; name: string; who: Role; bot: BotId | ''; size: number; v: number; at: string; src: string }

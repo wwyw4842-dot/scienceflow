@@ -6,7 +6,7 @@ import { Avatar } from './bits'
 
 /** 右上角的账号：平时只显示自己，点开才有别的 */
 export function AccountMenu() {
-  const { role, setRole, signOut, go } = useStore()
+  const { role, setRole, signOut, go, team, teamOut } = useStore()
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -44,15 +44,15 @@ export function AccountMenu() {
           <button role="menuitem" tabIndex={-1} className="acct-me" onClick={() => pick(() => go('me'))}>
             <Avatar who={role} size="lg" /><span><b>{MEMBERS[role].name}</b><span>账号和成员</span></span><Icon name="right" small />
           </button>
-          <div role="group" aria-labelledby="acct-sw">
+          {!team?.on && <div role="group" aria-labelledby="acct-sw">
             <p id="acct-sw">切换身份</p>
             {ROLES.map((r) => (
               <button key={r} role="menuitemradio" aria-checked={r === role} tabIndex={-1} onClick={() => pick(() => r !== role && setRole(r))}>
                 <Avatar who={r} /><span><b>{MEMBERS[r].name}</b></span>{r === role && <Icon name="check" small />}
               </button>
             ))}
-          </div>
-          <button role="menuitem" tabIndex={-1} className="acct-out" onClick={() => { setOpen(false); signOut() }}>退出</button>
+          </div>}
+          <button role="menuitem" tabIndex={-1} className="acct-out" onClick={() => { setOpen(false); (team?.on ? teamOut : signOut)() }}>退出</button>
         </div>
       )}
     </div>

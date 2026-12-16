@@ -10,6 +10,9 @@
 *.db
 .run/
 
+# 登录课题组服务器的地址，打包时写进去
+/server.txt
+
 # Python
 .venv/
 venv/

@@ -97,7 +97,7 @@ function Chats({ b }: { b: BotId }) {
 function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const box = useRef<HTMLElement>(null)
   useEffect(() => { if (open) box.current?.querySelector<HTMLElement>('a')?.focus() }, [open])
-  const { s, role, route, jump, setRole, agent, events, mine: own, go } = useStore()
+  const { s, role, route, jump, setRole, agent, events, mine: own, go, team } = useStore()
   const run = useOption()
   const [making, setMaking] = useState(false)
   const mine = BOT_IDS.filter((b) => b === 'main' || botOf(b).owner === role)
@@ -111,7 +111,7 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   ]
   return (
     <aside ref={box} className={open ? 'side open' : 'side'} id="side" onClick={(e) => (e.target as Element).closest('a') && onClose()}>
-      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div>{agent === 'login' ? <a className="st" href="#/me">没登录</a> : <em className={agent === 'codex' ? 'st ok' : agent === 'off' && events.length ? 'st bad' : 'st'}>{agent === 'codex' ? '已接 Codex' : agent === 'off' && events.length ? '断开了' : '演示版'}</em>}</div>
+      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div>{team?.on && !team.online && <a className="st bad" href="#/me">没连上服务器</a>}{agent === 'login' ? <a className="st" href="#/me">没登录</a> : <em className={agent === 'codex' ? 'st ok' : agent === 'off' && events.length ? 'st bad' : 'st'}>{agent === 'codex' ? '已接 Codex' : agent === 'off' && events.length ? '断开了' : '演示版'}</em>}</div>
       <Glide sel=".bot-row.on, .nav a.on" />
       <Later><nav aria-label="Bot">
         <div className="cap">我的 Bot<button className="icon-btn" aria-label="建一个 Bot" title="建一个 Bot" onClick={() => setMaking(true)}><Icon name="plus" small /></button></div>
@@ -125,13 +125,13 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
           </a>
         ))}
       </nav>
-      <details className="demo">
+      {!team?.on && <details className="demo">
         <summary title="演示控制"><span className="nav-t">演示控制</span><Icon name="down" small /></summary>
         <label htmlFor="stage">跳到哪一步</label>
         <select id="stage" value={stageOf(s)} onChange={(e) => jump(+e.target.value)}>{STAGES.map((x, i) => <option key={x.name} value={i}>{i + 1}. {x.name}</option>)}</select>
         <button className="btn sec" onClick={() => { if (role !== 'jia') setRole('jia', 'bot/main'); else go('bot/main'); run(sayIt(JIA_WORDS, detectSlots(JIA_WORDS))) }}>放一遍录好的</button>
         <button className="btn sec" onClick={() => { jump(0); setRole('jia', 'bot/main') }}>从头开始</button>
-      </details>
+      </details>}
       {making && <NewBot onClose={() => setMaking(false)} />}
     </aside>
   )

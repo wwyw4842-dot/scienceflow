@@ -1,0 +1,80 @@
+"""假的登录：接口、凭证和真的一样，只是密码对不对随便。队员的 services/auth 写好以后就不用它了。
+
+只在本机用时，什么密码都行。要给别的电脑用，必须设 SF_FAKE_PASSWORD，三个人共用这一个。
+续期口令只记在内存里，重启后要重新登录。
+"""
+import hmac
+import os
+import secrets
+import sys
+import time
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from ..common import config
+from ..common.identity import LASTS, Identity, Person, jwks, load_key, person, sign
+from ..common.web import HANDLERS, No, body, health
+
+if os.environ.get("SF_FAKE_PASSWORD") == "":
+    sys.exit("用假的登录，要在 .env 里设 SF_FAKE_PASSWORD，不然谁都能进来")
+KEY = load_key(config.data("auth_fake"))
+PEOPLE = {id: person(id, *rest) for id, rest in config.PEOPLE.items()}
+DAYS = 30 * 24 * 3600
+_open: dict[str, tuple[str, float]] = {}
+
+
+class _Own(Identity):
+    def _fetch(self) -> dict:
+        return jwks(KEY)
+
+
+who = _Own()
+
+
+def _give(p: Person) -> Response:
+    refresh = secrets.token_urlsafe(32)
+    _open[refresh] = (p.id, time.time() + DAYS)
+    return JSONResponse({"token": sign(KEY, p), "refresh": refresh, "expires_in": LASTS, "person": p.show(), "must_change": False}, headers={"Cache-Control": "no-store"})
+
+
+async def login(r: Request) -> Response:
+    b = await body(r, person=str, password=str)
+    need = os.environ.get("SF_FAKE_PASSWORD", "")
+    fine = hmac.compare_digest(b["password"].encode(), need.encode()) if need else bool(b["password"])
+    if b["person"] not in PEOPLE or not fine:
+        raise No(401, "账号或密码不对")
+    return _give(PEOPLE[b["person"]])
+
+
+async def refresh(r: Request) -> Response:
+    id, until = _open.pop((await body(r, refresh=str))["refresh"], ("", 0))
+    if until < time.time():
+        raise No(401, "登录过期了，再登录一次")
+    return _give(PEOPLE[id])
+
+
+async def logout(r: Request) -> Response:
+    _open.pop((await body(r, refresh=str))["refresh"], None)
+    return Response(status_code=204)
+
+
+async def me(r: Request) -> Response:
+    return JSONResponse((await who(r)).show())
+
+
+async def public(_: Request) -> Response:
+    return JSONResponse(jwks(KEY))
+
+
+async def later(r: Request) -> Response:
+    await who(r)
+    raise No(501, "现在用的是假的登录，改不了密码")
+
+
+app = Starlette(exception_handlers=HANDLERS, routes=[
+    Route("/health", health("auth", fake=True)), Route("/auth/login", login, methods=["POST"]), Route("/auth/refresh", refresh, methods=["POST"]),
+    Route("/auth/logout", logout, methods=["POST"]), Route("/auth/me", me), Route("/auth/jwks", public),
+    Route("/auth/password", later, methods=["POST"]), Route("/auth/people/{id}/{what}", later, methods=["POST"])])

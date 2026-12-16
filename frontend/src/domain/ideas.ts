@@ -44,7 +44,8 @@ export function ideaWhyNot(s: AppState, as: Role, text: string): string | null {
 
 export type IdeaAction =
   | { type: 'ideaAdd'; as: Role; text: string }
-  | { type: 'ideaShare'; as: Role; id: string }
+  /** idea：连了服务器时带上原话，别人那里还没有 */
+  | { type: 'ideaShare'; as: Role; id: string; idea?: { text: string; at: string } }
   | { type: 'ideaDrop'; as: Role; id: string }
   | { type: 'ideaKeep'; as: Role; id: string }
   | { type: 'ideaReply'; as: Role; id: string; kind: keyof typeof REPLY; text: string }
@@ -79,6 +80,7 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
     log('改了新想法给谁看', VIEW[a.view])
     return true
   }
+  if (a.type === 'ideaShare' && a.idea && !ideaOf(s, a.id)) s.ideas.push({ id: a.id, by: a.as, ...a.idea, replies: [] })
   const i = ideaOf(s, a.id)
   if (!i) return false
   const mine = i.by === a.as

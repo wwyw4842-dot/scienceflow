@@ -108,6 +108,8 @@ def ended(ok: bool, line: str, paras: list | None = None, missing: list | None =
 
 def begin(log: Log, o: Order, **more) -> None:
     log.only(o.run, o.only, o.thread)
+    if o.draft and "/" not in o.run and (ids := [x.get("id", "") for x in o.draft.rows]) and all(ids):
+        more["ids"] = ids                            # 第几段是页面上的哪一段，别人的电脑上也要对得上
     log.add(o.run, "start", bot=o.bot, by=o.by, who=o.who, line=o.line or "接到一趟活", **({"words": o.task} if o.talk else {}), **more)
 
 

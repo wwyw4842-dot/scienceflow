@@ -3,7 +3,9 @@
  * 后端没开，或者答的不是约定的样子，都算没开，界面退回录好的那一套。
  */
 import type { Ev } from './src/domain/fold'
-import type { BotId, OwnBot, OwnId, Role } from './src/domain/types'
+import type { Action } from './src/domain/state'
+import type { Waiting } from './src/domain/sync'
+import type { BotId, KeyRow, OwnBot, OwnId, Role } from './src/domain/types'
 
 /** off：后端没开；replay：开着，但只放录制；login：要真跑，还没登录；codex：真跑 */
 export type Agent = 'off' | 'replay' | 'login' | 'codex'
@@ -13,10 +15,10 @@ export interface Made { name: string; when: string; by: Role; bot: BotId | ''; a
 export interface Slip { id: string; what: string; line: string; by: Role; at: string; may: boolean }
 export interface Library { skills: Made[]; mcps: Made[]; plugins: Made[]; asks: Slip[] }
 /** 说一句时带的：哪个对话、现在的稿子、人正看着哪个小节。memory 只放大家都能看的 */
-export interface Say { thread?: string; draft?: { n: number; text: string; part: string }[]; part?: string; memory?: string }
+export interface Say { thread?: string; draft?: { n: number; text: string; part: string; id?: string }[]; part?: string; memory?: string }
 export type Got<T> = T | { error: string }
 
-async function call<T>(method: 'GET' | 'POST', path: string, as: Role, body?: object): Promise<Got<T>> {
+async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, as: Role, body?: object): Promise<Got<T>> {
   try {
     const r = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}as=${as}`, { method, cache: 'no-store', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
     const x = await r.json()
@@ -44,6 +46,20 @@ export const bots = (as: Role) => call<{ bots: OwnBot[] }>('GET', 'bots', as)
 export const makeBot = (as: Role, x: { name: string; job: string; color?: string }) => call<{ id: OwnId; bots: OwnBot[] }>('POST', 'bots', as, x)
 export const setBot = (as: Role, x: { id: BotId; name?: string; job?: string; soul?: string }) => call<{ bots: OwnBot[] }>('POST', 'bots/set', as, x)
 export const dropBot = (as: Role, id: BotId) => call<{ bots: OwnBot[] }>('POST', 'bots/drop', as, { id })
+
+/* ---------- 课题组服务器 ---------- */
+/** on：在这台电脑上登录了。waiting：还没送上去的动作 */
+export interface Team { on: boolean; url?: string; why?: string; online?: boolean; from?: number; person?: { id: Role; name: string; can: string[] }; waiting?: { id: string; act: Action }[] }
+export async function team(): Promise<Team> {
+  const x = await call<Team>('GET', 'team', 'jia')
+  return 'on' in x && typeof x.on === 'boolean' ? x : { on: false }
+}
+export const teamIn = (url: string, person: Role, password: string) => call<Team & { must_change?: boolean }>('POST', 'team/login', person, { url, person, password })
+export const teamOut = (as: Role) => call<Team>('POST', 'team/logout', as, {})
+/** 张老师发 key。只写是谁就是收回，什么都不写就是看名单 */
+export const teamKeys = (as: Role, person?: Role, key?: string) => call<{ keys: KeyRow[] }>(!person ? 'GET' : key ? 'PUT' : 'DELETE', 'team/keys', as, person && { person, key })
+/** private：只留在这台电脑上；to：只给那个人看 */
+export const act = (as: Role, x: Waiting) => call<object>('POST', 'act', as, { id: x.id, act: x.act, private: !!x.private, ...(x.to && { to: x.to }) })
 
 /** 在这台电脑上弹出 ChatGPT 的登录页 */
 export const login = (as: Role) => call<object>('POST', 'login', as, {})

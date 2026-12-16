@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import sys
 from collections import defaultdict
 from itertools import count, islice
@@ -165,8 +164,8 @@ class Lab:
         script = side / "steps" / f"{hashlib.sha256(code.encode()).hexdigest()[:12]}.py"
         script.write_text(code, encoding="utf8")
         (side / "mpl/matplotlibrc").write_text(f"backend: Agg\nfont.family: sans-serif\nfont.sans-serif: {FONTS}\naxes.unicode_minus: False\nsavefig.dpi: 200\nsavefig.bbox: tight\n", encoding="utf8")
-        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "HTTPS_PROXY", "NO_PROXY") if os.environ.get(k)} | {
-            "CODEX_HOME": str(home), "HOME": str(side), "TMPDIR": str(side / "tmp"), "MPLCONFIGDIR": str(side / "mpl"), "PYTHONPATH": str(side / "pkgs"), "PIP_TARGET": str(side / "pkgs"),
+        env = lock.some("HTTPS_PROXY", "NO_PROXY") | {
+            "CODEX_HOME": str(home), "HOME": str(side), **{k: str(side / "tmp") for k in ("TMPDIR", "TEMP", "TMP")}, "MPLCONFIGDIR": str(side / "mpl"), "PYTHONPATH": str(side / "pkgs"), "PIP_TARGET": str(side / "pkgs"),
             "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "en_US.UTF-8"}
         p = await asyncio.create_subprocess_exec(*cli(), "sandbox", "-P", "lab", "-C", str(folders[0]), "--", sys.executable, str(script), cwd=folders[0], env=env,
                                                  stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
@@ -183,8 +182,7 @@ class Lab:
         except TimeoutError:
             return f"{_text(got, [*folders, side])}\n超过 {LIMIT // 60} 分钟没跑完，停了", False
         finally:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(p.pid, signal.SIGKILL)           # 它起的别的程序一起收掉
+            lock.kill(p.pid)                               # 它起的别的程序一起收掉
             await p.wait()
         return _text(got, [*folders, side]), p.returncode == 0
 

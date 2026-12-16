@@ -233,7 +233,7 @@ const OFF = { off: '没接 Codex，现在干不了活。', replay: '没接 Codex
 
 /** 底部输入框：什么时候都能发。没接 Codex 时，在总管的第一个对话里，甲说的是写作要求，张老师说的是批注，其余是向 Bot 提问 */
 function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: string[] }) {
-  const { s, role, act, notify, go, route, agent, tell, playing, playReel } = useStore()
+  const { s, role, act, notify, go, route, agent, tell, playing, playReel, team } = useStore()
   const run = useOption()
   const here = `${role}/${talkKey(id, thread)}`
   const [text, put] = useState(() => drafts.get(here) ?? '')
@@ -328,7 +328,7 @@ function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: s
         <button className="send" aria-label="发送"><Icon key={sent} name="send" go={sent > 0} /></button>
       </div>
       <div className="comp-f">
-        {toIdea(text) !== null ? null : open_ ? <span><Icon name="eye" small />大家都看得到</span> : <span><Icon name="lock" small />只有你看得到</span>}
+        {toIdea(text) !== null ? null : open_ ? <span><Icon name="eye" small />大家都看得到</span> : <span><Icon name="lock" small />{team?.on ? '对话只有你看得到，稿子全组看得到' : '只有你看得到'}</span>}
         {main && <><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></>}
         {(agent === 'codex' || agent === 'login') && <Folders bot={id} thread={thread} />}
       </div>
