@@ -1,0 +1,30 @@
+# ScienceFlow · 项目协作与工程入口
+
+科研工作流项目。本文件为仓库唯一精简总入口（控制在 100 行内）；`CLAUDE.md` 仅以单行 `@AGENTS.md` 引用，不建 `CLAUDE.local.md`。具体实现与结构直接通过检索源码与测试获取，不额外堆砌同步文档。
+
+## 1. 单分支与工作区隔离
+
+- 长期分支只有一条：`main`（集成与正式基线）；不设 `dev`、`test` 分支。
+- 流程：功能分支 → PR 合入 `main`。合入后由合并者手动删除远端功能分支（`git push origin --delete <branch>`），`main` 永不删除。
+- 主检出目录停在 `main`，日常开发在临时 `git worktree` 的功能分支中完成（分支前缀如 `ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`），合入后及时清理临时 worktree。
+- PR 统一使用 Merge commit（不使用 Squash / Rebase）；`main` 不强推、不删除，退回使用 `git revert`。
+- 本仓库按项目要求**不设置** GitHub Ruleset 分支权限拦截、`.github/CODEOWNERS` 或强制审批人数限制。
+
+## 2. 一改一审与分层测试
+
+- 源头单点修复，避免在下游叠补丁或保留死分支；改代码同时在 `tests/` 补齐复现反例与相邻正常路径正例。
+- 合入 `main` 前执行「一改一审」：由另一模型或人按 `REVIEW.md` 独立检查 `git diff`，并沿调用路径自选 1–2 条最易受影响的既有测试实跑验证。
+- 严格区分 `TEST_PLAN.md` 上半区（日常自动测试与 CI）与下半区（仅在明确点名时执行的人工验收路线）。
+
+## 3. 设计意图卡与极简留痕
+
+- 修改模块前，先阅读同目录及向上沿途的 `*INTENT.md`，并检查 `.claude/rules/intent/` 中按路径命中的规则；严守 `[红线]` 与仍成立的 `[条件]`，冲突时先停下确认。
+  - `frontend/src/screens/MAP_INTENT.md`：研究地图只看不改，要改的去消息和总管那里说。
+  - `frontend/src/ui/IDEA_INTENT.md`：没公开的想法默认只有本人看得到；导师的开关只管以后新写的。私下的话始终只有本人看得到。
+- 日常留痕直接写入结构化 Git Commit Message 或 PR 描述（根因、一句话关键取舍、已跑/未跑测试诚实申报），不强制维护独立 `change_logs/` 或 `sessions/`。
+- 淘汰草稿统一移入系统废纸篓（如 `/usr/bin/trash`），严禁在仓库内新建 `backups/` 目录。
+
+## 4. 安全与数据边界
+
+- 严禁提交任何密钥、运行态或隐私数据：`.env`、`.env.*`（`.env.example` 除外）、`*.pem`、`*.key`、`*.sqlite3`、`*.db` 均不得进入 Git 索引。
+- 生产或远程部署凭证、账号地址仅留本机隔离环境，不写入仓库。

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ScienceFlow v3 · 导师拍板（张老师的视角）</title>
+<link rel="stylesheet" href="sf.css">
+<style>
+  .wrap { flex: 1; display: flex; gap: 24px; padding: 26px 30px 24px; min-width: 0; }
+  .week { width: 340px; flex: none; display: flex; flex-direction: column; gap: 14px; }
+  .week h2 { font-size: 22px; font-weight: 700; letter-spacing: -.025em; }
+  .week .sub { font-size: 12.5px; color: var(--ink2); margin-top: -8px; }
+  .chg { display: flex; flex-direction: column; background: #fff; border-radius: 16px; box-shadow: 0 0 0 .5px rgba(0,0,0,.08); padding: 6px 16px; }
+  .c { display: flex; gap: 11px; padding: 12px 0; border-top: 1px solid var(--hair2); }
+  .c:first-child { border-top: 0; }
+  .c .av { margin-top: 1px; }
+  .c-t { font-size: 13px; line-height: 1.5; }
+  .c-t b { font-weight: 600; }
+  .c-d { font-size: 11.5px; color: var(--ink2); margin-top: 2px; }
+  .c.need .c-t b { color: var(--blue); }
+  .quiet { font-size: 12px; color: var(--ink2); display: flex; align-items: center; gap: 6px; padding: 0 4px; }
+  .quiet .ic { color: var(--green); }
+
+  .desk { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .dcard { background: #fff; border-radius: 20px; box-shadow: 0 0 0 .5px rgba(0,0,0,.08), 0 24px 60px -28px rgba(0,0,0,.25); padding: 22px 24px 20px; }
+  .dh { display: flex; align-items: center; gap: 10px; }
+  .dh .tm { margin-left: auto; font-size: 12px; color: var(--ink2); }
+  .dcard h3 { margin-top: 10px; font-size: 22px; font-weight: 700; letter-spacing: -.025em; }
+  .only { margin-top: 6px; font-size: 13px; color: var(--ink2); }
+  .only b { color: var(--ink); font-weight: 600; }
+  .opts { margin-top: 16px; display: flex; gap: 14px; }
+  .opt { flex: 1; min-width: 0; border-radius: 15px; padding: 15px 16px 14px; box-shadow: inset 0 0 0 1px var(--hair); display: flex; flex-direction: column; gap: 10px; }
+  .opt.on { box-shadow: inset 0 0 0 2px var(--blue); background: rgba(0,113,227,.03); }
+  .opt-h { display: flex; align-items: center; gap: 9px; }
+  .radio { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #C7C7CC; flex: none; display: grid; place-items: center; }
+  .opt.on .radio { background: var(--blue); box-shadow: none; }
+  .opt.on .radio::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
+  .opt-h b { font-size: 14.5px; font-weight: 600; }
+  .opt-h .chip { margin-left: auto; height: 20px; font-size: 11px; }
+  .why { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; color: #3A3A3C; }
+  .why .av { margin-top: 1px; }
+  .opt .paper { font-size: 13.5px; line-height: 1.7; color: #333; border-top: 1px solid var(--hair2); padding-top: 9px; }
+  mark { background: none; padding: 0 1px; border-radius: 3px; }
+  mark.a { background: rgba(0,113,227,.12); box-shadow: inset 0 -2px 0 rgba(0,113,227,.45); }
+  mark.b { background: rgba(255,159,10,.16); box-shadow: inset 0 -2px 0 rgba(255,159,10,.6); }
+  .opt .ev { font-size: 11.5px; color: var(--ink2); margin-top: auto; }
+  .note { margin-top: 16px; }
+  .note label { font-size: 12px; font-weight: 600; color: var(--ink2); display: flex; gap: 6px; }
+  .note label span { font-weight: 400; }
+  .ta { margin-top: 7px; border-radius: 12px; background: var(--paper); padding: 11px 14px; font-size: 14px; line-height: 1.55; min-height: 66px; box-shadow: inset 0 0 0 1.5px rgba(0,113,227,.35); }
+  .ta .caret { display: inline-block; width: 1.5px; height: 17px; background: var(--blue); vertical-align: -3px; margin-left: 1px; }
+  .dact { margin-top: 16px; display: flex; align-items: center; gap: 10px; }
+  .dact .muted { margin-left: auto; font-size: 12px; }
+
+  .mini { background: #fff; border-radius: 16px; box-shadow: 0 0 0 .5px rgba(0,0,0,.08); padding: 14px 18px; display: flex; align-items: center; gap: 14px; }
+  .mini-b { flex: 1; min-width: 0; }
+  .mini-t { font-size: 14px; font-weight: 600; }
+  .mini-d { font-size: 12px; color: var(--ink2); margin-top: 1px; }
+  .mini .btns { display: flex; gap: 6px; }
+  .mini .btn { height: 28px; font-size: 12px; padding: 0 11px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="proj">
+      <div class="proj-app"><span class="proj-mark"><svg viewBox="0 0 12 12"><path d="M2 9.5c1.5-5 4.5-7 8-7M2 9.5h8"/></svg></span>ScienceFlow</div>
+      <div class="proj-name">数字经济与绿色创新</div>
+      <div class="proj-sub">制造业企业面板实证，第 2 周</div>
+    </div>
+    <nav class="nav">
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="M2.5 5.5 7 3.5l6 2 4.5-2v11l-4.5 2-6-2-4.5 2z"/><path d="M7 3.5v11M13 5.5v11"/></svg>研究地图</a>
+      <a class="on"><svg class="ic" viewBox="0 0 20 20"><path d="M3 11.5 5 4.5h10l2 7v4H3z"/><path d="M3 11.5h4l1 2h4l1-2h4"/></svg>待我处理<span class="n">2</span></a>
+      <a><svg class="ic" viewBox="0 0 20 20"><circle cx="6" cy="4.5" r="1.8"/><circle cx="6" cy="15.5" r="1.8"/><circle cx="14" cy="8" r="1.8"/><path d="M6 6.3v7.4M14 9.8c0 3-8 1.5-8 4"/></svg>过程追溯</a>
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="m10 3 7 3.5-7 3.5-7-3.5z"/><path d="m3 10 7 3.5 7-3.5"/><path d="m3 13.5 7 3.5 7-3.5"/></svg>技能与流程库</a>
+    </nav>
+    <div class="anchors">
+      <div class="anchors-t"><svg class="ic" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>课题锚点<span>4/4 已确认</span></div>
+      <ul>
+        <li><b>研究问题</b>数字经济→绿色创新</li>
+        <li><b>核心假说</b>H1 倒 U 型关系</li>
+        <li><b>核心测度</b>数字经济指数</li>
+        <li><b>主样本</b>2011–2022 制造业</li>
+      </ul>
+    </div>
+    <div class="people">
+      <div class="person"><span class="av zhang">张</span><div><div class="who">张老师（你）</div><div class="role">导师，定锚与终审</div></div></div>
+      <div class="person"><span class="av jia">甲</span><div><div class="who">甲</div><div class="role">理论写作，主责故事线</div></div></div>
+      <div class="person"><span class="av yi">乙</span><div><div class="who">乙</div><div class="role">数据实证，主责证据线</div></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <h1>待我拍板</h1>
+      <div class="island">
+        <svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="#34C759"/><path d="m6.3 10.3 2.4 2.4 5-5.2" stroke="#fff" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="txt">没有正在运行的任务<em>上次更新 15:24</em></span>
+      </div>
+      <div class="seg">
+        <span class="on"><span class="av sm zhang">张</span>张老师</span>
+        <span><span class="av sm jia">甲</span>甲</span>
+        <span><span class="av sm yi">乙</span>乙</span>
+      </div>
+      <div class="truth"><i class="dot g"></i>实时运行，统计在本机计算</div>
+    </header>
+
+    <section class="stage">
+      <div class="wrap">
+        <div class="week">
+          <h2>这周有什么变化</h2>
+          <div class="sub">12 月 8 日至今，只列需要您知道的事</div>
+          <div class="chg">
+            <div class="c"><span class="av sm yi">乙</span><div><div class="c-t">新增「非线性 U 型检验」，两套算法结果一致</div><div class="c-d">周三，表 3</div></div></div>
+            <div class="c"><span class="av sm jia">甲</span><div><div class="c-t">「结果解读与成文」三条红线全部通过</div><div class="c-d">周三，段落 v2</div></div></div>
+            <div class="c need"><span class="av sm yi">乙</span><div><div class="c-t"><b>结果解读出现 A、B 两版，等您选</b></div><div class="c-d">周四，见右侧</div></div></div>
+            <div class="c need"><span class="av sm yi">乙</span><div><div class="c-t"><b>乙提议把主样本改为 2015–2022</b></div><div class="c-d">周四，涉及锚点，需要您决定</div></div></div>
+            <div class="c"><span class="av sm bot"><svg viewBox="0 0 20 20"><path d="M10 2.5c.6 3.8 1.7 4.9 5.5 5.5-3.8.6-4.9 1.7-5.5 5.5-.6-3.8-1.7-4.9-5.5-5.5 3.8-.6 4.9-1.7 5.5-5.5z"/></svg></span><div><div class="c-t">2 次运行直接复用了周二的回归结果</div><div class="c-d">设定相同，没有重复计算</div></div></div>
+          </div>
+          <div class="quiet"><svg class="ic ic-s" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>没有过期未处理的产物</div>
+        </div>
+
+        <div class="desk">
+          <div class="dcard">
+            <div class="dh"><span class="chip warn">冲突裁决</span><span class="muted small">甲和乙意见不同</span><span class="tm">周四 15:24</span></div>
+            <h3>结果解读用哪一版？</h3>
+            <div class="only">两版只差一处：<b>「默认保守学术语气」是否挂载</b>。数据、表 3 和其他规范完全相同。</div>
+            <div class="opts">
+              <div class="opt on">
+                <div class="opt-h"><span class="radio"></span><b>A 版，结论鲜明</b><span class="chip ok">红线 3/3</span></div>
+                <div class="why"><span class="av sm jia">甲</span><span>“倒 U 型关系是本文核心创新，结论要写得鲜明。”</span></div>
+                <p class="paper">数字经济发展水平与制造业企业绿色创新之间<mark class="a">呈现显著的倒 U 型关系</mark>。一次项系数为<span class="num">0.412</span>，二次项系数为<span class="num">−0.186</span>，拐点位于<span class="num">1.11</span>处。Sasabuchi 检验拒绝单调关系（t =<span class="num">3.27</span>），<mark class="a">说明适度的数字化最能带动企业的绿色创新</mark>。</p>
+                <div class="ev">引用表 3：拐点 95% 区间 0.94–1.29，两套算法一致</div>
+              </div>
+              <div class="opt">
+                <div class="opt-h"><span class="radio"></span><b>B 版，结论稳妥</b><span class="chip ok">红线 3/3</span></div>
+                <div class="why"><span class="av sm yi">乙</span><span>“拐点离样本上界 1.34 很近，结论稳一点更好。”</span></div>
+                <p class="paper">数字经济发展水平与制造业企业绿色创新之间<mark class="b">可能存在倒 U 型关系</mark>。一次项系数为<span class="num">0.412</span>，二次项系数为<span class="num">−0.186</span>，拐点位于<span class="num">1.11</span>处，<mark class="b">接近样本上界</mark><span class="num">1.34</span>。Sasabuchi 检验拒绝单调关系（t =<span class="num">3.27</span>），<mark class="b">但仍需更大样本验证</mark>。</p>
+                <div class="ev">引用表 3：拐点 95% 区间 0.94–1.29，两套算法一致</div>
+              </div>
+            </div>
+            <div class="note">
+              <label>批注<span>会作为您的原话保存，之后的写作都会遵循</span></label>
+              <div class="ta">保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来。<span class="caret"></span></div>
+            </div>
+            <div class="dact">
+              <button class="btn pri lg">采用 A 版并保存批注</button>
+              <button class="btn sec lg">查看完整对比</button>
+              <span class="muted">B 版会保留为分支，不会删除</span>
+            </div>
+          </div>
+
+          <div class="mini">
+            <span class="chip" style="background:var(--bot-soft);color:var(--bot)">锚点变更</span>
+            <div class="mini-b">
+              <div class="mini-t">主样本：2011–2022 改为 2015–2022</div>
+              <div class="mini-d">乙提议，理由是 2015 年前的数字经济指数口径不一致。影响 4 个下游步骤</div>
+            </div>
+            <div class="btns">
+              <button class="btn sec">维持原锚点</button>
+              <button class="btn sec">批准并提醒下游</button>
+              <button class="btn sec">作为稳健性支线</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

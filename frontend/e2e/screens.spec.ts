@@ -1,0 +1,31 @@
+import { test } from '@playwright/test'
+
+const DIR = '../docs/ui-prototype-v4/screens'
+// [文件名, 演示进度, 角色, 地址, 再点开哪个文件]
+const SHOTS: [string, number, string, string, string?][] = [
+  ['01-chat', 1, 'jia', 'bot/main'],
+  ['02-mentor-choose', 6, 'pi', 'bot/main'],
+  ['03-messages', 5, 'yi', 'msg/jia'],
+  ['04-trace', 6, 'yi', 'trace/stat'],
+  ['05-recipes-by-category', 6, 'jia', 'library'],
+  ['06-recipes-by-bot', 6, 'jia', 'library/bot/write'],
+  ['07-map', 6, 'jia', 'map/interpret'],
+  ['08-memory', 9, 'jia', 'library/bot/write', 'memory.md'],
+  ['09-permissions', 6, 'yi', 'library/bot/stat', 'permissions.md'],
+  ['10-plan', 4, 'yi', 'bot/main/plan'],
+  ['11-mcp', 6, 'jia', 'library/mcp'],
+  ['12-team', 3, 'yi', 'bot/main/team'],
+  ['13-ideas', 3, 'jia', 'bot/write/ideas'],
+  ['14-sub-chat', 4, 'yi', 'bot/stat/sub-r-robust-3'],
+]
+for (const [name, stage, role, to, file] of SHOTS)
+  test(name, async ({ page }) => {
+    await page.goto('/')
+    await page.locator('.demo summary').click()
+    await page.getByLabel('跳到哪一步').selectOption(String(stage))
+    await page.goto(`/?as=${role}#/${to}`)
+    await page.reload()
+    if (file) await page.getByRole('button', { name: file }).click()
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: `${DIR}/${name}.png` })
+  })

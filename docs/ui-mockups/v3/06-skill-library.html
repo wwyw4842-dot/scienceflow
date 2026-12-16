@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ScienceFlow v3 · 技能与流程库（只读）</title>
+<link rel="stylesheet" href="sf.css">
+<style>
+  .wrap { flex: 1; min-width: 0; padding: 22px 30px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .intro { display: flex; align-items: baseline; gap: 12px; }
+  .intro p { font-size: 13px; color: var(--ink2); }
+  .intro .chip { margin-left: auto; }
+  .tier { display: flex; gap: 22px; background: #fff; border-radius: 18px; box-shadow: 0 0 0 .5px rgba(0,0,0,.08); padding: 18px 20px; }
+  .tier-h { width: 178px; flex: none; }
+  .tier-h .lv { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; }
+  .tier-h h3 { margin-top: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .tier-h p { margin-top: 4px; font-size: 12px; color: var(--ink2); line-height: 1.5; }
+  .t1 .lv { background: #1D1D1F; }
+  .t2 .lv { background: var(--blue); }
+  .t3 .lv { background: var(--bot); }
+  .grid { flex: 1; min-width: 0; display: grid; gap: 10px; }
+  .t1 .grid { grid-template-columns: repeat(3, 1fr); }
+  .t2 .grid { grid-template-columns: repeat(3, 1fr); }
+  .sk { border-radius: 12px; background: var(--paper); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .sk-t { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .sk-d { font-size: 12px; color: var(--ink2); line-height: 1.45; }
+  .sk-f { margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink2); }
+  .sk-f .r { margin-left: auto; }
+  .sk.sel { background: #fff; box-shadow: 0 0 0 1.5px var(--blue), 0 10px 24px -12px rgba(0,113,227,.4); }
+  .zones { display: flex; gap: 6px; margin-top: 4px; }
+  .z { flex: 1; border-radius: 7px; padding: 4px 8px; font-size: 11px; background: rgba(255,255,255,.75); color: var(--ink2); display: flex; justify-content: space-between; }
+  .z b { font-weight: 600; color: var(--ink); }
+  .z.ex { background: var(--explore); }
+  .flows { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .fl { display: flex; align-items: center; gap: 12px; border-radius: 12px; background: var(--paper); padding: 10px 14px; }
+  .fl-n { width: 158px; flex: none; }
+  .fl-n b { font-size: 13.5px; font-weight: 600; display: block; }
+  .fl-n span { font-size: 11.5px; color: var(--ink2); }
+  .chain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+  .stp { height: 26px; padding: 0 10px; border-radius: 7px; background: #fff; box-shadow: 0 0 0 .5px rgba(0,0,0,.1); font-size: 12px; display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .stp.code { box-shadow: inset 0 0 0 1px rgba(0,0,0,.18); }
+  .stp.ai { color: var(--bot); }
+  .stp.gate { color: var(--amber); }
+  .chain .ic { width: 12px; height: 12px; color: #C7C7CC; }
+  .fl-u { width: 96px; flex: none; text-align: right; font-size: 11.5px; color: var(--ink2); }
+  .key { display: flex; gap: 16px; font-size: 11.5px; color: var(--ink2); padding: 0 4px; }
+  .key span { display: flex; align-items: center; gap: 5px; }
+  .key i { width: 12px; height: 12px; border-radius: 3px; display: block; background: #fff; box-shadow: 0 0 0 .5px rgba(0,0,0,.2); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="proj">
+      <div class="proj-app"><span class="proj-mark"><svg viewBox="0 0 12 12"><path d="M2 9.5c1.5-5 4.5-7 8-7M2 9.5h8"/></svg></span>ScienceFlow</div>
+      <div class="proj-name">数字经济与绿色创新</div>
+      <div class="proj-sub">制造业企业面板实证，第 2 周</div>
+    </div>
+    <nav class="nav">
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="M2.5 5.5 7 3.5l6 2 4.5-2v11l-4.5 2-6-2-4.5 2z"/><path d="M7 3.5v11M13 5.5v11"/></svg>研究地图</a>
+      <a><svg class="ic" viewBox="0 0 20 20"><path d="M3 11.5 5 4.5h10l2 7v4H3z"/><path d="M3 11.5h4l1 2h4l1-2h4"/></svg>待我处理<span class="n">2</span></a>
+      <a><svg class="ic" viewBox="0 0 20 20"><circle cx="6" cy="4.5" r="1.8"/><circle cx="6" cy="15.5" r="1.8"/><circle cx="14" cy="8" r="1.8"/><path d="M6 6.3v7.4M14 9.8c0 3-8 1.5-8 4"/></svg>过程追溯</a>
+      <a class="on"><svg class="ic" viewBox="0 0 20 20"><path d="m10 3 7 3.5-7 3.5-7-3.5z"/><path d="m3 10 7 3.5 7-3.5"/><path d="m3 13.5 7 3.5 7-3.5"/></svg>技能与流程库</a>
+    </nav>
+    <div class="anchors">
+      <div class="anchors-t"><svg class="ic" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>课题锚点<span>4/4 已确认</span></div>
+      <ul>
+        <li><b>研究问题</b>数字经济→绿色创新</li>
+        <li><b>核心假说</b>H1 倒 U 型关系</li>
+        <li><b>核心测度</b>数字经济指数</li>
+        <li><b>主样本</b>2011–2022 制造业</li>
+      </ul>
+    </div>
+    <div class="people">
+      <div class="person"><span class="av zhang">张</span><div><div class="who">张老师</div><div class="role">导师，定锚与终审</div></div></div>
+      <div class="person"><span class="av jia">甲</span><div><div class="who">甲</div><div class="role">理论写作，主责故事线</div></div></div>
+      <div class="person"><span class="av yi">乙</span><div><div class="who">乙（你）</div><div class="role">数据实证，主责证据线</div></div></div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <h1>技能与流程库</h1>
+      <div class="island">
+        <span class="av sm yi">乙</span>
+        <span class="txt">稳健性检验：替换被解释变量<em>运行中 0:44</em></span>
+      </div>
+      <div class="seg">
+        <span><span class="av sm zhang">张</span>张老师</span>
+        <span><span class="av sm jia">甲</span>甲</span>
+        <span class="on"><span class="av sm yi">乙</span>乙</span>
+      </div>
+      <div class="truth"><i class="dot g"></i>实时运行，统计在本机计算</div>
+    </header>
+
+    <section class="stage">
+      <div class="wrap">
+        <div class="intro">
+          <p>课题组的规矩分三层。Bot 每一步从第二层里挑选，第一层由代码执行，第三层决定步骤顺序。</p>
+          <span class="chip line">只读，由张老师维护</span>
+        </div>
+
+        <div class="tier t1">
+          <div class="tier-h"><span class="lv">1</span><h3>代码红线</h3><p>只拦事实性错误，不评判观点。由代码执行，模型绕不开。</p></div>
+          <div class="grid">
+            <div class="sk"><div class="sk-t">数字必须有出处</div><div class="sk-d">正文里的系数、p 值和样本量，必须引用一次真实计算的结果。</div><div class="sk-f">结果解读、摘要<span class="r">本周拦下 0 次</span></div></div>
+            <div class="sk"><div class="sk-t">强论断必须有检验</div><div class="sk-d">写“显著的倒 U 型”“因果”这类结论前，要有对应的检验结果。</div><div class="sk-f">结果解读<span class="r">本周拦下 1 次</span></div></div>
+            <div class="sk"><div class="sk-t">解读要匹配变量形式</div><div class="sk-d">没取对数的变量，系数不能读成“提升百分之几”。</div><div class="sk-f">结果解读、基准回归<span class="r">本周拦下 1 次</span></div></div>
+          </div>
+        </div>
+
+        <div class="tier t2">
+          <div class="tier-h"><span class="lv">2</span><h3>规范片段</h3><p>可挂可不挂。和某个人的原话冲突时，自动让位并告诉复核人。</p></div>
+          <div class="grid">
+            <div class="sk sel"><div class="sk-t">默认保守学术语气</div><div class="sk-d">管“结论强度”。</div>
+              <div class="zones"><span class="z ex">探索区<b>不挂</b></span><span class="z">校验区<b>建议</b></span></div>
+              <div class="sk-f">被原话覆盖 2 次<span class="r">被改判 1 次</span></div></div>
+            <div class="sk"><div class="sk-t">三线表与显著性星号</div><div class="sk-d">管“表格排版”。</div>
+              <div class="zones"><span class="z ex">探索区<b>建议</b></span><span class="z">校验区<b>挂载</b></span></div>
+              <div class="sk-f">被原话覆盖 0 次<span class="r">被改判 0 次</span></div></div>
+            <div class="sk"><div class="sk-t">系数、标准误与样本量</div><div class="sk-d">管“统计结果的写法”。</div>
+              <div class="zones"><span class="z ex">探索区<b>不挂</b></span><span class="z">校验区<b>挂载</b></span></div>
+              <div class="sk-f">被原话覆盖 0 次<span class="r">被改判 0 次</span></div></div>
+            <div class="sk"><div class="sk-t">文献综述扩写</div><div class="sk-d">管“篇幅与引用密度”。</div>
+              <div class="zones"><span class="z ex">探索区<b>挂载</b></span><span class="z">校验区<b>不挂</b></span></div>
+              <div class="sk-f">被原话覆盖 1 次<span class="r">被改判 0 次</span></div></div>
+            <div class="sk"><div class="sk-t">拐点与置信区间的报告</div><div class="sk-d">管“非线性结果的写法”。</div>
+              <div class="zones"><span class="z ex">探索区<b>不挂</b></span><span class="z">校验区<b>挂载</b></span></div>
+              <div class="sk-f">被原话覆盖 0 次<span class="r">被改判 0 次</span></div></div>
+            <div class="sk"><div class="sk-t">对数变量的解读口径</div><div class="sk-d">管“单位与弹性的说法”。</div>
+              <div class="zones"><span class="z ex">探索区<b>建议</b></span><span class="z">校验区<b>挂载</b></span></div>
+              <div class="sk-f">被原话覆盖 0 次<span class="r">被改判 0 次</span></div></div>
+          </div>
+        </div>
+
+        <div class="tier t3">
+          <div class="tier-h"><span class="lv">3</span><h3>流程配方</h3><p>常用步骤的固定顺序。菜单里的按钮，背后就是这里的一条流程。</p></div>
+          <div class="flows">
+            <div class="fl"><div class="fl-n"><b>结果解读写作</b><span>第 1 版</span></div>
+              <div class="chain"><span class="stp ai">挑选规范</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp ai">写初稿</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">三条红线</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">原话遵从检查</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp gate">需要时起草交接卡</span></div>
+              <div class="fl-u">用于 1 个步骤</div></div>
+            <div class="fl"><div class="fl-n"><b>面板基准回归</b><span>第 1 版</span></div>
+              <div class="chain"><span class="stp code">识别字段</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">双向固定效应回归</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">另一套算法复算</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">出三线表</span></div>
+              <div class="fl-u">用于 2 个步骤</div></div>
+            <div class="fl"><div class="fl-n"><b>U 型检验</b><span>第 1 版</span></div>
+              <div class="chain"><span class="stp code">生成二次项</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">Sasabuchi 检验</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">拐点置信区间</span><svg class="ic" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg><span class="stp code">出表与图</span></div>
+              <div class="fl-u">用于 1 个步骤</div></div>
+            <div class="key"><span><i style="box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)"></i>代码执行</span><span><i style="background:var(--bot-soft)"></i>模型执行</span><span><i style="background:var(--amber-soft)"></i>需要人确认</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>
