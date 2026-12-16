@@ -151,3 +151,8 @@ Route::get('/api/v1/health', function () {
         'version' => 'v1',
     ])->header('Cache-Control', 'no-cache, no-store, must-revalidate');
 })->middleware('throttle:10,1'); // 限流：每分钟最多10次请求
+
+// ========== 登录发令牌（公开端点）==========
+// 换取 Bearer 令牌后，再访问上方需要 auth:sanctum 的业务接口。
+Route::post('/api/v1/auth/login', [UserController::class, 'login'])
+    ->middleware('throttle:20,1');

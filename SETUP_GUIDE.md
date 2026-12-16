@@ -67,33 +67,37 @@ php artisan key:generate
 
 这会在 `.env` 文件中生成 `APP_KEY`。
 
-### 步骤 3：注册中间件
+### 步骤 3：确认后端骨架（已内置）
 
-编辑新创建的 `app/Http/Kernel.php` 文件，在 `$routeMiddleware` 数组中添加：
+本仓库已包含完整的 Laravel 10 骨架，克隆后无需再手工创建：
+- `bootstrap/app.php`：已绑定 HTTP/Console 内核与异常处理器
+- `app/Http/Kernel.php`：已注册 `validate.role`、`role`、强制 JSON 等中间件
+- `app/Providers/RouteServiceProvider.php`：已加载 `routes/api.php`（`/api/v1` 前缀）
+- `config/`：已包含 auth、sanctum、cors、database、logging 等配置
 
-```php
-protected $routeMiddleware = [
-    // ... 其他中间件
-    'validate.role' => \App\Http\Middleware\ValidateRole::class,
-    'role' => \App\Http\Middleware\CheckRole::class,
-];
-```
+### 步骤 4：建立数据库
 
-如果 `Kernel.php` 不存在，需要手动创建（参考 Laravel 10 官方文档）。
-
-### 步骤 4：测试数据库连接
+确认 `.env` 中的 `DB_*` 指向一个可连接的 MySQL 后，运行迁移建表：
 
 ```bash
-php artisan tinker
+php artisan migrate
 ```
 
-然后在 Tinker 中测试：
+这会按 `database/migrations/` 创建全部业务表（用户与令牌、节点与关系、锚点、原话与槽位、运行与步骤、草稿、卡片、追溯与过期记录）。
 
-```php
-DB::connection()->getPdo();
+可选：写入演示数据（三位固定成员 + 一条最小研究链路，仅用于本地联调）：
+
+```bash
+php artisan db:seed
 ```
 
-应该返回 PDO 对象，表示连接成功。
+验证连接（不依赖额外包）：
+
+```bash
+php artisan migrate:status
+```
+
+应列出上面各迁移且状态为 Ran，即表示连接与建表成功。
 
 ### 步骤 5：启动开发服务器
 

@@ -45,4 +45,39 @@ class UserController extends Controller
             'message' => '用户创建成功'
         ], 201);
     }
+
+    /**
+     * 登录：按角色换取 Sanctum 访问令牌。
+     *
+     * ScienceFlow 为三人固定协作工具，没有口令体系；
+     * 这里以 role 定位（或首次自动创建）成员，返回后续请求需携带的 Bearer 令牌。
+     */
+    public function login(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'role' => ['required', Rule::in(['pi', 'jia', 'yi'])],
+            'name' => 'nullable|string|max:50',
+        ]);
+
+        $user = User::where('role', $validated['role'])->first();
+
+        if (!$user) {
+            $user = User::create([
+                'id' => Str::uuid()->toString(),
+                'role' => $validated['role'],
+                'name' => $validated['name'] ?? $validated['role'],
+            ]);
+        }
+
+        $token = $user->createToken('scienceflow-client')->plainTextToken;
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'token' => $token,
+                'user' => $user,
+            ],
+            'message' => '登录成功'
+        ]);
+    }
 }

@@ -9,6 +9,30 @@
 *.sqlite3-journal
 *.db
 .run/
+tok.txt
+
+# PHP / Laravel
+/vendor/
+composer.phar
+.php-cs-fixer.cache
+.phpunit.result.cache
+.phpunit.cache/
+phpunit.xml
+/bootstrap/cache/*.php
+/bootstrap/cache/*.json
+/storage/*.key
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/framework/cache/data/*
+!/storage/framework/cache/data/.gitkeep
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitkeep
+/storage/framework/testing/*
+!/storage/framework/testing/.gitkeep
+/storage/framework/views/*
+!/storage/framework/views/.gitkeep
+/storage/app/*
+!/storage/app/.gitkeep
 
 # Python
 .venv/
@@ -32,6 +56,7 @@ npm-debug.log*
 pnpm-debug.log*
 test-results/
 playwright-report/
+/public/hot
 
 # OS & Editors
 .DS_Store
