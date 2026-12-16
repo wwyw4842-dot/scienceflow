@@ -8,7 +8,7 @@
 - 流程：功能分支 → PR 合入 `main`。合入后由合并者手动删除远端功能分支（`git push origin --delete <branch>`），`main` 永不删除。
 - 主检出目录停在 `main`，日常开发在临时 `git worktree` 的功能分支中完成（分支前缀如 `ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`），合入后及时清理临时 worktree。
 - PR 统一使用 Merge commit（不使用 Squash / Rebase）；`main` 不强推、不删除，退回使用 `git revert`。
-- 本仓库按项目要求**不设置** GitHub Ruleset 分支权限拦截、`.github/CODEOWNERS` 或强制审批人数限制。
+- `main` 有 GitHub Ruleset 保护，对所有人生效：**必须走 PR，两项 CI 都通过才能合**，直接推会被拒绝。不要求别人审批，不设 `.github/CODEOWNERS`。改 CI 的任务名时，要同步改 Ruleset 里的检查名，否则谁都合不进去。
 
 ## 2. 一改一审与分层测试
 
