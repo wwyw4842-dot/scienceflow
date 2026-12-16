@@ -4,46 +4,39 @@
  */
 import {
   JIA_WORDS, RECORDED_ANCHORS, PI_NOTE, YI_REASON,
-  canReplayNote, canReplayRejudge, detectAnchorConflict, detectSlots, pickByRule, replayNote, replayRejudge, replayWrite,
+  canReplayNote, canReplayRejudge, detectAnchorConflict, detectSlots, pickByRule, replayNote, replayRejudge, replayWrite, type Replay,
 } from '../replay/fakeAi'
-import { checkAdherence, passedCount, runRedlines } from './checks'
-import { BOTS, GRANTS, spaced } from './bots'
-import { MEMBERS, SNIPPETS } from './copy'
+import { checkAdherence, passedCount, refsOf, runRedlines } from './checks'
+import { BOTS, spaced } from './bots'
+import { MEMBERS, REDLINES, SNIPPETS } from './copy'
 import { isHandedIn } from './live'
 import { applyIdea, ideaWhyNot, isIdeaAction, toIdea, homeOf, type IdeaAction } from './ideas'
 import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from './memory'
+import type { Run } from './runs'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent, Zone,
+  Anchor, AppState, ArtifactId, BotId, Card, Draft, Phase, Role, Seg, Slot, SnippetId, Steer, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 12
+export const SCHEMA = 13
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
   | { type: 'say'; as: Role; text: string; slots: Slot[] }
-  | { type: 'markHypothesis'; as: Role }
-  | { type: 'draftHandoff'; as: Role }
-  | { type: 'editHandoff'; as: Role; note: string }
-  | { type: 'sendHandoff'; as: Role }
-  | { type: 'addUTest'; as: Role }
-  | { type: 'runUTest'; as: Role }
-  | { type: 'declineRun'; as: Role; note: string }
-  | { type: 'grant'; as: Role; id: GrantId }
-  | { type: 'revoke'; as: Role; id: GrantId }
+  /** 总管自己接着做的一步，不用谁点。见 autoStep */
+  | { type: 'auto'; step: AutoStep }
   | MemoAction
   | IdeaAction
   | { type: 'subStop'; as: Role; key: string }
   | { type: 'subSay'; as: Role; key: string; text: string }
   | { type: 'subGo'; as: Role; key: string }
-  | { type: 'returnHandoff'; as: Role }
-  | { type: 'rewrite'; as: Role }
-  | { type: 'approveDraft'; as: Role }
+  | { type: 'looked'; as: Role }
   | { type: 'rejudge'; as: Role; snippet: SnippetId; to: Strength; reason: string }
-  | { type: 'decide'; as: Role; choice: 'A' | 'B'; note: string }
-  | { type: 'applyNote'; as: Role }
+  | { type: 'decide'; as: Role; choice: 'A' | 'B' }
+  | { type: 'note'; as: Role; text: string }
   | { type: 'signoff'; as: Role }
-  | { type: 'hold'; as: Role; note: string }
+  /** 把 Codex 交回的正文存成新的一稿 */
+  | { type: 'keep'; as: Role; segs: Seg[] }
   | { type: 'proposeAnchor'; as: Role; anchor: Anchor['id']; value: string; reason: string }
   | { type: 'decideAnchor'; as: Role; card: string; choice: AnchorChoice }
   | { type: 'changeAnchor'; as: Role; anchor: Anchor['id']; value: string; reason: string }
@@ -52,9 +45,11 @@ export type Action =
   | { type: 'resolveCard'; as: Role; card: string; result: string }
   | { type: 'message'; as: Role; to: Role; text: string }
   | { type: 'assign'; as: Role; to: Role; text: string }
-  | { type: 'startTask'; as: Role; id: string }
+  | { type: 'startTask'; as: Role; id: string; run?: string }
   | { type: 'finishTask'; as: Role; id: string }
-  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string }
+  /** reply 空着：接了 Codex，回话稍后用 heard 补上。after：见 Message */
+  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string; after?: number }
+  | { type: 'heard'; as: Role; bot: BotId; text: string; after: number }
   | { type: 'see'; as: Role; thread: string; upto: number }
 
 export const RERUN = '要改，先记下'
@@ -65,7 +60,6 @@ export function initialState(): AppState {
     schema: SCHEMA,
     epoch: 0,
     now: '周三 14:00',
-    phase: 'empty',
     anchors: [
       { id: 'question', label: '研究问题', value: RECORDED_ANCHORS.question, confirmedAt: '12 月 9 日' },
       { id: 'hypothesis', label: '核心假说', value: RECORDED_ANCHORS.hypothesis, confirmedAt: '12 月 9 日' },
@@ -92,21 +86,19 @@ export function initialState(): AppState {
     ],
     drafts: [],
     adopted: null,
-    hypothesis: false,
-    utest: 'none',
-    reviewedByPeer: false,
-    held: false,
+    final: null,
+    tested: false,
+    looked: false,
     stale: { lit: 'check' },
     anchorStale: {},
     cards: [
       {
-        id: 'c-stale', type: 'stale', kind: 'stale', from: 'yi', to: 'jia', status: 'open', at: '周二', nodeId: 'lit',
+        id: 'c-stale', kind: 'stale', from: 'yi', to: 'jia', status: 'open', at: '周二', nodeId: 'lit',
         title: '变量说明更新了，「文献脉络与研究空白」用的是旧的',
-        body: '乙把变量说明更新到 v3。要不要重跑由你决定，系统不会自动覆盖。',
       },
       {
-        id: 'c-done', type: 'review', kind: 'review', from: 'yi', to: 'jia', status: 'done', at: '周三', doneAt: '09:40',
-        title: '基准回归的解读', body: '', result: '复核通过，附 1 条批注',
+        id: 'c-done', kind: 'review', from: 'yi', to: 'jia', status: 'done', at: '周三',
+        title: '基准回归的解读', result: '复核通过，附 1 条批注',
       },
     ],
     trace: [
@@ -128,9 +120,6 @@ export function initialState(): AppState {
     steer: {},
     memos: [],
     memoOff: {},
-    memoAsk: {},
-    grants: {},
-    declined: false,
     seen: { pi: {}, jia: {}, yi: {} },
     seq: 10,
   }
@@ -138,35 +127,74 @@ export function initialState(): AppState {
 
 /* ---------- 选择器 ---------- */
 
-/** 锚点和录制时不一致：后续步骤没有对应录制，也不能拿旧结果定稿 */
+/** 改过的锚点。录好的结果都是按旧锚点算的，照样能用，旁边标出来 */
 export const changedAnchor = (s: AppState) => s.anchors.find((a) => a.value !== RECORDED_ANCHORS[a.id])
 export const staleOf = (s: AppState, id: string) => s.anchorStale[id] ?? s.stale[id]
 
-export const draftOf = (s: AppState, id: Draft['id'] | null) => s.drafts.find((d) => d.id === id)
-export const currentDraft = (s: AppState) => draftOf(s, s.adopted) ?? s.drafts.filter((d) => d.branch === 'A').at(-1)
-export const draftA = (s: AppState) => s.drafts.filter((d) => d.branch === 'A').at(-1)
-/** A/B 对比永远拿分叉时的两份原稿，批注后的新版本不混进来 */
-export const comparePair = (s: AppState) => {
-  const a = draftOf(s, 'v2')
+export const draftOf = (s: AppState, id?: Draft['id'] | null) => s.drafts.find((d) => d.id === id)
+export const draftA = (s: AppState) => s.drafts.findLast((d) => d.branch === 'A')
+export const currentDraft = (s: AppState) => draftOf(s, s.adopted) ?? draftA(s)
+/** 拿 B 版和哪一稿比。不写就是它分出来的那一稿 */
+export const comparePair = (s: AppState, a?: Draft['id']) => {
   const b = draftOf(s, 'B')
-  return a && b ? { a, b } : null
+  const other = draftOf(s, a ?? b?.base)
+  return other && b ? { a: other, b } : null
 }
+const ok = (d: Draft, id: Draft['checks'][number]['id']) => d.checks.find((c) => c.id === id)!.ok
 export const jiaWords = (s: AppState) => s.utterances.findLast((u) => u.by === 'jia' && u.where === '结果解读与成文')
-export const piNote = (s: AppState) => s.utterances.findLast((u) => u.by === 'pi' && u.where === '冲突裁决')
+/** 这一稿是照哪句话写的 */
+export const wordsOf = (s: AppState, d: Draft) => s.utterances.find((u) => u.id === d.said)
+export const piNote = (s: AppState) => s.utterances.findLast((u) => u.by === 'pi' && u.where === '批注')
+/** 这句批注有没有录好的改写。已经照着改过的不算 */
+export const noteFits = (s: AppState, text: string) => {
+  const d = currentDraft(s)
+  return !!d && canReplayNote(text, d.branch) && !refsOf(d.segs).includes('t3.ciLow') && refsOf(d.segs).includes('t3.turning')
+}
+
+export function phaseOf(s: AppState): Phase {
+  const d = currentDraft(s)
+  if (!d) return 'empty'
+  if (s.final && s.adopted === s.final) return 'final'
+  if (s.adopted) return 'chosen'
+  if (draftOf(s, 'B')) return 'forked'
+  return d.cause !== 'codex' && !ok(d, 'claim') ? 'untested' : 'ready'
+}
+/** 总管接下来自己要做的：缺检验就补，补完写新的一稿，有批注就照着改。谁都不用点 */
+export type AutoStep = 'test' | 'draft' | 'note'
+export const AUTO: Record<AutoStep, string> = { test: '统计 Bot 正在补倒 U 型检验（播放录好的示例）', draft: '写作 Bot 正在用表 3 写新的一稿（播放录好的示例）', note: '写作 Bot 正在照批注改（播放录好的示例）' }
+export function autoStep(s: AppState): AutoStep | null {
+  const a = draftA(s)
+  if (a && a.cause !== 'codex' && !ok(a, 'claim')) return s.tested ? 'draft' : 'test'
+  return piNote(s) && !piNote(s)!.outcome ? 'note' : null
+}
+/** 这一稿还没过的几条，照实列出来。只提醒，不挡定稿 */
+export function lacksOf(s: AppState, d: Draft): string[] {
+  const note = piNote(s)
+  return [
+    ...d.checks.filter((c) => !c.ok).map((c) => `没过「${REDLINES[c.id].name}」`),
+    ...(d.adherence === 'drift' ? ['可能偏离了甲的原话'] : []),
+    ...(s.tested && !s.looked ? ['表 3 乙还没看过'] : []),
+    ...(changedAnchor(s) ? [OLD] : []),
+    ...(note?.outcome === 'unrecorded' ? ['最近一条批注还没改进去'] : []),
+  ]
+}
+export const OLD = '按旧锚点算的'
 /** 子 Agent 现在是不是被叫停了 */
-export const isStopped = (s: AppState, key: string) => s.steer[key]?.findLast((x) => x.kind !== 'say')?.kind === 'stop'
+export const halted = (notes?: Steer[]) => notes?.findLast((x) => x.kind !== 'say')?.kind === 'stop'
+export const isStopped = (s: AppState, key: string) => halted(s.steer[key])
 /** 稳健性检验跑完几组。被叫停的那组，等人说了“接着做”才算 */
 export function robust(s: AppState) {
   const held = ['r-robust-2', 'r-robust-3'].filter((k) => isStopped(s, k)).length
-  const done = s.utest === 'done' ? 3 - held : 1
+  const done = s.tested ? 3 - held : 1
   return { held, done, over: done === 3 }
 }
 /** 这个副聊天归哪个 Bot */
 export const botOfSub = (key: string): BotId => (/^r-(base|robust|utest)/.test(key) ? 'stat' : /^r-g-/.test(key) ? 'gate' : 'write')
-export const availableArtifacts = (s: AppState): ArtifactId[] => (s.utest === 'done' ? ['t2', 't3'] : ['t2'])
+/** 录好的这趟活替谁做的。他和 Bot 的主人都能打断、插话 */
+export const whoFor = (key: string): Role | null => (/^r-(w|c|g|utest)/.test(key) ? 'jia' : null)
+export const availableArtifacts = (s: AppState): ArtifactId[] => (s.tested ? ['t2', 't3'] : ['t2'])
 
-export const inbox = (s: AppState, role: Role) =>
-  s.cards.filter((c) => (c.status === 'open' && c.to === role) || (c.status === 'draft' && c.from === role))
+export const inbox = (s: AppState, role: Role) => s.cards.filter((c) => c.status === 'open' && c.to === role)
 
 export function snippetStats(s: AppState, id: SnippetId) {
   const said = s.utterances.some((u) => u.where === '结果解读与成文' && u.slots.some((x) => x.id === 'strength' && x.value === '强'))
@@ -180,15 +208,19 @@ export const blockedCount = (s: AppState, id: 'backlink' | 'claim' | 'unit', see
   seed + s.drafts.filter((d) => d.checks.some((c) => c.id === id && !c.ok)).length
 
 export type Tone = 'ok' | 'run' | 'warn' | 'idle' | 'idea'
-export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: string; desc: string; when: string } {
+/** real：接了 Codex 时，这一步的那趟活 */
+export function nodeStatus(s: AppState, n: StepNode, real?: Pick<Run, 'status' | 'line'>): { tone: Tone; label: string; desc: string; when: string } {
+  if (real && n.run) return { tone: real.status, label: { run: '运行中', ok: '做完了', warn: '没做成' }[real.status], desc: real.line, when: '' }
+  const now = plainStatus(s, n)
   const stale = staleOf(s, n.id)
-  if (stale) {
-    const v = n.id === 'interpret' ? '正文' : '结果'
-    const day = s.now.split(' ')[0]
-    return stale === 'rerun'
-      ? { tone: 'warn', label: `${v}要重做`, desc: '负责人说要重做', when: day }
-      : { tone: 'warn', label: `${v}可能过期`, desc: '上游已更新，等负责人核对', when: day }
-  }
+  if (!stale) return now
+  const v = n.id === 'interpret' ? '正文' : '结果'
+  const when = s.now.split(' ')[0]
+  if (stale === 'rerun') return { tone: 'warn', label: `${v}要重做`, desc: '负责人说要重做', when }
+  if (s.anchorStale[n.id]) return { tone: 'warn', label: OLD, desc: n.id === 'interpret' ? now.label : now.desc, when }
+  return { tone: 'warn', label: `${v}可能过期`, desc: '变量说明更新了', when }
+}
+function plainStatus(s: AppState, n: StepNode): { tone: Tone; label: string; desc: string; when: string } {
   const idea = n.zone === 'explore' && s.ideas.find((i) => i.id === n.idea)
   if (idea) return { tone: 'idea', label: '想法', desc: idea.replies.length ? `${idea.replies.length} 条回应` : '等大家回应', when: `${MEMBERS[idea.by].name}提的` }
   switch (n.id) {
@@ -201,9 +233,7 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
         ? { tone: 'ok', label: '已完成', desc: '换变量、样本、方法，3 组都完成', when: '周三' }
         : { tone: 'run', label: '运行中', desc: `换变量、样本、方法，完成 ${robust(s).done} 组${robust(s).held ? `，${robust(s).held} 组被叫停` : ''}`, when: '周三' }
     case 'utest':
-      return s.utest === 'done'
-        ? { tone: 'ok', label: '已完成', desc: '表 3，两套算法结果一致', when: '周三' }
-        : { tone: 'idle', label: '未开始', desc: '数据和变量已就绪', when: '' }
+      return { tone: 'ok', label: '已完成', desc: s.looked ? '表 3，乙看过了' : '表 3，乙还没看过', when: '周三' }
     case 'interpret':
       return interpretStatus(s)
     default: {
@@ -215,116 +245,54 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
   }
 }
 
-function interpretStatus(s: AppState): { tone: Tone; label: string; desc: string; when: string } {
+export function interpretStatus(s: AppState): { tone: Tone; label: string; desc: string; when: string } {
+  const when = s.now.split(' ')[0]
   const d = currentDraft(s)
-  const day = s.now.split(' ')[0]
-  switch (s.phase) {
-    case 'empty':
-      return { tone: 'idle', label: '未开始', desc: '等甲输入原话', when: '' }
-    case 'unrecorded':
-      return { tone: 'warn', label: '没有录制', desc: '只有规则结果，没有生成段落', when: day }
-    case 'blocked':
-      if (s.utest === 'done')
-        return s.cards.some((c) => c.kind === 'handoff' && c.status === 'open')
-          ? { tone: 'warn', label: '检验已完成，待回传', desc: '初稿，表 3 已经有了', when: day }
-          : { tone: 'warn', label: '等甲更新正文', desc: '初稿，表 3 已经有了', when: day }
-      return s.hypothesis
-        ? { tone: 'warn', label: '待检验假说', desc: '初稿，补上检验后再成文', when: day }
-        : { tone: 'warn', label: '1 条红线未通过', desc: '初稿，缺倒 U 型检验', when: day }
-    case 'passed':
-      return { tone: 'ok', label: '三条红线都过了', desc: s.reviewedByPeer ? '第二稿，乙看过了' : '第二稿，等乙复核', when: day }
+  if (!d) return jiaWords(s) ? { tone: 'warn', label: '没有录制', desc: '只有规则结果，没有生成段落', when } : { tone: 'idle', label: '未开始', desc: '甲还没说怎么写', when: '' }
+  const name = draftName(d.id)
+  switch (phaseOf(s)) {
+    case 'untested':
+      return { tone: 'warn', label: `${name}写好了`, desc: s.tested ? '表 3 有了，正在写新的一稿' : '有一句还没有检验，正在补', when }
     case 'forked':
-      return { tone: 'warn', label: '有两版', desc: '等张老师选一版', when: day }
-    case 'decided':
-      return { tone: 'ok', label: `已采用 ${d?.branch} 版`, desc: '等甲按批注改', when: day }
-    case 'signoff':
-      return { tone: 'warn', label: '等待定稿', desc: `${d?.branch} 版，等张老师定稿`, when: day }
+      return { tone: 'ok', label: '有 A、B 两版', desc: '张老师还没选', when }
     case 'final':
-      return { tone: 'ok', label: '已定稿', desc: `${d?.branch} 版，张老师已定稿`, when: day }
-  }
-}
-
-export function humanCell(s: AppState, d: Draft): { state: 'ok' | 'idle' | 'warn'; text: string } {
-  if (s.phase === 'forked') return { state: 'idle', text: '待张老师裁决' }
-  if (['decided', 'signoff', 'final'].includes(s.phase)) {
-    // 批注后的 v3 和它的底稿同属一个分支，底稿也算被采用
-    if (draftOf(s, s.adopted)?.branch !== d.branch) return { state: 'idle', text: '保留为分支' }
-    if (d.id !== s.adopted || s.phase === 'decided') return { state: 'ok', text: '张老师已采用' }
-    return s.phase === 'final' ? { state: 'ok', text: '张老师已定稿' } : { state: 'idle', text: '待张老师定稿' }
-  }
-  return s.reviewedByPeer ? { state: 'ok', text: '乙已通过' } : { state: 'idle', text: '待乙复核' }
-}
-
-/** 主线现在轮到谁、做什么 */
-export function nextStep(s: AppState): { role: Role; text: string } | null {
-  if (changedAnchor(s)) return null
-  const h = s.cards.find((c) => c.kind === 'handoff' && c.status !== 'done')
-  switch (s.phase) {
-    case 'empty':
-    case 'unrecorded':
-      return { role: 'jia', text: '说说这一段想怎么写' }
-    case 'blocked':
-      if (s.utest !== 'done') return h?.status === 'open' ? { role: 'yi', text: '补一份倒 U 型检验' } : { role: 'jia', text: '决定要不要请乙补检验' }
-      return h ? { role: 'yi', text: '把检验结果回传给甲' } : { role: 'jia', text: '用检验结果更新正文' }
-    case 'passed':
-      return { role: 'yi', text: '复核第二稿' }
-    case 'forked':
-      return { role: 'pi', text: '在 A、B 两版里选一版' }
-    case 'decided':
-      return { role: 'jia', text: '按批注改正文' }
-    case 'signoff':
-      return { role: 'pi', text: '定稿' }
-    case 'final':
-      return null
+      return { tone: 'ok', label: '已定稿', desc: name, when }
+    default:
+      return { tone: 'ok', label: `${name}写好了`, desc: s.adopted && draftOf(s, 'B') ? `张老师选了 ${d.branch} 版，还没定稿` : '还没定稿', when }
   }
 }
 
 /** 进度编号 1–5 */
-export const PROGRESS = ['说怎么写', '写初稿', '补检验', '乙复核', '老师定稿']
-export function progress(s: AppState): number {
-  switch (s.phase) {
-    case 'empty': case 'unrecorded': return 0
-    case 'blocked': return 2
-    case 'passed': return 3
-    case 'forked': case 'decided': case 'signoff': return 4
-    case 'final': return 5
-  }
-}
+export const PROGRESS = ['说怎么写', '写初稿', '补检验', '第二稿', '定稿']
+export const progress = (s: AppState): number => ({ empty: 0, untested: s.tested ? 3 : 2, ready: 4, forked: 4, chosen: 4, final: 5 })[phaseOf(s)]
+
+const HAN = '一二三四五六七八九十'
+/** A 版按先后叫初稿、第二稿、第三稿……，乙另写的叫 B 版 */
+export const draftName = (id: Draft['id']) => (id === 'B' ? 'B 版' : id === 'v1' ? '初稿' : `第${HAN[Number(id.slice(1)) - 1] ?? id.slice(1)}稿`)
 
 /* ---------- 状态迁移 ---------- */
 
-function makeDraft(s: AppState, id: Draft['id'], branch: 'A' | 'B', segs: Seg[], decisions: Draft['decisions'], at: string): Draft {
-  return {
-    id, branch, segs, decisions, at,
-    checks: runRedlines(segs, availableArtifacts(s)),
-    adherence: checkAdherence(segs, jiaWords(s)?.slots ?? [], decisions),
-  }
-}
 const clock = (at: string) => at.split(' ').at(-1)!
 const later = (a: string, b: string) => {
   const rank = (t: string) => '一二三四五六日'.indexOf(t[1]) * 10000 + Number(clock(t).replace(':', ''))
   return rank(a) >= rank(b) ? a : b
 }
 
-/** 这些动作要用到录制结果。锚点改过之后一律暂停 */
-const NEEDS_RECORDING: Action['type'][] = ['draftHandoff', 'sendHandoff', 'runUTest', 'returnHandoff', 'rewrite', 'approveDraft', 'rejudge', 'decide', 'applyNote', 'signoff']
-
 export function reduce(prev: AppState, a: Action): AppState {
-  if (changedAnchor(prev) && NEEDS_RECORDING.includes(a.type)) return prev
   const s = structuredClone(prev)
-  const push = (c: Omit<Card, 'id' | 'status'> & { status?: Card['status'] }) => {
+  const push = (c: Omit<Card, 'id' | 'status'>) => {
     const card: Card = { status: 'open', ...c, id: `c${++s.seq}` }
     s.cards.push(card)
     return card
   }
   const log = (e: Omit<TraceEvent, 'id' | 'node' | 'branch'> & { node?: string; branch?: 'A' | 'B' }) =>
     s.trace.push({ node: 'interpret', branch: 'A', ...e, id: `t${++s.seq}` })
-  const find = (kind: Card['kind'], status: Card['status'] = 'open') => s.cards.find((c) => c.kind === kind && c.status === status)
-  const close = (c: Card | undefined, result: string) => {
-    if (c) Object.assign(c, { status: 'done', result, doneAt: clock(s.now) })
+  const close = (c: Card, result: string) => Object.assign(c, { status: 'done', result })
+  const say = (by: Role, text: string, where: string, slots: Slot[] = []) => {
+    const u: AppState['utterances'][number] = { id: `u${++s.seq}`, by, text, at: s.now, where, slots }
+    s.utterances.push(u)
+    return u
   }
-  const say = (by: Role, text: string, where: string, slots: Slot[] = []) =>
-    s.utterances.push({ id: `u${++s.seq}`, by, text, at: s.now, where, slots })
   // 故事线时间只往前走
   const tick = (at: string) => (s.now = later(s.now, at))
   const node = (id: string) => s.nodes.find((n) => n.id === id)
@@ -333,228 +301,103 @@ export function reduce(prev: AppState, a: Action): AppState {
   if (isIdeaAction(a)) return applyIdea(s, a) ? s : prev
   switch (a.type) {
     case 'say': {
-      if (a.as !== 'jia' || !a.text.trim() || !['empty', 'unrecorded'].includes(s.phase)) return prev
+      // 什么时候都能说，定稿以后也能。写出来的另存一稿，旧的不动
+      if (a.as !== 'jia' || !a.text.trim()) return prev
       tick('周三 14:02')
-      const text = a.text
-      say('jia', text, '结果解读与成文', a.slots)
-      const u = s.utterances.at(-1)!
+      const { text } = a
+      const u = say('jia', text, '结果解读与成文', a.slots)
       u.anchors = s.anchors.map((x) => ({ label: x.label, value: x.value }))
       // 甲改口时，以后一句为准：上一句带出来的锚点问题不用再问
-      for (const c of s.cards) if (c.kind === 'anchor' && c.type === 'conflict' && c.status === 'open' && c.from === 'jia') close(c, '甲换了说法，不用改了')
+      for (const c of s.cards) if (c.said && c.status === 'open') close(c, '甲换了说法，不用改了')
       const clash = detectAnchorConflict(text, s.anchors)
       if (clash) {
-        u.outcome = 'conflict'
-        s.phase = 'empty'
-        openAnchorCard('conflict', 'jia', clash.anchor, clash.after, text)
-        return s
+        u.clash = true
+        openAnchorCard('jia', clash.anchor, clash.after, text, true)
       }
-      const scene = s.utest === 'done' ? 'v2' : 'v1'
-      const hit = changedAnchor(s) ? null : replayWrite(scene, text, a.slots)
-      if (!hit) {
-        s.phase = 'unrecorded'
-        u.outcome = 'unrecorded'
-        u.rule = pickByRule(a.slots)
-        return s
-      }
-      u.outcome = 'ok'
-      const d = makeDraft(s, scene, 'A', hit.segs, hit.decisions, s.now)
-      const n = passedCount(d.checks)
-      const hm = clock(s.now)
-      s.drafts = [d]
-      log({ kind: 'say', by: 'jia', title: '原话', detail: '', quote: text, at: s.now })
-      log({ kind: 'gate', title: '挑选规范', detail: gateSummary(d), at: hm, draft: scene })
-      log({ kind: 'write', title: '写初稿', detail: `段落 ${scene}`, at: `${hm}，4.1 秒`, draft: scene })
-      if (n === 3) {
-        log({ kind: 'recheck', title: '红线检查', detail: '3/3 通过，原话遵从通过', at: `${hm}，0.1 秒`, draft: scene })
-        toPeerReview()
+      const hit = replayWrite(s.tested ? 'v2' : 'v1', text, a.slots)
+      u.outcome = hit ? 'ok' : 'unrecorded'
+      if (hit) addDraft(hit, { cause: 'say', said: u.id }, '写初稿', '4.1 秒')
+      else u.rule = pickByRule(a.slots)
+      return s
+    }
+    case 'auto':
+      if (autoStep(prev) !== a.step) return prev
+      if (a.step === 'test') {
+        tick('周三 14:06')
+        s.tested = true
+        s.nodes.push({ id: 'utest', title: '倒 U 型检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320, y: 604 })
+        s.edges.push({ id: 'e-ut-int', source: 'utest', target: 'interpret' }, { id: 'e-base-ut', source: 'baseline', target: 'utest' })
+        log({ node: 'utest', kind: 'code', title: '倒 U 型检验', detail: `${DATASET.file} 生成表 3（#7c02）`, at: `${s.now}，0.6 秒` })
+        if (robust(s).over) finishTasks('robust')
+      } else if (a.step === 'draft') {
+        tick('周三 14:08')
+        const base = draftA(s)!
+        const words = wordsOf(s, base)!
+        addDraft(replayWrite('v2', words.text, words.slots)!, { cause: 'test', said: base.said, base: base.id }, '用表 3 写新的一稿', '3.9 秒')
       } else {
-        s.phase = 'blocked'
-        log({ kind: 'check', title: '红线检查', detail: `${n}/3 通过，强论断缺少检验结果`, at: `${hm}，0.1 秒`, draft: scene })
+        tick('周四 15:43')
+        const base = currentDraft(s)!
+        piNote(s)!.outcome = 'ok'
+        addDraft(replayNote(base.segs, base.decisions), { cause: 'note', said: base.said, base: base.id, branch: base.branch }, '照批注写新的一稿', '3.6 秒')
       }
       return s
-    }
-    case 'markHypothesis':
-      if (a.as !== 'jia' || s.phase !== 'blocked' || s.hypothesis) return prev
-      s.hypothesis = true
-      s.drafts.forEach((d) => d.checks.forEach((c) => { if (!c.ok) c.deferred = true }))
-      log({ kind: 'decide', by: 'jia', title: '先标成待检验', detail: '段落保留，红线仍记为未通过', at: s.now })
-      return s
-    case 'draftHandoff':
-      if (a.as !== 'jia' || s.phase !== 'blocked' || s.utest === 'done' || s.cards.some((c) => c.kind === 'handoff')) return prev
-      push({
-        type: 'handoff', kind: 'handoff', from: 'jia', to: 'yi', status: 'draft', at: s.now, title: '补一份倒 U 型检验',
-        body: '「结果解读与成文」写了倒 U 型结论，但课题里还没有检验结果，红线没有通过。补上这份检验，结论就能按原样保留。',
-        note: '',
-      })
-      return s
-    case 'editHandoff': {
-      const c = find('handoff', 'draft')
-      if (a.as !== 'jia' || !c) return prev
-      c.note = a.note
-      return s
-    }
-    case 'sendHandoff': {
-      const c = find('handoff', 'draft')
-      if (a.as !== 'jia' || !c) return prev
-      tick('周三 14:09')
-      c.status = 'open'
-      c.at = s.now
-      log({ kind: 'decide', by: 'jia', title: '批准把交接单发给乙', detail: '', at: s.now })
-      log({ kind: 'wait', by: 'jia', title: '交接给乙', detail: '请乙补一份倒 U 型检验', at: s.now })
-      return s
-    }
-    case 'addUTest':
-      if (a.as !== 'yi' || s.utest !== 'none') return prev
-      s.utest = 'added'
-      s.nodes.push({ id: 'utest', title: '倒 U 型检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320, y: 604 })
-      s.edges.push({ id: 'e-ut-int', source: 'utest', target: 'interpret' }, { id: 'e-base-ut', source: 'baseline', target: 'utest' })
-      return s
-    case 'runUTest':
-      if (a.as !== 'yi' || s.utest !== 'added') return prev
-      tick('周三 16:40')
-      s.utest = 'done'
-      s.declined = false
-      log({ kind: 'decide', by: 'yi', title: '批准运行倒 U 型检验', detail: '', at: s.now })
-      if (robust(s).over) finishTasks('robust')
-      // 乙自己先补上了，甲还没发出的草稿就不用发了
-      s.cards = s.cards.filter((c) => !(c.kind === 'handoff' && c.status === 'draft'))
-      for (const n of ['utest', 'interpret'])
-        log({ node: n, kind: 'code', by: 'yi', title: '倒 U 型检验', detail: `乙运行，${DATASET.file} 生成表 3（#7c02）`, at: '周三 16:40，0.6 秒' })
-      log({ node: 'utest', kind: 'recheck', title: '另一套算法复算', detail: '两套算法结果一致', at: '16:40，0.4 秒' })
-      return s
-    case 'declineRun':
-      if (a.as !== 'yi' || s.phase !== 'blocked' || s.utest === 'done' || s.declined || !find('handoff') || !a.note.trim()) return prev
-      s.declined = true
-      s.messages.push({ id: `m${++s.seq}`, from: 'yi', to: 'jia', text: a.note, at: s.now })
-      log({ kind: 'decide', by: 'yi', title: '没批准运行检验', detail: '', quote: a.note, at: s.now })
-      return s
-    case 'grant':
-      if (s.grants[a.id] || GRANTS[a.id].by !== a.as) return prev
-      s.grants[a.id] = { by: a.as, at: s.now }
-      log({ node: 'grants', kind: 'decide', by: a.as, title: '给了一条长期许可', detail: '', quote: GRANTS[a.id].text, at: s.now })
-      return s
-    case 'revoke':
-      if (!s.grants[a.id] || (GRANTS[a.id].by !== a.as && a.as !== 'pi')) return prev
-      delete s.grants[a.id]
-      log({ node: 'grants', kind: 'decide', by: a.as, title: '收回了一条长期许可', detail: '', quote: GRANTS[a.id].text, at: s.now })
-      return s
-    case 'returnHandoff': {
-      const c = find('handoff')
-      if (a.as !== 'yi' || s.phase !== 'blocked' || s.utest !== 'done' || !c) return prev
-      tick('周三 16:45')
-      close(c, '已回传，等甲更新正文')
-      log({ kind: 'decide', by: 'yi', title: s.grants['stat-return'] ? '给过长期许可，检验结果直接回传给甲' : '批准把检验结果回传给甲', detail: '', at: s.now })
-      push({
-        type: 'handoff', kind: 'handoffReturn', from: 'yi', to: 'jia', at: s.now, title: '乙补好了倒 U 型检验',
-        body: '表 3 已生成，两套算法结果一致。重跑结果解读后，正文会引用表 3 的数字。',
-      })
-      return s
-    }
-    case 'rewrite': {
-      // 乙还没批准回传，甲这边就还不能用
-      if (a.as !== 'jia' || s.phase !== 'blocked' || s.utest !== 'done' || find('handoff')) return prev
-      const words = jiaWords(s)!
-      const hit = replayWrite('v2', words.text, words.slots)
-      if (!hit) return prev
-      tick('周三 16:52')
-      const d = makeDraft(s, 'v2', 'A', hit.segs, hit.decisions, s.now)
-      s.drafts.push(d)
-      s.hypothesis = false
-      close(find('handoffReturn'), '正文已更新')
-      const h = s.cards.find((c) => c.kind === 'handoff')
-      if (h?.status === 'open') close(h, '')
-      if (h) h.result = '检验补好了，三条红线都过了'
-      log({ kind: 'recheck', by: 'jia', title: '重写并复查', detail: `段落 v2，红线 ${passedCount(d.checks)}/3，原话遵从通过`, at: clock(s.now), draft: 'v2' })
-      toPeerReview()
-      return s
-    }
-    case 'approveDraft':
-      if (a.as !== 'yi' || s.phase !== 'passed') return prev
+    case 'looked':
+      if (a.as !== 'yi' || !s.tested || s.looked) return prev
       tick('周四 15:20')
-      s.reviewedByPeer = true
-      s.adopted = 'v2'
-      s.phase = 'signoff'
-      close(find('abReview'), '同意，已送张老师')
-      log({ kind: 'decide', by: 'yi', title: '乙复核通过', detail: '没有改判，直接送张老师定稿', at: s.now })
-      pushSignoff()
+      s.looked = true
+      log({ kind: 'decide', by: 'yi', title: '乙看过了表 3 和正文', detail: '', at: s.now })
       return s
     case 'rejudge': {
-      const base = draftOf(s, 'v2')
-      if (a.as !== 'yi' || s.phase !== 'passed' || !base || !a.reason.trim() || !canReplayRejudge(a.snippet, a.to)) return prev
-      tick('周四 15:24')
-      const reason = a.reason
-      const hit = replayRejudge(base.decisions, reason)
-      s.drafts.push(makeDraft(s, 'B', 'B', hit.segs, hit.decisions, '周四 15:21'))
-      s.phase = 'forked'
-      s.utterances.push({ id: `u${++s.seq}`, by: 'yi', text: reason, at: '周四 15:20', where: '改判规范', slots: [] })
-      close(find('abReview'), '不同意，另写了一版')
-      log({ kind: 'rejudge', branch: 'B', by: 'yi', title: '改判一条规范', detail: `「${SNIPPETS[a.snippet].name}」从建议改为挂载。`, quote: reason, at: '周四 15:20' })
-      log({ kind: 'write', branch: 'B', title: '按 B 版输入重写', detail: `段落 B，红线 ${passedCount(s.drafts.at(-1)!.checks)}/3，按改判后的口径检查遵从`, at: '15:21，3.8 秒', draft: 'B' })
-      log({ kind: 'wait', branch: 'B', by: 'pi', title: '等待张老师裁决', detail: '冲突裁决卡已发给张老师', at: '15:24' })
-      push({ type: 'conflict', kind: 'abConflict', from: 'yi', to: 'pi', at: s.now, title: '结果解读用哪一版？', body: '甲和乙对结论强度意见不同。' })
+      const base = draftA(s)
+      if (a.as !== 'yi' || !s.tested || !base || base.cause === 'codex' || !ok(base, 'claim') || draftOf(s, 'B') || !canReplayRejudge(a.snippet, a.to)) return prev
+      tick('周四 15:20')
+      const reason = a.reason.trim() ? a.reason : '乙要求的，没写理由'
+      if (a.reason.trim()) say('yi', reason, '改判规范')
+      s.looked = true
+      log({ kind: 'rejudge', branch: 'B', by: 'yi', title: '要求另写一版', detail: `「${SNIPPETS[a.snippet].name}」从没用改为用上。`, quote: reason, at: s.now })
+      addDraft(replayRejudge(base.decisions, reason), { cause: 'peer', said: base.said, base: base.id, id: 'B', branch: 'B' }, '按乙的意见另写一版', '3.8 秒')
       return s
     }
     case 'decide': {
-      if (a.as !== 'pi' || s.phase !== 'forked') return prev
+      // 随时能选，也能改主意
+      const d = a.choice === 'A' ? draftA(s) : draftOf(s, 'B')
+      if (a.as !== 'pi' || !d || !draftOf(s, 'B') || s.adopted === d.id) return prev
       tick('周四 15:40')
-      const note = a.note.trim() ? a.note : ''
-      s.adopted = a.choice === 'A' ? 'v2' : 'B'
-      close(find('abConflict'), `采用 ${a.choice} 版`)
-      log({ kind: 'decide', branch: a.choice, by: 'pi', title: `张老师采用 ${a.choice} 版`, detail: note ? '' : '没有附批注', quote: note || undefined, at: s.now })
-      if (note) {
-        say('pi', note, '冲突裁决')
-        s.phase = 'decided'
-        push({ type: 'review', kind: 'applyNote', from: 'pi', to: 'jia', at: s.now, title: `张老师采用 ${a.choice} 版，并留了批注`, body: '批注已作为张老师的原话保存，之后的写作都会遵循。' })
-      } else {
-        s.phase = 'signoff'
-        pushSignoff()
-      }
+      s.adopted = d.id
+      log({ kind: 'decide', branch: a.choice, by: 'pi', title: `张老师采用 ${a.choice} 版`, detail: '', at: s.now })
       return s
     }
-    case 'applyNote': {
-      const base = draftOf(s, s.adopted)
-      const note = piNote(s)
-      if (a.as !== 'jia' || s.phase !== 'decided' || !base || !note) return prev
-      tick('周四 16:05')
-      if (canReplayNote(note.text, base.branch)) {
-        const hit = replayNote(base.segs, base.decisions)
-        const d = makeDraft(s, 'v3', base.branch, hit.segs, hit.decisions, s.now)
-        s.drafts.push(d)
-        s.adopted = 'v3'
-        log({ kind: 'recheck', branch: base.branch, by: 'jia', title: '按批注重写', detail: `段落 v3，补报拐点置信区间，红线 ${passedCount(d.checks)}/3`, at: '16:05，3.6 秒', draft: 'v3' })
-        close(find('applyNote'), '已按批注重写')
-      } else {
-        log({ kind: 'wait', branch: base.branch, by: 'jia', title: '批注没有录制回放', detail: '批注已保存，正文保持不变', at: s.now })
-        close(find('applyNote'), '批注已保存，正文未改')
-      }
-      s.phase = 'signoff'
-      pushSignoff(s.adopted !== 'v3')
+    case 'note': {
+      if (a.as !== 'pi' || !a.text.trim() || !s.drafts.length) return prev
+      tick('周四 15:40')
+      const u = say('pi', a.text, '批注')
+      // 录过的，写作 Bot 自己接着改，见 autoStep；没录过的照实说
+      if (!noteFits(s, a.text)) u.outcome = 'unrecorded'
+      s.messages.push({ id: `m${++s.seq}`, from: 'pi', to: 'jia', text: a.text, at: s.now })
       return s
     }
-    case 'signoff':
-      if (a.as !== 'pi' || s.phase !== 'signoff') return prev
+    case 'signoff': {
+      // 有稿子就能定。没过的几条记在旁边，不挡
+      const d = currentDraft(s)
+      if (a.as !== 'pi' || !d || phaseOf(s) === 'final') return prev
       tick('周四 16:20')
-      s.phase = 'final'
-      s.held = false
+      s.adopted = s.final = d.id
       finishTasks('interpret')
-      close(find('signoff'), '已定稿')
-      log({ kind: 'final', branch: draftOf(s, s.adopted)!.branch, by: 'pi', title: '张老师定稿了', detail: '全流程闭环', at: s.now })
+      log({ kind: 'final', branch: d.branch, by: 'pi', title: `张老师定稿了，用的是${d.id === 'B' ? ' ' : ''}${draftName(d.id)}`, detail: lacksOf(s, d).join('，'), at: s.now, draft: d.id })
       return s
-    case 'hold':
-      if (a.as !== 'pi' || s.phase !== 'signoff' || s.held || !a.note.trim()) return prev
-      tick('周四 16:20')
-      s.held = true
-      say('pi', a.note, '定稿意见')
-      s.messages.push({ id: `m${++s.seq}`, from: 'pi', to: 'jia', text: a.note, at: s.now, task: 'open', nodeId: 'interpret' })
-      log({ kind: 'decide', branch: draftOf(s, s.adopted)!.branch, by: 'pi', title: '张老师先不定稿', detail: '', quote: a.note, at: s.now })
+    }
+    case 'keep':
+      if (!a.segs.length || s.drafts.some((d) => JSON.stringify(d.segs) === JSON.stringify(a.segs))) return prev
+      addDraft({ segs: a.segs, decisions: [] }, { cause: 'codex' }, '存了一稿', '写作 Bot 写的')
       return s
     case 'proposeAnchor': {
       const anchor = s.anchors.find((x) => x.id === a.anchor)!
       const value = a.value.trim()
-      if (a.as === 'pi' || !value || value === anchor.value || !a.reason.trim()) return prev
-      if (s.cards.some((c) => c.kind === 'anchor' && c.status === 'open' && c.change?.anchor === a.anchor)) return prev
-      say(a.as, a.reason, `${anchor.label}变更提议`)
-      openAnchorCard('signoff', a.as, a.anchor, value, a.reason)
+      const reason = a.reason.trim() ? a.reason : ''
+      if (a.as === 'pi' || !value || value === anchor.value) return prev
+      if (s.cards.some((c) => c.kind === 'anchor' && c.status === 'open' && c.from === a.as && c.change!.anchor === a.anchor && c.change!.after === value)) return prev
+      if (reason) say(a.as, reason, `${anchor.label}变更提议`)
+      openAnchorCard(a.as, a.anchor, value, reason)
       return s
     }
     case 'decideAnchor': {
@@ -576,12 +419,12 @@ export function reduce(prev: AppState, a: Action): AppState {
       return s
     }
     case 'changeAnchor': {
-      // 张老师自己改：界面先列出哪些结果会作废，确认后才走到这里
+      // 张老师自己改：界面先列出哪几步要重算，确认后才走到这里
       const x = s.anchors.find((k) => k.id === a.anchor)!
       const value = a.value.trim()
       if (a.as !== 'pi' || !value || value === x.value) return prev
       const reason = a.reason.trim() ? a.reason : ''
-      const c = push({ type: 'signoff', kind: 'anchor', from: 'pi', to: 'pi', at: s.now, title: `${x.label}：${x.value} 改为 ${value}`, body: '', change: { anchor: x.id, before: x.value, after: value, reason, beforeAt: x.confirmedAt, approvedAt: s.now } })
+      const c = push({ kind: 'anchor', from: 'pi', to: 'pi', at: s.now, title: `${x.label}：${x.value} 改为 ${value}`, change: { anchor: x.id, before: x.value, after: value, reason, beforeAt: x.confirmedAt, approvedAt: s.now } })
       close(c, '张老师自己改的')
       log({ node: 'anchors', kind: 'decide', by: 'pi', title: `张老师把${x.label}改成 ${value}`, detail: '', quote: reason || undefined, at: s.now })
       setAnchor(x.id, value)
@@ -602,11 +445,12 @@ export function reduce(prev: AppState, a: Action): AppState {
     case 'resolveCard': {
       const c = s.cards.find((x) => x.id === a.card && x.status === 'open' && x.to === a.as)
       if (c?.kind !== 'stale') return prev
-      const id = c.nodeId!
-      if (a.result === RERUN) (s.anchorStale[id] ? s.anchorStale : s.stale)[id] = 'rerun'
-      // 锚点变了，旧结果不能靠“核对过”继续当证据
-      else if (s.anchorStale[id]) return prev
-      else delete s.stale[id]
+      const from = s.anchorStale[c.nodeId!] ? s.anchorStale : s.stale
+      if (a.result === RERUN) from[c.nodeId!] = 'rerun'
+      else {
+        delete from[c.nodeId!]
+        log({ node: c.nodeId!, kind: 'decide', by: a.as, title: '看过了，旧结果接着用', detail: '', at: s.now })
+      }
       close(c, a.result)
       return s
     }
@@ -618,9 +462,9 @@ export function reduce(prev: AppState, a: Action): AppState {
     case 'subStop':
     case 'subSay':
     case 'subGo': {
-      // 只有 Bot 的主人能打断、插话；已经交活的不行（还在放过程的那几个，状态里还没有，放行）
+      // Bot 的主人、派这趟活的人能打断、插话；已经交活的不行（还在放过程的那几个，状态里还没有，放行）
       const bot = botOfSub(a.key)
-      if (BOTS[bot].owner !== a.as || !/^r-.+-\d+$/.test(a.key) || isHandedIn(prev, a.key)) return prev
+      if (![BOTS[bot].owner, whoFor(a.key)].includes(a.as) || !/^r-.+-\d+$/.test(a.key) || isHandedIn(prev, a.key)) return prev
       const stop = isStopped(s, a.key)
       const list = (s.steer[a.key] ??= [])
       const who = `${spaced(BOTS[bot].name)}的子 Agent ${a.key.split('-').at(-1)}`
@@ -635,12 +479,12 @@ export function reduce(prev: AppState, a: Action): AppState {
         note(`让${who}接着做`)
       } else {
         if (!a.text.trim()) return prev
-        // 人说的优先，但越不过锚点
-        const no = !!detectAnchorConflict(a.text, s.anchors)
-        list.push({ by: a.as, kind: 'say', text: a.text, at: s.now, ...(no && { no }) })
+        // 人说的优先。和锚点对不上也照做，附一句提醒
+        const clash = detectAnchorConflict(a.text, s.anchors)
+        list.push({ by: a.as, kind: 'say', text: a.text, at: s.now, ...(clash && { warn: `和主样本（${clash.before}）对不上` }) })
         note(`引导了${who}`, a.text)
         // 停着的，说完就接着做
-        if (stop && !no) list.push({ by: a.as, kind: 'go', text: '', at: s.now })
+        if (stop) list.push({ by: a.as, kind: 'go', text: '', at: s.now })
       }
       if (robust(s).over) finishTasks('robust')
       return s
@@ -650,7 +494,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       const m = s.messages.find((x) => x.id === a.id)
       if (m?.task !== 'open' || m.to !== a.as || m.nodeId) return prev
       const id = `n${++s.seq}`
-      s.nodes.push({ id, title: shortTitle(m.text), zone: 'verify', owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', ...freeSpot(s), task: m.id })
+      s.nodes.push({ id, title: shortTitle(m.text), zone: 'verify', owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', ...freeSpot(s), task: m.id, ...(a.run && { run: a.run }) })
       m.nodeId = id
       log({ node: id, kind: 'decide', by: a.as, title: '让 Bot 开工', detail: '', quote: m.text, at: s.now })
       return s
@@ -667,9 +511,13 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (keep && mayTeach(a.as, a.bot)) applyMemo(s, { type: 'memoAdd', as: a.as, bot: a.bot, text: keep })
       const idea = toIdea(a.text)
       if (idea && (a.bot === 'main' || a.bot === homeOf(a.as)) && !ideaWhyNot(s, a.as, idea)) applyIdea(s, { type: 'ideaAdd', as: a.as, text: idea })
-      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now }, { id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now })
+      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now, after: a.after })
+      if (a.reply) s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now, after: a.after })
       return s
     }
+    case 'heard':
+      s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.text, at: s.now, after: a.after })
+      return s
     case 'see':
       if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
       s.seen[a.as][a.thread] = a.upto
@@ -680,29 +528,24 @@ export function reduce(prev: AppState, a: Action): AppState {
   function finishTasks(nodeId: string) {
     for (const m of s.messages) if (m.nodeId === nodeId && m.task === 'open') m.task = 'done'
   }
-  function pushSignoff(noteSkipped = false) {
-    log({ node: 'signoff', kind: 'wait', by: 'pi', title: '送去定稿', detail: '', at: s.now })
-    push({
-      type: 'signoff', kind: 'signoff', from: 'jia', to: 'pi', at: s.now, title: '「结果解读与成文」请您定稿',
-      body: noteSkipped ? '三条红线已通过。您的批注已保存，但没有录制对应的重写，正文还没有按它修改。' : '三条红线已通过，数字都能回到表 3。',
-    })
+  /** 写好一稿，另存在后面，旧的不动。张老师选过的，又有了新的，就等他再选 */
+  function addDraft(hit: Replay, from: Pick<Draft, 'cause' | 'said' | 'base'> & { id?: string; branch?: 'A' | 'B' }, title: string, cost: string) {
+    const { id = `v${s.drafts.filter((x) => x.branch === 'A').length + 1}`, branch = 'A', ...rest } = from
+    const d: Draft = {
+      id, branch, ...rest, segs: hit.segs, decisions: hit.decisions, at: s.now,
+      checks: runRedlines(hit.segs, availableArtifacts(s)),
+      adherence: checkAdherence(hit.segs, s.utterances.find((u) => u.id === from.said)?.slots ?? [], hit.decisions),
+    }
+    s.drafts.push(d)
+    s.adopted = from.cause === 'note' && s.adopted ? id : null
+    log({ kind: 'write', branch, title, detail: draftName(id), at: `${clock(s.now)}，${cost}`, draft: id })
+    log({ kind: 'check', branch, title: '红线检查', detail: `${passedCount(d.checks)}/3 通过`, at: `${clock(s.now)}，0.1 秒`, draft: id })
   }
-  function toPeerReview() {
-    s.phase = 'passed'
-    push({
-      type: 'review', kind: 'abReview', from: 'jia', to: 'yi', at: s.now, title: '复核「结果解读与成文」v2',
-      body: '请核对正文里的数字、单位解读和论断强度。认同就通过，不认同可以在过程追溯里改判规范。',
-    })
-  }
-  function openAnchorCard(type: 'conflict' | 'signoff', from: Role, id: Anchor['id'], after: string, reason: string) {
+  function openAnchorCard(from: Role, id: Anchor['id'], after: string, reason: string, said?: boolean) {
     const x = s.anchors.find((k) => k.id === id)!
-    push({
-      type, kind: 'anchor', from, to: 'pi', at: s.now, title: `${x.label}：${x.value} 改为 ${after}`,
-      body: type === 'conflict' ? `${MEMBERS[from].name}的原话和已确认的锚点不一致。` : `${MEMBERS[from].name}提议修改锚点。`,
-      change: { anchor: id, before: x.value, after, reason },
-    })
+    push({ kind: 'anchor', from, to: 'pi', at: s.now, title: `${x.label}：${x.value} 改为 ${after}`, change: { anchor: id, before: x.value, after, reason }, ...(said && { said }) })
   }
-  /** 锚点的唯一写入口：更新值，作废基于旧值的提议，再处理下游 */
+  /** 锚点的唯一写入口：更新值，收掉基于旧值的提议，再给下游标上 */
   function setAnchor(id: Anchor['id'], value: string) {
     write(id, value)
     settle(value !== RECORDED_ANCHORS[id])
@@ -731,14 +574,14 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (open) Object.assign(open, { title, change })
       if (more) s.anchorStale[n.id] = 'check'
       if (open || !more) continue
-      push({ type: 'stale', kind: 'stale', from: 'pi', to: n.owner, at: s.now, nodeId: n.id, title, body: '张老师更新了锚点，现有结果用的还是旧锚点。系统不会自动重跑，也不会覆盖它。', change })
+      push({ kind: 'stale', from: 'pi', to: n.owner, at: s.now, nodeId: n.id, title, change })
     }
   }
 }
 
-/** 已经按现在的锚点做出结果的步骤。锚点一改，这些都要重算 */
+/** 已经按现在的锚点做出结果的步骤。锚点一改，这些都标上“按旧锚点算的” */
 export const usesAnchors = (s: AppState) =>
-  s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && !n.idea && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'))
+  s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && !n.idea && (n.id !== 'interpret' || s.drafts.length > 0))
 /** 自动多出来的一步放在哪：找第一个空格子，不压住别的，也不把地图撑宽 */
 const COLS = [64, 310, 556]
 export const freeSpot = (s: AppState, zone: Zone = 'verify') => {
@@ -755,7 +598,7 @@ export const shortTitle = (text: string) => {
   const ch = [...one]
   return ch.length > 16 ? `${ch.slice(0, 15).join('')}…` : one
 }
-/** 把这个锚点改成这个值的代价：改回原来的就能接着用旧结果，否则哪几步要作废 */
+/** 把这个锚点改成这个值的代价：改回原来的就没事，否则哪几步要重算 */
 export const anchorCost = (s: AppState, id: Anchor['id'], value: string) => ({
   back: value.trim() === RECORDED_ANCHORS[id] && s.anchors.every((x) => x.id === id || x.value === RECORDED_ANCHORS[x.id]),
   steps: usesAnchors(s),
@@ -763,45 +606,29 @@ export const anchorCost = (s: AppState, id: Anchor['id'], value: string) => ({
 const anchorTitle = (choice: AnchorChoice, label: string, c: NonNullable<Card['change']>) =>
   choice === 'approve' ? `张老师批准把${label}改成 ${c.after}` : choice === 'keep' ? `张老师没批准改${label}，还是 ${c.before}` : `张老师没改${label}，另开一条支线试 ${c.after}`
 
-export function gateSummary(d: Pick<Draft, 'decisions'>) {
-  const n = (x: Strength) => d.decisions.filter((k) => k.strength === x).length
-  return `挂载 ${n('default')} 条，建议 ${n('suggest')} 条，不挂 ${n('off')} 条。「${SNIPPETS.conservative.name}」让位于原话`
-}
-
 /* ---------- 演示进度：每一格都是真实动作的回放 ---------- */
 
 export const STAGES: { name: string; actions: Action[] }[] = [
-  { name: '等甲输入原话', actions: [] },
-  { name: '红线拦下强论断', actions: [{ type: 'say', as: 'jia', text: JIA_WORDS, slots: detectSlots(JIA_WORDS) }] },
-  { name: '交接单写好，还没发', actions: [{ type: 'draftHandoff', as: 'jia' }] },
-  { name: '乙收到交接单', actions: [{ type: 'sendHandoff', as: 'jia' }] },
-  { name: '倒 U 型检验完成', actions: [{ type: 'addUTest', as: 'yi' }, { type: 'runUTest', as: 'yi' }] },
-  { name: '第二稿三条红线都过', actions: [{ type: 'returnHandoff', as: 'yi' }, { type: 'rewrite', as: 'jia' }] },
-  {
-    name: '有 A、B 两版，等老师选',
-    actions: [
-      { type: 'rejudge', as: 'yi', snippet: 'conservative', to: 'default', reason: YI_REASON },
-    ],
-  },
-  { name: '老师选了 A 版', actions: [{ type: 'decide', as: 'pi', choice: 'A', note: PI_NOTE }] },
-  { name: '等张老师定稿', actions: [{ type: 'applyNote', as: 'jia' }] },
-  { name: '全流程闭环', actions: [{ type: 'signoff', as: 'pi' }] },
+  { name: '等甲说一句', actions: [] },
+  { name: '初稿写好了，有一句还没有检验', actions: [{ type: 'say', as: 'jia', text: JIA_WORDS, slots: detectSlots(JIA_WORDS) }] },
+  { name: '表 3 出来了，乙还没看过', actions: [{ type: 'auto', step: 'test' }] },
+  { name: '第二稿写好了', actions: [{ type: 'auto', step: 'draft' }] },
+  { name: '乙另写了一版', actions: [{ type: 'rejudge', as: 'yi', snippet: 'conservative', to: 'default', reason: YI_REASON }] },
+  { name: '张老师选了 A 版，写了批注', actions: [{ type: 'decide', as: 'pi', choice: 'A' }, { type: 'note', as: 'pi', text: PI_NOTE }] },
+  { name: '照批注写了第三稿', actions: [{ type: 'auto', step: 'note' }] },
+  { name: '定稿了', actions: [{ type: 'signoff', as: 'pi' }] },
 ]
 export const stateAt = (stage: number) =>
   STAGES.slice(0, stage + 1).flatMap((x) => x.actions).reduce(reduce, initialState())
 
 export function stageOf(s: AppState): number {
-  switch (s.phase) {
-    case 'empty': case 'unrecorded': return 0
-    case 'blocked': {
-      if (s.utest === 'done') return 4
-      const h = s.cards.find((c) => c.kind === 'handoff')
-      return !h ? 1 : h.status === 'draft' ? 2 : 3
-    }
-    case 'passed': return 5
-    case 'forked': return 6
-    case 'decided': return 7
-    case 'signoff': return 8
-    case 'final': return 9
+  if (autoStep(s) === 'note') return 5
+  switch (phaseOf(s)) {
+    case 'empty': return 0
+    case 'untested': return s.tested ? 2 : 1
+    case 'ready': return 3
+    case 'forked': return 4
+    case 'chosen': return 6
+    case 'final': return 7
   }
 }

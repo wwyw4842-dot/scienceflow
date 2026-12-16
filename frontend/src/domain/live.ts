@@ -4,6 +4,7 @@
  * 副聊天是组长和一个子 Agent 的对话，从同一份记录推导，不另写。
  */
 import { planOf, runs, type Call, type Run } from './runs'
+import { halted } from './state'
 import type { AppState, BotId, Role, Steer } from './types'
 
 export type Step = 'wait' | 'run' | 'done'
@@ -66,7 +67,7 @@ export function subsOf(r: Run, t?: number, stopped: (key: string) => boolean = (
     if (steps && state === 'wait') return []
     const same = r.calls.filter((x) => x.sub && x.tool === c.tool).length > 1
     const key = `${r.id}-${c.sub}`
-    return [{ key, run: r, bot: r.bot, n: c.sub, name: same ? short(c.ask) : c.tool, c, state: state === 'run' && stopped(key) ? 'stop' as const : state }]
+    return [{ key, run: r, bot: r.bot, n: c.sub, name: same ? short(c.ask) : c.tool, c, state: state === 'run' && (stopped(key) || halted(c.notes)) ? 'stop' as const : state }]
   })
 }
 
@@ -80,10 +81,11 @@ export const held = (list: Run[], tick: number, stopped: (key: string) => boolea
 /** Bot 下面只留当前这趟活的副聊天。一开新的活，旧的就收走，去过程追溯里看；没做完的不收 */
 export const current = (list: Run[]) => list.filter((r, i) => i === list.length - 1 || r.status === 'run')
 
-export interface Talk { who: 'lead' | 'sub' | 'man'; by?: Role; text: string; call?: boolean }
+export interface Talk { who: 'lead' | 'sub' | 'man'; by?: Role; text: string; call?: boolean; steps?: Call[] }
 /** 组长交代什么、中途问过什么、怎么交活、组长收不收 */
-export function talkOf(x: Sub, notes: Steer[] = []): Talk[] {
+export function talkOf(x: Sub, notes: Steer[] = x.c.notes ?? []): Talk[] {
   const { c } = x
+  const real = !!x.run.began
   const given = c.from?.filter((f) => f !== '录制回放')
   const out: Talk[] = [{ who: 'lead', text: `${c.tool}${c.ask.includes('：') ? '，' : '：'}${c.ask}。${given?.length ? `\n给你的材料：${given.join('、')}。` : ''}${c.need ? `\n这样算做好：${c.need}。` : ''}` }]
   if (x.state === 'wait') return [...out, { who: 'sub', text: `收到，${c.wait ?? '等一下再开始'}。` }]
@@ -91,11 +93,13 @@ export function talkOf(x: Sub, notes: Steer[] = []): Talk[] {
   // 人插的话，原样放进来
   notes.forEach((k, i) => {
     if (k.kind === 'stop') out.push({ who: 'man', by: k.by, text: '先停一下。' }, { who: 'sub', text: '停下了，等你说。' })
-    else if (k.kind === 'say') out.push({ who: 'man', by: k.by, text: k.text }, { who: 'sub', text: k.no ? '这和主样本对不上，我没有照做。要改锚点，在总管那里提议。' : '收到，接着做。' })
+    else if (k.kind === 'say') out.push({ who: 'man', by: k.by, text: k.text }, { who: 'sub', text: k.warn ? `收到，照做。提醒一句：${k.warn}，结果会单独标出来。` : '收到，接着做。' })
     else if (notes[i - 1]?.kind !== 'say') out.push({ who: 'man', by: k.by, text: '接着做吧。' }, { who: 'sub', text: '好，接着做。' })
   })
+  if (c.steps?.length) out.push({ who: 'sub', text: x.state === 'done' ? '用了这些工具。' : '正在用这些工具。', steps: c.steps })
   if (x.state === 'stop') return out
   if (x.state === 'run') return [...out, { who: 'sub', text: '正在做……' }]
   for (const k of c.tries ?? []) out.push({ who: 'sub', text: `${k.got}。` }, { who: 'lead', text: k.say })
-  return [...out, { who: 'sub', text: `做完了：${c.got}。`, call: true }, { who: 'lead', text: notes.some((k) => k.kind === 'say' && !k.no) ? '核对过了，收下。演示版的结果是录好的，没有跟着你们插的话变。' : '核对过了，符合要求，收下。' }]
+  if (real) return [...out, { who: 'sub', text: c.got }, ...(c.verdict === undefined ? [] : [{ who: 'lead' as const, text: c.verdict ? `这份先不用：${c.verdict}` : '收下了。' }])]
+  return [...out, { who: 'sub', text: `做完了：${c.got}。`, call: true }, { who: 'lead', text: notes.some((k) => k.kind === 'say') ? '核对过了，收下。演示版的结果是录好的，没有跟着你们插的话变。' : '核对过了，符合要求，收下。' }]
 }

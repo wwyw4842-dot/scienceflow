@@ -1,9 +1,8 @@
 /**
- * 账号：谁是谁、哪些事要先问谁、用哪条链接打开。
+ * 账号：谁是谁、用哪条链接打开。
  * 没有注册和密码。一个窗口是谁，只看地址里的 ?as=；接上后端以后换成带口令的专属链接。
  */
-import { BOT_IDS, RIGHTS } from './bots'
-import { MEMBERS, ROLES } from './copy'
+import { ROLES } from './copy'
 import type { Role } from './types'
 
 /** 地址里写的是谁。没写、写错，都算还没选 */
@@ -21,6 +20,5 @@ export function linkOf(r: Role, here: string): string {
   return u.href
 }
 
-/** 哪些事要先问这个人。从各个 Bot 的 permissions.md 推出来，不另写。交接单由请人帮忙的同学自己点头 */
-export const asksOf = (r: Role): string[] =>
-  BOT_IDS.flatMap((b) => RIGHTS[b].ask).filter((x) => x.who === MEMBERS[r].name || (r !== 'pi' && x.who === '请人帮忙的那个人')).map((x) => x.what)
+/** 只有张老师能定的两件 */
+export const PI_ONLY = ['改锚点', '定稿']

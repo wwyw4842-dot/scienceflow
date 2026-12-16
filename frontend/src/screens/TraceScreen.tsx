@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { BOTS, BOT_IDS, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { mcp, mcpOf } from '../domain/mcp'
-import { crewOf, orderOf, runsFor, type Call, type Run } from '../domain/runs'
+import { crewOf, orderOf, type Call, type Run } from '../domain/runs'
 import type { TraceEvent } from '../domain/types'
-import { useStore } from '../store'
+import { useRuns, useStore } from '../store'
 import { Avatar } from '../ui/bits'
 import { RunView, isLookup } from '../ui/blocks'
 
@@ -15,7 +15,7 @@ export function TraceScreen() {
   const bot = route.id && isBot(route.id) ? route.id : null
   const via = route.id === 'mcp' ? mcp(route.sub ?? '') : undefined
   const keep = via ? (c: Call) => mcpOf(c.code) === via : only ? isLookup : undefined
-  const all = runsFor(s, role)
+  const all = useRuns()
   const list = all.filter((r) => (!bot || r.bot === bot) && (!keep || r.calls.some(keep))).reverse()
   const shown = list.map((r) => (keep ? r.calls.filter(keep) : r.calls))
   const calls = shown.reduce((n, x) => n + x.length, 0)

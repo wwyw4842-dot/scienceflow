@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { answer } from '../src/domain/answer'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
 import { homeOf, ideaWhyNot, ideasFor, maybeIdea, toIdea, whoSees } from '../src/domain/ideas'
-import { allMemos, maySee } from '../src/domain/memory'
+import { allMemos, maySee, publicMemory } from '../src/domain/memory'
 import { plan } from '../src/domain/plan'
-import { runsFor } from '../src/domain/runs'
+import { runs } from '../src/domain/runs'
 import { initialState, nodeStatus, reduce, stateAt, usesAnchors, type Action } from '../src/domain/state'
 import { letters, queueOf } from '../src/domain/team'
 import type { AppState, Role } from '../src/domain/types'
@@ -17,7 +17,7 @@ const noted = (s = initialState()) => apply(s, { type: 'ideaAdd', as: 'jia', tex
 const last = (s: AppState) => s.ideas.at(-1)!
 /** 一个人在界面上能看到的全部内容 */
 const view = (s: AppState, r: Role) => JSON.stringify([
-  threads(s, r), runsFor(s, r), letters(s, r), plan(s, r), ideasFor(s, r), s.nodes.map((n) => [n, nodeStatus(s, n)]), (['main', 'write', 'stat', 'check', 'gate'] as const).map((b) => queueOf(s, b)),
+  threads(s, r), runs(s), letters(s), plan(s, r), ideasFor(s, r), s.nodes.map((n) => [n, nodeStatus(s, n)]), (['main', 'write', 'stat', 'check', 'gate'] as const).map((b) => queueOf(s, b)),
   allMemos(s).filter((m) => maySee(r, m)), s.trace.filter((e) => !e.only || e.only.includes(r)),
 ])
 
@@ -32,16 +32,19 @@ describe('想法默认只有自己看得到', () => {
     expect(s.nodes).toEqual(initialState().nodes)
   })
   it('教自己 Bot 记的东西、私下的聊天，也只有自己看得到；自动记的课题结果大家都能看', () => {
-    let s = apply(stateAt(5), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' })
+    let s = apply(stateAt(3), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' })
     s = apply(s, { type: 'chat', as: 'jia', bot: 'write', text: '这段是不是写得很差', reply: 'x' }, { type: 'memoDrop', as: 'jia', id: s.memos[0].id })
     expect(view(s, 'jia')).toContain('不喜欢长句')
     for (const r of ['pi', 'yi'] as Role[]) for (const w of ['不喜欢长句', '写得很差']) expect(view(s, r), r).not.toContain(w)
     expect(view(s, 'yi')).toContain('42 篇文献笔记')
   })
-  it('张老师批准记给写作 Bot 的那条，甲和张老师看得到，乙看不到', () => {
-    const s = apply(stateAt(9), { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
-    const seen = (r: Role) => allMemos(s).some((m) => m.text.startsWith('报告拐点时') && maySee(r, m))
-    expect([seen('jia'), seen('pi'), seen('yi')]).toEqual([true, true, false])
+  it('派活时带给后端的，只有大家都能看的：想法、私下的话、教自己 Bot 记的，一条都不带', () => {
+    let s = apply(noted(stateAt(3)), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' }, { type: 'memoAdd', as: 'jia', bot: 'main', text: '周会改到周五' })
+    s = apply(s, { type: 'chat', as: 'jia', bot: 'write', text: '这段是不是写得很差', reply: 'x' })
+    for (const b of ['main', 'write', 'stat', 'check', 'gate'] as const) for (const w of ['政府补贴', '不喜欢长句', '写得很差']) expect(publicMemory(s, b), b).not.toContain(w)
+    expect(publicMemory(s, 'main')).toContain('周会改到周五')
+    expect(publicMemory(s, 'write')).toContain('主样本：2011–2022 制造业')
+    expect(publicMemory(s, 'write')).toContain('呈现显著的倒 U 型关系')
   })
   it('原话一记下就不能改：没有改想法的动作，公开后也还是那句话', () => {
     const s = apply(noted(), { type: 'ideaShare', as: 'jia', id: last(noted()).id })
@@ -100,7 +103,7 @@ describe('公开以后大家都知道', () => {
     expect(threads(s, 'yi').find((t) => t.key === 'pi')!.last!.text).toContain('甲这个想法')
     expect(s.trace.at(-1)).toMatchObject({ by: 'pi', quote: WORDS })
     expect(reduce(s, { type: 'ideaTry', as: 'pi', id })).toBe(s)
-    // 还没有结果，改锚点时不算作废的
+    // 还没有结果，改锚点时不用重算
     expect(usesAnchors(s).some((x) => x.id === nodeId)).toBe(false)
   })
 })

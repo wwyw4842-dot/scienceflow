@@ -3,6 +3,8 @@ import { answer } from '../domain/answer'
 import { BOTS, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { partyFull, threads, type Post } from '../domain/feed'
+import { toIdea } from '../domain/ideas'
+import { toRemember } from '../domain/memory'
 import type { Party, Role } from '../domain/types'
 import { useStore } from '../store'
 import { AskCard } from '../ui/AskCard'
@@ -11,7 +13,7 @@ import { Icon } from '../ui/Icon'
 import { Hint, IdeaReply } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
 
-const FILTERS = [['all', '全部'], ['todo', '要我处理'], ['people', '人'], ['bots', 'Bot']] as const
+const FILTERS = [['all', '全部'], ['todo', '能回的'], ['people', '人'], ['bots', 'Bot']] as const
 const TAG = { task: '任务', idea: '想法', suggest: '建议', work: '', msg: '' }
 
 export function MessagesScreen() {
@@ -34,7 +36,7 @@ export function MessagesScreen() {
         {list.map((t) => (
           <button key={t.key} className={t === sel ? 'th on' : 'th'} aria-current={t === sel} onClick={() => go(`msg/${t.key}`)}>
             {isBot(t.key) ? <BotFace bot={t.key} size="lg" /> : <Avatar who={t.key} size="lg" />}
-            <span className="th-b"><span className="th-1"><b>{partyFull(t.key, role)}</b><time>{t.last?.at.split(' ')[0]}</time></span><span className="th-2"><span>{t.last ? `${t.last.from === role ? '你：' : ''}${t.last.text}` : '还没有消息'}</span>{t.unread > 0 ? <i className="n">{t.unread}<span className="sr"> 条未读</span></i> : t.waiting && <i className="todo">待处理</i>}</span></span>
+            <span className="th-b"><span className="th-1"><b>{partyFull(t.key, role)}</b><time>{t.last?.at.split(' ')[0]}</time></span><span className="th-2"><span>{t.last ? `${t.last.from === role ? '你：' : ''}${t.last.text}` : '还没有消息'}</span>{t.unread > 0 ? <i className="n">{t.unread}<span className="sr"> 条未读</span></i> : t.waiting && <i className="todo">能回</i>}</span></span>
           </button>
         ))}
         {list.length === 0 && <p className="mut pad">这一类没有消息。</p>}
@@ -45,7 +47,7 @@ export function MessagesScreen() {
 }
 
 function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
-  const { s, role, act, go, notify } = useStore()
+  const { s, role, act, go, notify, agent, tell, asking } = useStore()
   const [text, setText] = useState('')
   const [task, setTask] = useState(false)
   const log = useRef<HTMLDivElement>(null)
@@ -60,6 +62,8 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
   const bot = isBot(who)
   const send = () => {
     if (!text.trim()) return
+    // 接了 Codex 就真的问它，只有自己看得到。“记住：”“我有个想法：”只记在本机
+    if (bot && agent === 'codex' && toRemember(text) === null && toIdea(text) === null) { tell(who, text); return setText('') }
     const ok = bot ? act({ type: 'chat', as: role, bot: who, text, reply: answer(who, text, s, role) }) : act({ type: task ? 'assign' : 'message', as: role, to: who as Role, text })
     if (ok) { setText(''); if (task) { notify(`任务已派给${MEMBERS[who as Role].name}`); setTask(false) } }
   }
@@ -79,6 +83,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
           day = d
           return <div key={p.id} className="conv-i">{sep && <div className="day">{d}</div>}<Bubble p={p} me={role} /></div>
         })}
+        {asking === who && <div className="typing"><span className="spin sm" /><span role="status">正在想</span></div>}
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
         {!bot && role === 'pi' && <div className="comp-opt"><label><input type="checkbox" checked={task} onChange={(e) => setTask(e.target.checked)} />作为任务派给{MEMBERS[who as Role].name}</label></div>}
@@ -93,7 +98,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
 }
 
 function Bubble({ p, me }: { p: Post; me: Role }) {
-  const { act, notify } = useStore()
+  const { act, begin } = useStore()
   const out = p.from === me
   const tag = TAG[p.kind]
   return (
@@ -103,7 +108,7 @@ function Bubble({ p, me }: { p: Post; me: Role }) {
       {p.quote && <Quote by={p.quote.by} text={p.quote.text} />}
       {p.idea && !out && <IdeaReply id={p.idea} />}
       {p.ask && !out && <AskCard key={p.ask.id} ask={p.ask} inBubble skip={p.quote?.text} />}
-      {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops">{!p.nodeId && <button className="op rec" onClick={() => act({ type: 'startTask', as: me, id: p.id }) && notify('开工了，地图上多了一步')}>让 Bot 开工</button>}<button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
+      {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops">{!p.nodeId && <button className="op rec" onClick={() => begin(p.id, p.text)}>让 Bot 开工</button>}<button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
       {p.kind === 'task' && p.nodeId && <a className="link" href={`#/map/${p.nodeId}`}>在地图上看这一步</a>}
       {p.result && <div className="res">✓ {p.result}</div>}
       <time>{p.ghost && '总管代写，'}{p.at.split(' ')[1] ?? p.at}</time>

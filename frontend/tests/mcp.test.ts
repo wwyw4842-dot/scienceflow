@@ -31,8 +31,8 @@ describe('技能、Bot、MCP 互相对得上', () => {
   })
   it('用过几次，数的是真实记录，没跑完的不算', () => {
     const stats = MCPS.find((m) => m.id === 'stats')!
-    expect(callsOf(stateAt(0), stats)).toBeLessThan(callsOf(stateAt(9), stats))
-    expect(callsOf(stateAt(0), MCPS.find((m) => m.id === 'messages')!)).toBe(0)
+    expect(callsOf(runs(stateAt(0)), stats)).toBeLessThan(callsOf(runs(stateAt(7)), stats))
+    expect(callsOf(runs(stateAt(0)), MCPS.find((m) => m.id === 'messages')!)).toBe(0)
   })
 })
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ask, Option } from '../domain/asks'
 import { BOTS, spaced } from '../domain/bots'
+import { noteFits } from '../domain/state'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 import { Avatar, Quote } from './bits'
@@ -8,13 +9,17 @@ import { OutputView } from './blocks'
 
 /** 执行一个选项：需要回放的先显示进度，再落状态 */
 export function useOption() {
-  const { act, play, notify, role, setPanel } = useStore()
+  const { s, act, play, notify, setPanel, agent, tell } = useStore()
   return (o: Option, text = '', then?: () => void) => {
     if (o.open === 'data') return setPanel({ t: 'data' })
-    if (o.needs && !text.trim()) return notify(o.needs)
     const list = o.run(text)
-    const after = () => { if (o.done) notify(o.done); then?.() }
-    if (o.job) play({ title: o.job, by: role }, 1100, list, after)
+    const after = () => {
+      if (o.done) notify(o.done)
+      then?.()
+      // 没录过的批注，接了 Codex 就真的去改
+      for (const a of list) if (a.type === 'note' && agent === 'codex' && !noteFits(s, a.text)) tell('main', `张老师写了批注，照着把「结果解读」写出新的一稿：${a.text}`)
+    }
+    if (o.job) play(o.job, list, after)
     else if (list.every((a) => act(a))) after()
   }
 }
@@ -22,7 +27,7 @@ export function useOption() {
 /** skip：气泡正文里已经出现过的引语，不再重复 */
 /** small：从一行小事里点开的。数字键只管主线那一张卡片，免得一按答了两件 */
 export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: boolean; skip?: string; small?: boolean }) {
-  const { job } = useStore()
+  const { agent } = useStore()
   const run = useOption()
   const [note, setNote] = useState('')
   const [ready, setReady] = useState(false)
@@ -43,8 +48,11 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
     addEventListener('keydown', on)
     return () => removeEventListener('keydown', on)
   }, [keys])
-  const extra = ask.input && !ask.input.submit ? ask.input : null
-  const warn = extra?.warn?.(note)
+  const extra = ask.input
+  const options = ask.options.filter((o) => !o.typed || note.trim())
+  // 写了字会多出一个选项，别让它落在屏幕外面
+  useEffect(() => { if (small) box.current?.scrollIntoView({ block: 'nearest' }) }, [small, options.length])
+  const warn = agent === 'codex' ? null : extra?.warn?.(note)
   const quotes = ask.quotes?.filter((x) => x.text !== skip) ?? []
   return (
     <div className={`ask${inBubble ? ' in' : ''}${ask.permit ? ' ok-card' : ''}`} ref={box} tabIndex={small ? -1 : undefined}>
@@ -55,6 +63,7 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
       {ask.sample && <blockquote className="quote sample"><span className="q-by">示例</span><p className="words">“{ask.sample}”</p></blockquote>}
       {ask.show && <OutputView out={ask.show} bare={inBubble} />}
       {ask.tip && <p className="tip"><Avatar who="check" size="sm" /><span><b>检查 Bot 建议：</b>{ask.tip}</span></p>}
+      {ask.lacks && <Lacks list={ask.lacks} />}
       {ask.permit && (
         <dl className="permit">
           <div><dt>要做什么</dt><dd>{ask.permit.does}</dd></div>
@@ -70,11 +79,14 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
         </div>
       )}
       <div className="ops">
-        {ask.options.map((o, i) => <button key={o.label} className={o.rec ? 'op rec' : 'op'} disabled={!!job || !ready} onClick={() => run(o, note)}>{(keys || (inBubble && ask.options.length > 1)) && <i>{i + 1}</i>}{o.label}</button>)}
+        {options.map((o, i) => <button key={o.label} className={o.rec ? 'op rec' : 'op'} disabled={!ready} onClick={() => run(o, note)}>{(keys || (inBubble && options.length > 1)) && <i>{i + 1}</i>}{o.label}</button>)}
       </div>
     </div>
   )
 }
+
+/** 还没过的几条，照实列出来 */
+export const Lacks = ({ list }: { list: string[] }) => (list.length ? <p className="lack">{list.map((x) => <span key={x}>{x}</span>)}</p> : null)
 
 /** 主线以外的小事：先收成一行，点了再展开 */
 export function SmallAsk({ ask }: { ask: Ask }) {

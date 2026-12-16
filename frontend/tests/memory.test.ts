@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { answer } from '../src/domain/answer'
 import { asks } from '../src/domain/asks'
-import { BOT_IDS, GRANTS, RIGHTS } from '../src/domain/bots'
+import { BOT_IDS } from '../src/domain/bots'
 import { posts, threads } from '../src/domain/feed'
-import { allMemos, mayDrop, maySee, memosOf, proposals, toRemember, whyNot } from '../src/domain/memory'
+import { allMemos, mayDrop, maySee, memosOf, publicMemory, toRemember, whyNot } from '../src/domain/memory'
 import { plan } from '../src/domain/plan'
 import { letters, queueOf } from '../src/domain/team'
-import { STAGES, initialState, nextStep, reduce, stateAt, type Action } from '../src/domain/state'
-import { runs, runsFor } from '../src/domain/runs'
+import { OLD, STAGES, autoStep, initialState, reduce, stateAt, type Action } from '../src/domain/state'
+import { runs } from '../src/domain/runs'
 import { num } from '../src/domain/stats'
 import type { AppState, Role } from '../src/domain/types'
 
@@ -38,27 +38,28 @@ describe('记忆怎么更新', () => {
     expect(allMemos(s).find((m) => m.text === '“写得更有文采”')!.off).toMatchObject({ why: '换了说法，用新的一句' })
   })
   it('合并：定稿后，“选了哪版”和“定稿了”合成一条', () => {
-    expect(texts(stateAt(8), 'gate')).toContain('「结果解读」采用 A 版')
-    expect(texts(stateAt(9), 'gate').filter((t) => t.startsWith('「结果解读」') && !t.includes('红线'))).toEqual(['「结果解读」已定稿，用的是 A 版'])
+    expect(texts(stateAt(6), 'gate')).toContain('「结果解读」采用 A 版')
+    expect(texts(stateAt(7), 'gate').filter((t) => t.startsWith('「结果解读」') && !t.includes('红线'))).toEqual(['「结果解读」已定稿，用的是 A 版'])
   })
   it('不记：闲聊和提问不会变成记忆', () => {
-    const s = apply(stateAt(5), { type: 'chat', as: 'jia', bot: 'write', text: '用了哪些规范？', reply: 'x' }, { type: 'message', as: 'jia', to: 'yi', text: '明天几点碰？' })
-    expect(allMemos(s).length).toBe(allMemos(stateAt(5)).length)
+    const s = apply(stateAt(3), { type: 'chat', as: 'jia', bot: 'write', text: '用了哪些规范？', reply: 'x' }, { type: 'message', as: 'jia', to: 'yi', text: '明天几点碰？' })
+    expect(allMemos(s).length).toBe(allMemos(stateAt(3)).length)
   })
   it('不抄统计结果的数字，只记在哪张表', () => {
-    const all = allMemos(stateAt(9)).filter((m) => m.from === '结果').map((m) => m.text).join()
+    const all = allMemos(stateAt(7)).filter((m) => m.from === '结果').map((m) => m.text).join()
     for (const r of ['t2.b', 't3.turning', 't3.p', 't3.ciLow'] as const) expect(all).not.toContain(num(r))
   })
-  it('记忆之间不打架：检验做完以后，没有哪条还说“没补”', () => {
-    for (const i of [4, 5, 9]) for (const b of BOT_IDS) expect(texts(stateAt(i), b).join(), `${i} ${b}`).not.toContain('还没补')
+  it('记忆之间不打架：检验做完以后，没有哪条还说“正在补”', () => {
+    for (const i of [2, 3, 7]) for (const b of BOT_IDS) expect(texts(stateAt(i), b).join(), `${i} ${b}`).not.toContain('正在补')
   })
-  it('张老师不定稿时写的意见，也记成原话', () => {
-    expect(texts(apply(stateAt(8), { type: 'hold', as: 'pi', note: '开头再直接一点' }), 'write')).toContain('“开头再直接一点”')
+  it('张老师的批注也记成原话，没录制的也记', () => {
+    expect(texts(apply(stateAt(6), { type: 'note', as: 'pi', text: '开头再直接一点' }), 'write')).toContain('“开头再直接一点”')
   })
-  it('停用：锚点改了，旧结果先不用；改回来又能用', () => {
-    let s = reduce(stateAt(5), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
+  it('锚点改了，旧结果照样能用，旁边标出来；改回来就不标了', () => {
+    let s = reduce(stateAt(3), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
     s = apply(s, asks(s, 'pi').find((a) => a.urgent)!.options[1].run('')[0])
-    expect(texts(s, 'stat').some((t) => t.includes('表 3'))).toBe(false)
+    const t3 = (x: AppState) => memosOf(x, 'stat').find((m) => m.text.includes('表 3'))!
+    expect(t3(s).aside).toBe(OLD)
     expect(texts(s, 'main')).toContain('主样本：2015–2022 制造业')
     const gone = allMemos(s).filter((m) => m.text.startsWith('主样本：') && m.off)
     // 旧的一条写的是当初定下的日子，不是提议改的日子
@@ -67,7 +68,7 @@ describe('记忆怎么更新', () => {
     const read = runs(s).find((x) => x.id === 'r-w-v1')!.calls.find((c) => c.code === 'read_memory')!
     expect(read.items!.find((x) => x.k === '主样本')!.v).toBe('2011–2022 制造业')
     s = apply(s, { type: 'restoreAnchors', as: 'pi' })
-    expect(texts(s, 'stat').some((t) => t.includes('表 3'))).toBe(true)
+    expect(t3(s).aside).toBeUndefined()
     expect(allMemos(s).filter((m) => m.text.startsWith('主样本：')).map((m) => !!m.off).sort()).toEqual([false, true])
   })
 })
@@ -89,7 +90,7 @@ describe('人来改记忆', () => {
     expect(reduce(s, { type: 'memoRestore', as: 'jia', id })).toBe(s)
   })
   it('同一个人把同一句话说两遍，只留新的一条；“记住：”这几个字不存', () => {
-    const s = apply(stateAt(8), { type: 'hold', as: 'pi', note: '保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来' })
+    const s = apply(stateAt(6), { type: 'note', as: 'pi', text: '保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来' })
     expect(texts(s, 'write').filter((x) => x.includes('保留鲜明'))).toHaveLength(1)
     expect(texts(apply(initialState(), { type: 'memoAdd', as: 'jia', bot: 'write', text: '记住：图放正文' }), 'write')).toContain('图放正文')
   })
@@ -108,15 +109,17 @@ describe('人来改记忆', () => {
     expect(reduce(s0, { type: 'memoAdd', as: 'yi', bot: 'main', text: 'x' })).not.toBe(s0)
   })
   it('自动记的都带锁，谁都不能手动改', () => {
-    for (const i of [1, 6, 9]) for (const b of BOT_IDS) for (const m of memosOf(stateAt(i), b)) {
+    for (const i of [1, 4, 7]) for (const b of BOT_IDS) for (const m of memosOf(stateAt(i), b)) {
+      if (m.from === 'Bot 总结的') continue
       expect(m.lock, m.text).toBeTruthy()
       for (const r of ROLES) expect(mayDrop(r, m), m.text).toBe(false)
     }
   })
-  it('原话和批注只管这一段：定稿后停用，原话记录还在', () => {
-    expect(texts(stateAt(8), 'write').filter((x) => x.startsWith('“'))).toHaveLength(3)
-    expect(texts(stateAt(9), 'write').filter((x) => x.startsWith('“'))).toEqual([])
-    expect(stateAt(9).utterances.some((u) => u.by === 'jia')).toBe(true)
+  it('原话和批注只管这一段：定稿后停用，原话记录还在；定稿以后又说的，照样算数', () => {
+    expect(texts(stateAt(6), 'write').filter((x) => x.startsWith('“'))).toHaveLength(3)
+    expect(texts(stateAt(7), 'write').filter((x) => x.startsWith('“'))).toEqual([])
+    expect(texts(apply(stateAt(7), { type: 'note', as: 'pi', text: '第二句拆开' }), 'write').filter((x) => x.startsWith('“'))).toEqual(['“第二句拆开”'])
+    expect(stateAt(7).utterances.some((u) => u.by === 'jia')).toBe(true)
   })
   it('改成或恢复成已有的一条，不会出现两条一样的', () => {
     let s = apply(add(initialState()), { type: 'memoAdd', as: 'jia', bot: 'write', text: '图放正文' })
@@ -139,10 +142,11 @@ describe('人来改记忆', () => {
     expect(reduce(d, { type: 'memoRestore', as: 'jia', id: w.memos[0].id })).toBe(d)
     expect(reduce(d, { type: 'memoRestore', as: 'pi', id: w.memos[0].id })).not.toBe(d)
   })
-  it('和锚点对不上的不记，并说明原因', () => {
-    const s = initialState()
-    expect(reduce(s, { type: 'memoAdd', as: 'jia', bot: 'write', text: '样本用 2015–2022 年' })).toBe(s)
-    expect(answer('write', '记住：样本用 2015–2022 年', s, 'jia')).toContain('锚点只有张老师能改')
+  it('和锚点对不上的也记，旁边提醒一句；锚点不变', () => {
+    const s = apply(initialState(), { type: 'memoAdd', as: 'jia', bot: 'write', text: '样本用 2015–2022 年' })
+    expect(memosOf(s, 'write').find((m) => m.text === '样本用 2015–2022 年')!.aside).toBe('和主样本对不上')
+    expect(s.anchors).toEqual(initialState().anchors)
+    expect(answer('write', '记住：样本用 2015–2022 年', initialState(), 'jia')).toMatch(/记住了.*对不上（2011–2022 制造业），锚点没有变/)
   })
   it('每次改动都在过程追溯里留一行，写明谁做的', () => {
     let s = add(initialState())
@@ -168,46 +172,40 @@ describe('人来改记忆', () => {
   })
 })
 
-describe('Bot 自己总结的，要批准才记', () => {
-  it('三个 Bot 各想记一条，问的是各自的主人', () => {
-    expect(proposals(stateAt(9)).map((p) => [p.id, p.to])).toEqual(expect.arrayContaining([['mem-zero', 'yi'], ['mem-tone', 'jia'], ['mem-ci', 'pi']]))
-    expect(proposals(stateAt(3))).toEqual([])
+describe('Bot 自己总结的，直接记，能忘掉', () => {
+  const learned = (s: AppState) => allMemos(s).filter((m) => m.from === 'Bot 总结的')
+  it('三个 Bot 各记一条，不问谁，也不出卡片', () => {
+    expect(learned(stateAt(7)).map((m) => [m.id, m.by, m.bot]).sort()).toEqual([['mem-ci', 'gate', 'write'], ['mem-tone', 'write', 'write'], ['mem-zero', 'stat', 'stat']])
+    expect(learned(stateAt(1))).toEqual([])
+    for (const r of ROLES) expect(JSON.stringify(asks(stateAt(7), r))).not.toContain('泊松')
   })
-  it('没批准之前不算数；批准才记，可以改了再记；不批准就不记，也不再问', () => {
-    const s = stateAt(9)
-    expect(texts(s, 'write')).not.toContain('写结果解读时，结论要鲜明')
-    const q = asks(s, 'jia').find((a) => a.id === 'mem-tone')!
-    expect(texts(apply(s, ...q.options[0].run('')), 'write')).toContain('写结果解读时，结论要鲜明')
-    expect(texts(apply(s, ...q.options[0].run('结论要鲜明，但要写区间')), 'write')).toContain('结论要鲜明，但要写区间')
-    // 改了再记，消息里也写改过的那句
-    expect(posts(apply(s, ...q.options[0].run('结论要鲜明，但要写区间'))).find((p) => p.id === 'mem-tone')!.result).toContain('结论要鲜明，但要写区间')
-    const no = apply(s, ...q.options[1].run(''))
-    expect(no.memos).toEqual([])
-    expect(asks(no, 'jia').some((a) => a.id === 'mem-tone')).toBe(false)
-    expect(reduce(no, q.options[0].run('')[0])).toBe(no)
-  })
-  it('把关 Bot 从批注里总结的，记给照着做的写作 Bot', () => {
-    const s = apply(stateAt(9), ...asks(stateAt(9), 'pi').find((a) => a.id === 'mem-ci')!.options[0].run(''))
-    expect(texts(s, 'write')).toContain('报告拐点时，同时写出 95% 区间')
-    expect(texts(s, 'gate')).not.toContain('报告拐点时，同时写出 95% 区间')
-  })
-  it('别人不能替主人批准；消息里也能直接批', () => {
-    const s = stateAt(9)
-    expect(reduce(s, { type: 'memoAnswer', as: 'yi', id: 'mem-tone', keep: true, text: '' })).toBe(s)
-    expect(threads(s, 'jia').find((t) => t.key === 'write')!.waiting).toBe(true)
+  it('记它的 Bot 的主人、被记的 Bot 的主人能改、能忘掉、能恢复；别人不行', () => {
+    const s = stateAt(7)
+    const can = (id: string) => ROLES.filter((r) => mayDrop(r, learned(s).find((m) => m.id === id)!))
+    expect([can('mem-ci'), can('mem-tone'), can('mem-zero')]).toEqual([['pi', 'jia'], ['jia'], ['yi']])
+    const gone = apply(s, { type: 'memoDrop', as: 'jia', id: 'mem-tone' })
+    expect(texts(gone, 'write')).not.toContain('写结果解读时，结论要鲜明')
+    expect(reduce(s, { type: 'memoDrop', as: 'yi', id: 'mem-tone' })).toBe(s)
+    expect(texts(apply(gone, { type: 'memoRestore', as: 'jia', id: 'mem-tone' }), 'write')).toContain('写结果解读时，结论要鲜明')
   })
 })
 
 describe('教过什么，别人试不出来', () => {
-  const SAME = '报告拐点时，同时写出 95% 区间'
-  it('甲私下教过同一句，张老师批准的那条照样单独记下，甲忘掉自己的也不影响', () => {
-    let s = apply(stateAt(9), { type: 'memoAdd', as: 'jia', bot: 'write', text: SAME }, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
-    expect(allMemos(s).filter((m) => m.text === SAME && maySee('pi', m)).map((m) => m.by)).toEqual(['pi'])
+  it('Bot 总结的，只有主人和总结它的 Bot 的主人看得到；公开派活时不带', () => {
+    const s = stateAt(7)
+    const see = (id: string) => ROLES.filter((r) => maySee(r, allMemos(s).find((m) => m.id === id)!))
+    expect([see('mem-ci'), see('mem-tone'), see('mem-zero')]).toEqual([['pi', 'jia'], ['jia'], ['yi']])
+    for (const [b, w] of [['write', '结论要鲜明'], ['write', '同时写出 95%'], ['stat', '泊松']] as const) expect(publicMemory(s, b)).not.toContain(w)
+  })
+  it('甲私下教过同一句，Bot 总结的那条照样单独留着，甲忘掉自己的也不影响', () => {
+    const SAME = '报告拐点时，同时写出 95% 区间'
+    let s = apply(stateAt(5), { type: 'memoAdd', as: 'jia', bot: 'write', text: SAME }, { type: 'auto', step: 'note' })
+    expect(allMemos(s).filter((m) => m.text === SAME && maySee('pi', m)).map((m) => m.by)).toEqual(['gate'])
     s = apply(s, { type: 'memoDrop', as: 'jia', id: s.memos[0].id })
     expect(texts(s, 'write')).toContain(SAME)
   })
-  it('张老师改自己那条时，不会被告诉“已经记着了”', () => {
-    const s = apply(stateAt(9), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' }, { type: 'memoAnswer', as: 'pi', id: 'mem-ci', keep: true, text: '' })
+  it('张老师改自己看得到的那条时，不会被告诉“已经记着了”', () => {
+    const s = apply(stateAt(7), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' })
     expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'pi')).toBeNull()
     expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'jia')).toContain('已经记着')
   })
@@ -217,67 +215,26 @@ describe('教过什么，别人试不出来', () => {
   })
 })
 
-describe('批准卡片和长期许可', () => {
-  it.each(stages)('第 %i 步：每张批准卡片都写明做什么、影响什么、能不能撤回，而且能拒绝或另选', (i) => {
-    const s = stateAt(i)
+describe('检查只提醒，结果大家都能看', () => {
+  it.each(stages)('第 %i 步：批准卡片只剩改锚点这一种', (i) => {
+    const s = reduce(stateAt(i), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
     for (const r of ROLES) for (const a of asks(s, r)) {
-      if (!a.permit) continue
-      expect(a.permit.does && a.permit.affects && a.permit.undo, a.id).toBeTruthy()
-      expect(a.options.some((o) => o.label.startsWith('批准')), a.id).toBe(true)
-      if (a.id !== 'return-test') expect(a.options.length, a.id).toBeGreaterThan(1)
+      expect(!!a.permit, a.id).toBe(!!a.urgent)
+      if (a.permit) expect(a.permit.does && a.permit.affects && a.permit.undo, a.id).toBeTruthy()
     }
   })
-  it('发给别人、跑新检验、定稿，都要先批准', () => {
-    const card = (i: number, r: Role) => asks(stateAt(i), r).find((a) => a.main)!.permit?.bot
-    expect([card(1, 'jia'), card(3, 'yi'), card(4, 'yi'), card(8, 'pi')]).toEqual(['main', 'stat', 'stat', 'gate'])
-    for (const b of BOT_IDS) expect(RIGHTS[b].free.length && RIGHTS[b].never.length).toBeTruthy()
+  it('表 3 一出来，三个人在消息、追溯、小组协作里看到的都一样，写明乙还没看过', () => {
+    const s = stateAt(2)
+    expect(JSON.stringify(runs(s).find((x) => x.id === 'r-utest'))).toContain(num('t3.turning'))
+    expect(JSON.stringify(letters(s))).toContain('乙还没看过')
+    expect(threads(s, 'jia').find((t) => t.key === 'stat')!.last!.text).toContain(num('t3.turning'))
+    expect(threads(s, 'yi').find((t) => t.key === 'stat')!.last!.text).toContain('你还没看过')
   })
-  it('批准过的事，都记下是谁批的', () => {
-    const done = stateAt(5).trace.filter((e) => e.kind === 'decide' && e.title.startsWith('批准')).map((e) => `${e.by} ${e.title}`)
-    expect(done).toEqual(['jia 批准把交接单发给乙', 'yi 批准运行倒 U 型检验', 'yi 批准把检验结果回传给甲'])
-  })
-  it('选了长期许可：跑完不再问，直接回传；能收回，别人不能收', () => {
-    const q = asks(stateAt(3), 'yi').find((a) => a.id === 'run-test')!
-    const s = apply(stateAt(3), ...q.options[1].run(''))
-    // 同一下点的，时间一样
-    expect(s.grants['stat-return']!.at).toBe('周三 16:40')
-    // 已经给过许可：不再出现那个选项，批准运行就会直接回传
-    const again = asks(apply(stateAt(3), { type: 'grant', as: 'yi', id: 'stat-return' }), 'yi').find((a) => a.id === 'run-test')!
-    expect(again.options.some((o) => o.label.includes('以后'))).toBe(false)
-    expect(again.options[0].run('').at(-1)).toMatchObject({ type: 'returnHandoff' })
-    expect(nextStep(s)).toMatchObject({ role: 'jia', text: '用检验结果更新正文' })
-    expect(s.grants['stat-return']).toMatchObject({ by: GRANTS['stat-return'].by })
-    expect(s.trace.some((e) => e.title.startsWith('给过长期许可'))).toBe(true)
-    expect(reduce(s, { type: 'revoke', as: 'jia', id: 'stat-return' })).toBe(s)
-    expect(apply(s, { type: 'revoke', as: 'yi', id: 'stat-return' }).grants).toEqual({})
-    expect(reduce(stateAt(3), { type: 'grant', as: 'jia', id: 'stat-return' })).toEqual(stateAt(3))
-  })
-  it('乙没批准回传前，甲看不到结果，也不能先拿去用', () => {
-    const s = stateAt(4)
-    const u = (r: Role) => JSON.stringify(runsFor(s, r).find((x) => x.id === 'r-utest'))
-    expect(u('jia')).not.toContain(num('t3.turning'))
-    expect(u('jia')).toContain('等乙批准回传')
-    for (const r of ['yi', 'pi'] as Role[]) expect(u(r)).toContain(num('t3.turning'))
-    expect(reduce(s, { type: 'rewrite', as: 'jia' })).toBe(s)
-    expect(JSON.stringify(letters(s, 'jia'))).not.toContain('支持倒 U 型')
-  })
-  it('乙没批准回传前，甲怎么问都问不到结果', () => {
-    for (const b of BOT_IDS) for (const q of ['这周有什么变化？', '本周检验怎么样？', '检验有什么变化', '拐点是多少？', '现在到哪一步了？', '你手上有什么活？', '你派了几个子 Agent']) {
-      const a = answer(b, q, stateAt(4), 'jia')
-      for (const w of [num('t3.turning'), num('t3.p'), '结果支持', '支持倒 U 型']) expect(a, `${b} ${q}`).not.toContain(w)
-    }
-    expect(answer('main', '这周有什么变化？', stateAt(4), 'pi')).toContain(num('t3.turning'))
-  })
-  it('乙不批准：原因发给甲，活停在那里，之后还能批准', () => {
-    const s0 = stateAt(3)
-    const no = asks(s0, 'yi').find((a) => a.id === 'run-test')!.options.find((o) => o.label.startsWith('不批准'))!
-    expect(reduce(s0, no.run(' ')[0])).toBe(s0)
-    const s = apply(s0, ...no.run('数据还在核对，明天再跑'))
-    expect(s.utest).toBe('none')
-    expect(threads(s, 'jia').find((t) => t.key === 'yi')!.last!.text).toBe('数据还在核对，明天再跑')
-    const again = asks(s, 'yi').find((a) => a.id === 'run-test')!
-    expect(again.options.some((o) => o.label.startsWith('不批准'))).toBe(false)
-    expect(apply(s, ...again.options[0].run('')).utest).toBe('done')
+  it('乙看过以后，“还没看过”都收掉，留一条记录', () => {
+    const s = apply(stateAt(3), { type: 'looked', as: 'yi' })
+    expect(s.trace.at(-1)).toMatchObject({ by: 'yi', title: '乙看过了表 3 和正文' })
+    expect(threads(s, 'jia').find((t) => t.key === 'stat')!.last!.text).not.toContain('还没看过')
+    expect(asks(s, 'yi').some((a) => a.id === 'peer')).toBe(false)
   })
   it('只是告诉一声的消息，不带按钮，看过就不算未读', () => {
     const s = stateAt(1)
@@ -290,63 +247,53 @@ describe('批准卡片和长期许可', () => {
 })
 
 describe('总管的计划', () => {
-  it.each(stages)('第 %i 步：最多一件在做，做完的在前面，等的都写明等什么', (i) => {
-    const list = plan(stateAt(i))
-    expect(list.filter((x) => x.state === 'now')).toHaveLength(i === 9 ? 0 : 1)
-    const at = list.findIndex((x) => x.state === 'now')
-    if (at > 0) expect(list.slice(0, at).every((x) => x.state === 'done' || x.state === 'skip')).toBe(true)
+  it.each(stages)('第 %i 步：前五件一件接一件，正在做的和总管自己接着做的对得上；后三件随时能做', (i) => {
+    const s = stateAt(i)
+    const list = plan(s)
+    const now = list.filter((x) => x.state === 'now')
+    expect(now).toHaveLength(i < 3 ? 1 : 0)
+    if (i) expect(now.map((x) => x.what)).toEqual({ test: ['补倒 U 型检验'], draft: ['用表 3 写新的一稿'] }[autoStep(s) as 'test'] ?? [])
+    expect(list.slice(5).every((x) => x.state === 'done' || x.note === '随时')).toBe(true)
     for (const x of list) expect(x.note, x.what).toBeTruthy()
   })
-  it('正在做的那件，和总管说的“轮到谁”对得上', () => {
-    expect(plan(stateAt(1)).find((x) => x.state === 'now')!.note).toBe('等甲批准，发给乙')
-    expect(plan(stateAt(3)).find((x) => x.state === 'now')!.note).toBe('等乙批准')
-    expect(plan(stateAt(4)).find((x) => x.state === 'now')!.note).toBe('等乙批准回传')
-    expect(plan(stateAt(6)).find((x) => x.state === 'now')!.who).toBe('pi')
-  })
-  it('意见一致就跳过选版本和改批注', () => {
-    const s = apply(stateAt(5), { type: 'approveDraft', as: 'yi' })
-    expect(plan(s).filter((x) => x.state === 'skip').map((x) => x.what)).toEqual(['在两版里选一版', '按批注改'])
-  })
-  it('锚点改了，计划停下', () => {
-    let s = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
-    s = apply(s, asks(s, 'pi').find((a) => a.urgent)!.options[1].run('')[0])
-    expect(plan(s).some((x) => x.state === 'now')).toBe(false)
+  it('锚点改了，计划照走', () => {
+    const s = apply(stateAt(1), { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' })
+    expect(plan(s)).toEqual(plan(stateAt(1)))
+    expect(autoStep(s)).toBe('test')
   })
 })
 
 describe('小组之间的消息和排队', () => {
-  it.each(stages)('第 %i 步：每个小组最多一趟在做，排着的都写明等什么', (i) => {
+  it.each(stages)('第 %i 步：每个小组同时最多 3 趟，排着的都写明等什么', (i) => {
     const s = stateAt(i)
     for (const b of BOT_IDS) {
       const q = queueOf(s, b)
-      expect(q.filter((x) => x.state === 'doing').length, b).toBeLessThanOrEqual(1)
+      expect(q.filter((x) => x.state === 'doing').length, b).toBeLessThanOrEqual(3)
       for (const x of q) expect(x.note, x.what).toBeTruthy()
       expect(new Set(q.map((x) => x.what)).size).toBe(q.length)
     }
-    for (const l of letters(s, 'pi')) expect(l.from !== l.to && l.at && l.order, l.id).toBeTruthy()
-    expect(new Set(letters(s, 'pi').map((l) => l.id)).size).toBe(letters(s, 'pi').length)
+    for (const l of letters(s)) expect(l.from !== l.to && l.at && l.order, l.id).toBeTruthy()
+    expect(new Set(letters(s).map((l) => l.id)).size).toBe(letters(s).length)
   })
-  it('正忙时来了新活就排队；要批准的先放着，不挡手上的', () => {
-    expect(queueOf(stateAt(3), 'stat').map((x) => [x.what, x.state])).toEqual([['稳健性检验', 'doing'], ['倒 U 型检验', 'hold']])
-    const s = apply(stateAt(3), { type: 'declineRun', as: 'yi', note: '明天再跑' })
-    expect(queueOf(s, 'stat')[0].state).toBe('doing')
-    expect(queueOf(s, 'stat')[1].note).toContain('先放着')
-    expect(queueOf(stateAt(9), 'stat')).toEqual([])
+  it('正忙时来了新活，同时做；没有一件在等谁点头', () => {
+    expect(queueOf(stateAt(1), 'stat').map((x) => [x.what, x.state])).toEqual([['稳健性检验', 'doing'], ['补倒 U 型检验', 'doing']])
+    for (const i of stages) for (const b of BOT_IDS) expect(JSON.stringify(queueOf(stateAt(i), b))).not.toMatch(/批准|点头/)
+    expect(queueOf(stateAt(7), 'stat')).toEqual([])
   })
   it('派活、问一句、告诉一声都有；派活和问一句有回音，告诉一声不用回', () => {
-    const list = letters(stateAt(9), 'pi')
+    const list = letters(stateAt(7))
     expect(new Set(list.map((l) => l.kind))).toEqual(new Set(['job', 'ask', 'tell']))
     for (const l of list) expect(!!l.reply, l.id).toBe(l.kind !== 'tell')
-    expect(list.filter((l) => l.kind === 'ask').map((l) => `${l.from}→${l.to}`).sort()).toEqual(['gate→check', 'write→stat'])
+    // 补检验是总管直接派给统计 Bot 的
+    expect(list.some((l) => l.kind === 'job' && l.from === 'main' && l.to === 'stat')).toBe(true)
   })
-  it('锚点改了：排着的全部停下，并告诉用到它的小组', () => {
-    let s = reduce(stateAt(1), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2015–2022 制造业', reason: '口径不同' })
-    s = apply(s, asks(s, 'pi').find((a) => a.urgent)!.options[1].run('')[0])
-    for (const b of ['stat', 'write', 'check'] as const) for (const x of queueOf(s, b)) expect(x.note).toContain('先停下')
-    expect(letters(s, 'jia').filter((l) => l.text.includes('先停下')).map((l) => l.to).sort()).toEqual(['stat', 'write'])
+  it('锚点改了：手上的接着做，告诉用到它的小组旧结果怎么标', () => {
+    const s = apply(stateAt(1), { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' })
+    for (const b of BOT_IDS) expect(queueOf(s, b)).toEqual(queueOf(stateAt(1), b))
+    expect(letters(s).filter((l) => l.text.includes(OLD)).map((l) => l.to).sort()).toEqual(['stat', 'write'])
   })
   it('问 Bot 手上有什么活，答的就是排队的内容', () => {
-    expect(answer('stat', '你手上有什么活？', stateAt(3), 'yi')).toContain('倒 U 型检验（等人点头')
+    expect(answer('stat', '你手上有什么活？', stateAt(1), 'yi')).toContain('补倒 U 型检验（正在做')
     expect(answer('gate', '你现在在忙什么', stateAt(1), 'pi')).toBe('手上没有活。')
   })
 })

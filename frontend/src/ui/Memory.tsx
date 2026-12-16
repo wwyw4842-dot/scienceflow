@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { asks } from '../domain/asks'
-import { BOTS, GRANTS, RIGHTS, spaced } from '../domain/bots'
-import { MEMBERS } from '../domain/copy'
+import { BOTS, RIGHTS, STOPS, spaced } from '../domain/bots'
 import { partyName } from '../domain/feed'
 import { allMemos, mayDrop, mayRestore, maySee, mayTeach, toRemember, whyNot, type Memo } from '../domain/memory'
-import type { BotId, GrantId, Role } from '../domain/types'
+import type { BotId, Role } from '../domain/types'
 import { useStore } from '../store'
-import { SmallAsk } from './AskCard'
 import { Icon } from './Icon'
 
 const who = (m: Memo, me: Role) => {
   const n = m.by === me ? '你' : spaced(partyName(m.by))
-  return { 锚点: `${n}定的锚点`, 原话: `${n}的原话`, 决定: `${n}的决定`, 结果: `${n}核对过的结果`, 手动加的: `${n}加的`, 批准的: `${n}批准的` }[m.from]
+  return { 锚点: `${n}定的锚点`, 原话: `${n}的原话`, 决定: `${n}的决定`, 结果: `${n}核对过的结果`, 手动加的: `${n}加的`, 'Bot 总结的': 'Bot 自己总结的' }[m.from]
 }
 
 /** memory.md：一条记一件事，新的在上面 */
@@ -32,7 +29,6 @@ export function MemoryList({ id }: { id: BotId }) {
   const own = all.filter((m) => !m.off && m.bot === id)
   const shared = all.filter((m) => !m.off && m.bot === 'all')
   const gone = all.filter((m) => m.off)
-  const wants = asks(s, role).filter((a) => a.from === id && a.id.startsWith('mem-'))
   const add = () => {
     const no = whyNot(s, role, id, toRemember(text) ?? text, role)
     if (no) return notify(no)
@@ -64,6 +60,7 @@ export function MemoryList({ id }: { id: BotId }) {
         ) : <p className="words">{m.text}</p>}
         <div className="memo-m">
           <span>{m.at}，{who(m, role)}{m.off && `。${m.off.why}`}</span>
+          {m.aside && !m.off && <span className="warn-t">{m.aside}</span>}
           {m.lock && <span className="memo-l" title={m.lock}><Icon name="lock" small /><span className="sr">{m.lock}</span></span>}
           {!editing && mayDrop(role, m) && <><button className="link" onClick={() => setEdit({ id: m.id, text: m.text })}>改</button><button className="link" onClick={() => { if (act({ type: 'memoDrop', as: role, id: m.id })) { notify('忘掉了，在下面能恢复'); setBack('-') } }}>忘掉</button></>}
           {mayRestore(role, m) && <button className="link" onClick={() => restore(m)}>恢复</button>}
@@ -73,7 +70,6 @@ export function MemoryList({ id }: { id: BotId }) {
   }
   return (
     <div className="memos" ref={box}>
-      {wants.map((a) => <SmallAsk key={a.id} ask={a} />)}
       {mayTeach(role, id) ? (
         <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add() }}>
           <input aria-label="加一条记忆" maxLength={80} placeholder="加一条，比如：表格都放到附录" value={text} onChange={(e) => setText(e.target.value)} />
@@ -91,27 +87,9 @@ export function MemoryList({ id }: { id: BotId }) {
   )
 }
 
-/** permissions.md：什么自己做，什么要先问，给过哪些长期许可 */
+/** permissions.md：什么自己做，什么先问一句，什么不做 */
 export function Permissions({ id }: { id: BotId }) {
-  const { s, role, act, notify } = useStore()
   const r = RIGHTS[id]
-  const can = (Object.keys(GRANTS) as GrantId[]).filter((g) => GRANTS[g].bot === id)
-  const given = can.filter((g) => s.grants[g])
-  return (
-    <div className="md">
-      <h2>自己就能做</h2>
-      <ul>{r.free.map((x) => <li key={x}>{x}</li>)}</ul>
-      <h2>做之前要批准</h2>
-      {r.ask.length ? <ul>{r.ask.map((x) => <li key={x.what}>{x.what}，要<b>{x.who}</b>批准</li>)}</ul> : <p>没有。它只检查，不动别人的东西。</p>}
-      <h2>不能做</h2>
-      <ul>{r.never.map((x) => <li key={x}>{x}</li>)}</ul>
-      <h2>给过的长期许可</h2>
-      {given.length === 0 && <p className="mut">还没有。</p>}
-      {given.map((g) => (
-        <div key={g} className="grant"><span>{GRANTS[g].text}<em>{MEMBERS[s.grants[g]!.by].name}，{s.grants[g]!.at} 给的</em></span>
-          {(role === GRANTS[g].by || role === 'pi') && <button className="btn sec" onClick={() => act({ type: 'revoke', as: role, id: g }) && notify('收回了，以后会先问')}>收回</button>}
-        </div>
-      ))}
-    </div>
-  )
+  const list = (title: string, x: string[]) => <><h2>{title}</h2><ul>{x.map((t) => <li key={t}>{t}</li>)}</ul></>
+  return <div className="md">{list('自己就能做', r.free)}{list('先问你一句', STOPS)}{list('不能做', r.never)}</div>
 }
