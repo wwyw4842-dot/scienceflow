@@ -12,7 +12,8 @@ import { BotFace } from './ui/Face'
 import { Shell } from './ui/Shell'
 
 export function App() {
-  const { role, signedIn, route, mine, known } = useStore()
+  const { role, signedIn, route, mine, known, team } = useStore()
+  if (!team) return null
   if (!signedIn) return <SignIn />
   switch (route.page) {
     case 'bot': {

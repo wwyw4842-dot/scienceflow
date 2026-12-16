@@ -6,6 +6,8 @@ Codex 是写代码用的，默认能跑命令、读写文件、上网、派子 A
 import contextlib
 import json
 import os
+import signal
+import subprocess
 from pathlib import Path
 
 MODE = "read-only"
@@ -66,6 +68,21 @@ def config(model: str | None = None, plugins: dict[str, bool] | None = None) -> 
     }
 
 
+def some(*names: str) -> dict[str, str]:
+    """只挑这几个环境变量往下传。Windows 上少了后面那几个，程序起不来"""
+    system = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if os.name == "nt" else ()
+    return {k: os.environ[k] for k in ("PATH", *names, *system) if os.environ.get(k)}
+
+
+def kill(pid: int) -> None:
+    """停掉它，连同它起的别的程序。开的时候要写 start_new_session=True"""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGKILL)
+
+
 def base(codex_home: Path) -> dict[str, str]:
     """起 Codex、跑它的命令都用这几个。只给用得到的，后端自己的密钥不往下传。
 
@@ -73,7 +90,9 @@ def base(codex_home: Path) -> dict[str, str]:
     """
     own = codex_home.parent / "home"
     own.mkdir(parents=True, exist_ok=True, mode=0o700)
-    keep = {k: os.environ[k] for k in ("PATH", "HTTPS_PROXY", "NO_PROXY", "CODEX_PATH") if os.environ.get(k)}
+    keep = some("HTTPS_PROXY", "NO_PROXY", "CODEX_PATH")
+    if os.name == "nt":
+        keep |= {"USERPROFILE": str(own), "APPDATA": str(own / "AppData/Roaming"), "LOCALAPPDATA": str(own / "AppData/Local")}
     # 下载过的适配器还放在原来的地方，不用再下一遍
     return {**keep, "HOME": str(own), "CODEX_HOME": str(codex_home), "npm_config_cache": os.environ.get("npm_config_cache") or str(Path.home() / ".npm")}
 

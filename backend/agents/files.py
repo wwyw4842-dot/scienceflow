@@ -52,7 +52,7 @@ class Files:
 
     def at(self, id: str) -> Path | None:
         row = next((x for x in self.all() if x["id"] == id), None) if ID.fullmatch(id) else None
-        file = self.path / id / row["name"] if row else None
+        file = self.path / id / clean(row["name"]) if row else None      # 名字可能是别的电脑传来的
         return file if file and file.is_file() else None
 
     def new(self) -> Path:

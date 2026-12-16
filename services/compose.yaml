@@ -1,0 +1,58 @@
+x-service: &service
+  build: .
+  image: scienceflow-server:local
+  healthcheck:
+    test: ["CMD", "python", "-c", "import os,urllib.request,json; assert json.load(urllib.request.urlopen('http://127.0.0.1:'+os.environ['PORT']+'/health',timeout=4))['ok']"]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+
+services:
+  auth:
+    <<: *service
+    command: ["services.${SF_AUTH_MODULE:-auth_fake}.main:app", "--port", "8801"]
+    environment:
+      PORT: "8801"
+      SF_FAKE_PASSWORD: "${SF_FAKE_PASSWORD:-}"
+    volumes: [auth:/data]
+  vault:
+    <<: *service
+    command: ["services.vault.main:app", "--port", "8802"]
+    environment:
+      PORT: "8802"
+      SF_AUTH_URL: http://auth:8801
+      SF_VAULT_KEY:
+    volumes: [vault:/data]
+  files:
+    <<: *service
+    command: ["services.files.main:app", "--port", "8803"]
+    environment:
+      PORT: "8803"
+      SF_AUTH_URL: http://auth:8801
+      SF_MAX_FILE_MB: "${SF_MAX_FILE_MB:-200}"
+    volumes: [files:/data]
+  relay:
+    <<: *service
+    command: ["services.relay.main:app", "--port", "8804"]
+    environment:
+      PORT: "8804"
+      SF_AUTH_URL: http://auth:8801
+    volumes: [relay:/data]
+  gateway:
+    <<: *service
+    command: ["services.gateway.main:app", "--port", "8800"]
+    ports: ["127.0.0.1:${SF_PORT:-8800}:8800"]
+    environment:
+      PORT: "8800"
+      SF_AUTH_URL: http://auth:8801
+      SF_VAULT_URL: http://vault:8802
+      SF_FILES_URL: http://files:8803
+      SF_RELAY_URL: http://relay:8804
+    volumes: [packages:/packages]
+
+volumes:
+  auth:
+  vault:
+  files:
+  relay:
+  packages:

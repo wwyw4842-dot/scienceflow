@@ -48,7 +48,7 @@ export type Action =
   | { type: 'startTask'; as: Role; id: string; run?: string }
   | { type: 'finishTask'; as: Role; id: string }
   /** reply 空着：接了 Codex，回话在那趟活里。after、run、paras：见 Message */
-  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string; after?: number; thread?: string; at?: string; run?: string; paras?: string[] }
+  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string; after?: number; thread?: string; at?: string; run?: string; paras?: string[]; /** 只记这句话，里面要记住的、想法另外记。见 sync.ts */ plain?: boolean }
   | { type: 'chatName'; as: Role; bot: BotId; id: string; name: string }
   | { type: 'chatDrop'; as: Role; bot: BotId; id: string; t: number }
   /** 人在写作台上改一段 */
@@ -512,9 +512,9 @@ export function reduce(prev: AppState, a: Action): AppState {
     }
     case 'chat': {
       if (!a.text.trim()) return prev
-      const keep = toRemember(a.text)
+      const keep = !a.plain && toRemember(a.text)
       if (keep && mayTeach(a.as, a.bot)) applyMemo(s, { type: 'memoAdd', as: a.as, bot: a.bot, text: keep })
-      const idea = toIdea(a.text)
+      const idea = !a.plain && toIdea(a.text)
       if (idea && (a.bot === 'main' || a.bot === homeOf(a.as)) && !ideaWhyNot(s, a.as, idea)) applyIdea(s, { type: 'ideaAdd', as: a.as, text: idea })
       const more = { at: a.at ?? s.now, after: a.after, ...(a.thread && { thread: a.thread }) }
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, ...more, ...(a.run && { run: a.run, paras: a.paras }) })

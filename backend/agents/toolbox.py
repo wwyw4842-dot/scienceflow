@@ -15,7 +15,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import threading
 import unicodedata
 from datetime import datetime, timezone
@@ -389,7 +388,7 @@ async def _codex(*args: str) -> dict:
     try:
         out, err = await asyncio.wait_for(p.communicate(), 120)
     except BaseException as e:
-        os.killpg(p.pid, signal.SIGKILL)
+        lock.kill(p.pid)
         await p.wait()
         if isinstance(e, TimeoutError):
             raise Refused("等了两分钟还没装好，停了") from e

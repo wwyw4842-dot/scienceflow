@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import signal
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -165,8 +164,7 @@ class Desk:
         """没登完又点一次，或者要关了"""
         p, self._login = self._login, None
         if p and p.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+            lock.kill(p.pid)
             await p.wait()
 
     # ---------- 说话、派活 ----------

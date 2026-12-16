@@ -38,7 +38,7 @@ class Draft:
             if not isinstance(x, dict) or not isinstance(n := x.get("n"), int) or isinstance(n, bool) or n < 1 or n in seen or not isinstance(x.get("text"), str):
                 raise ValueError("draft 里每段要有不重复的 n 和 text")
             seen.add(n)
-            got.append({"n": n, "part": str(x.get("part") or "").strip() or DRAFT, "text": x["text"]})
+            got.append({"n": n, "part": str(x.get("part") or "").strip() or DRAFT, "text": x["text"], **({"id": x["id"][:80]} if isinstance(x.get("id"), str) else {})})
         long = [str(x["n"]) for x in got[:ROWS] if len(x["text"]) > LONG]
         cut = "；".join([*([f"稿子太长，只带了前 {ROWS} 段，一共 {len(got)} 段"] if len(got) > ROWS else []),
                         *([f"第 {'、'.join(long)} 段太长，只带了前 {LONG} 字"] if long else [])])

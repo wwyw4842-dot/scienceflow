@@ -7,12 +7,18 @@
 先装好 [Python](https://www.python.org/downloads/) 3.11 以上和 [Node](https://nodejs.org/) 22 以上，把仓库下载下来，然后：
 
 - Mac：双击 `启动.command`
-- Windows：双击 `启动.bat`（还没在 Windows 上试过）
+- Windows：双击 `启动.bat`
 - 或者运行 `python3 start.py`
 
 第一次会自动下载要用的东西，要联网，几分钟；以后直接打开。页面开在 <http://127.0.0.1:8766>。点右上角的账号，用 ChatGPT 登录，或者填自己的 API key，Bot 就能真的干活。在输入框下面选一个文件夹，它就在那里面干活。
 
 不登录也能看录好的演示。
+
+## 三个人一起用
+
+一个人开服务器：`python3 server.py`，在 <http://127.0.0.1:8800> 能下载 Mac 版和 Windows 版（先运行 `python3 packaging/build.py` 打包）。每个人在自己电脑上打开 ScienceFlow，点“登录课题组服务器”。稿子、文件、任务、进度会自动同步；跟自己 Bot 说的话只在自己电脑上。
+
+现在的登录是假的，只能自己试用。怎么搭、什么时候能放到公网，见[分布式架构](docs/ScienceFlow_分布式架构.md)。
 
 ## 分支与协作结构
 
@@ -29,6 +35,8 @@
 - `REVIEW.md`：合入 `main` 前的异构独立审查规范
 - `TEST_PLAN.md`：分层测试清单（上半区日常自动测试，下半区按需人工验收）
 - `start.py`：一步启动。`codex/`：Codex 和桥的源码，别人写的，不改，见 [codex/README.md](codex/README.md)
+- `server.py`、`services/`：课题组服务器，五个小服务，接口见 [services/README.md](services/README.md)。`backend/team/` 是电脑这头
+- `packaging/`：打 Mac 和 Windows 的安装包
 - `orca.yaml`：Orca worktree 初始化配置
 - `.github/workflows/pr-gate.yml`：基础仓库卫生、密钥防泄漏与单元测试检查
 
@@ -56,5 +64,6 @@ cd frontend && npm ci && npm run dev
 ## 本地验证
 
 ```bash
+python3 -m pip install -r backend/agents/requirements.txt -r services/requirements.txt
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```

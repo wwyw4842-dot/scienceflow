@@ -65,12 +65,23 @@ def every() -> list[str]:
     return [k for k in {current(), *(_saved(x.name).get("key") for x in (lock.home().parent / "people").glob("*"))} if k]
 
 
+def give(who: str, key: str | None) -> None:
+    """张老师从课题组服务器发来的。自己填过的不盖掉；收走时也只删发来的"""
+    got = _saved(who)
+    if got and not got.get("team"):
+        return
+    if key and key != got.get("key"):
+        lock.write(_file(who), json.dumps({"key": key, "at": datetime.now(timezone.utc).isoformat(), "team": True}))
+    elif not key and got:
+        drop(who)
+
+
 def status(who: str) -> dict:
     """给前端看的。不含 key 本身"""
     if env := os.environ.get("CODEX_API_KEY"):
         return {"set": True, "tail": env[-4:], "env": True}
     if got := _saved(who):
-        return {"set": True, "tail": got["key"][-4:], "at": got.get("at"), "env": False}
+        return {"set": True, "tail": got["key"][-4:], "at": got.get("at"), "env": False, **({"team": True} if got.get("team") else {})}
     return {"set": False, "env": False}
 
 

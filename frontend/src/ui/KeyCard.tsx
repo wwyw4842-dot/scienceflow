@@ -3,7 +3,7 @@ import type { Role } from '../domain/types'
 import { useStore } from '../store'
 
 /** 后端给的。永远只有最后四位，拿不到整个 key */
-interface Status { set: boolean; tail?: string; at?: string; env?: boolean; checked?: boolean }
+interface Status { set: boolean; tail?: string; at?: string; env?: boolean; checked?: boolean; /** 张老师从服务器发来的 */ team?: boolean }
 type Got = Status | { error: string } | 'off'
 
 /** 后端没开，或者答的不是我们要的，都算没开 */
@@ -52,6 +52,7 @@ export function KeyCard() {
         <i className={now.set ? 'dot g' : 'dot x'} />
         <b>{now.set ? `已填，最后四位 ${now.tail}` : '还没填'}</b>
         {now.env && <span className="mut">来自环境变量</span>}
+        {now.team && <span className="mut">张老师发的</span>}
         {now.at && <time>{new Date(now.at).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}</time>}
         {now.set && !now.env && !change && !sure && <span className="key-ops"><button className="btn sec" onClick={() => setChange(true)}>换一个</button><button className="btn sec" onClick={() => setSure(true)}>删掉</button></span>}
         {sure && <span className="key-ops"><button className="btn sec" disabled={busy} onClick={() => void send('DELETE', () => '删掉了')}>确定删掉</button><button className="btn sec" autoFocus onClick={() => setSure(false)}>不删</button></span>}

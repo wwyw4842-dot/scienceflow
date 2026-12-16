@@ -26,6 +26,8 @@ from starlette.staticfiles import StaticFiles
 from ..tools import Refused, Tools
 from ..tools.catalog import BOTS, OWNER, PEOPLE
 from ..tools.paper import Draft
+from ..team import Link
+from ..team import web as team
 from . import keys, lock
 from .crew import Failed
 from .desk import Desk
@@ -63,6 +65,9 @@ def _who(r: Request) -> str:
     who = r.query_params.getlist("as")
     if len(who) != 1 or who[0] not in PEOPLE:
         raise _No(403, "不认识你是谁")
+    link = getattr(r.app.state, "link", None)
+    if link and (mine := link.who) and who[0] != mine:
+        raise _No(403, f"这台电脑上登录的是{PEOPLE[mine]}")
     return who[0]
 
 
@@ -179,6 +184,8 @@ async def steer(r: Request) -> Response:
     who, b = _who(r), await _body(r, run=str, n=int, how=str)
     desk: Desk = r.app.state.desk
     seen = desk.log.of(b["run"], who)
+    if not re.match(r"r\d", b["run"]):
+        raise _No(409, "这趟活在别人的电脑上，这里停不了，也插不上话")
     start = next((e.data for e in seen if e.kind == "start"), None)
     if not start:
         raise _No(404, "没有这趟活")
@@ -287,7 +294,8 @@ async def drop_file(r: Request) -> Response:
 async def file(r: Request) -> Response:
     """一份资料的内容。大家都能看。里面要是有网页脚本，不让它跑"""
     _local(r)
-    if not (at := r.app.state.desk.files.at(r.path_params["id"])):
+    id, link = r.path_params["id"], getattr(r.app.state, "link", None)
+    if not (at := await link.need(id) if link else r.app.state.desk.files.at(id)):
         raise _No(404, "没有这个文件")
     return FileResponse(at, filename=at.name, headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "private, max-age=31536000, immutable"})
 
@@ -345,8 +353,13 @@ def _desk() -> Desk:
 
 @asynccontextmanager
 async def _life(app: Starlette):
-    async with _desk() as app.state.desk:
-        yield
+    async with _desk() as desk:
+        app.state.desk, app.state.link = desk, Link(desk.log, desk.files)
+        await app.state.link.start()
+        try:
+            yield
+        finally:
+            await app.state.link.stop()
 
 
 app = Starlette(lifespan=_life, exception_handlers={_No: _no}, routes=[
@@ -354,6 +367,7 @@ app = Starlette(lifespan=_life, exception_handlers={_No: _no}, routes=[
     Route("/api/bots", bots, methods=["GET", "POST"]), Route("/api/events", events), Route("/api/library", library), Route("/api/key", key, methods=["GET", "PUT", "DELETE"]),
     *(Route(f"/api/{path}", do, methods=["POST"]) for path, do in (
         ("login", login), ("files/drop", drop_file), ("say", say), ("chat", chat), ("steer", steer), ("thread/drop", drop_thread), ("bots/set", change_bot), ("bots/drop", change_bot), ("library/switch", switch), ("library/allow", allow))),
+    *team.routes(_local, _who, _body, _opt, _No),
     # 打包好的页面。没打包过，就只有上面这些接口
     *([Mount("/", StaticFiles(directory=WEB, html=True))] if WEB.is_dir() else [])])
 

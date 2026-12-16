@@ -25,7 +25,7 @@ export const RESULT = '结果解读'
 export interface Reel { show: Show; events: Ev[] }
 
 type Op = { key: number[] } & (
-  | { t: 'para'; e: Ev; root: string; bot: BotId; ids: string[] }
+  | { t: 'para'; e: Ev; root: string; bot: Party; ids: string[] }
   | { t: 'draft'; d: Draft }
   | { t: 'pen'; i: number }
 )
@@ -58,18 +58,28 @@ export function relink(text: string, old: Seg[]): Seg[] {
 
 const CLAIM = { backlink: '有数字找不到出处', claim: '橙色这句还没有检验', unit: '没取对数的变量，读成了百分比' }
 
-export function paperOf(s: AppState, me: Role, events: Ev[], reels: Reel[] = []): Part[] {
+/** open：连了课题组服务器，稿子全组都看得到，对话还是各人的 */
+/** 连了服务器，自己刚写、刚改，服务器还没排好的，先放在最后 */
+export const LATE = 1e9
+export function paperOf(s: AppState, me: Role, events: Ev[], reels: Reel[] = [], open = false): Part[] {
   const ops: Op[] = []
   const take = (list: Ev[], ids: (run: string) => string[], key: (e: Ev, i: number) => number[], since = 0) => {
     const bots = new Map<string, BotId>()
+    const told = new Map<string, string[]>()
     list.forEach((e, i) => {
-      if (e.kind === 'start' && Date.parse(e.at) >= since) bots.set(e.run, e.data.bot as BotId)
-      const bot = bots.get(e.run)
+      if (e.kind === 'start' && Date.parse(e.at) >= since) {
+        bots.set(e.run, e.data.bot as BotId)
+        if (Array.isArray(e.data.ids)) told.set(e.run, e.data.ids as string[])
+      }
+      // 别人私下让 Bot 写的：只有写出来的段落，没有那趟活。是他自己建的 Bot，就算他写的
+      const bot = bots.get(e.run) ?? (e.data.from ? ((e.data.bot || e.data.from) as Party) : undefined)
       const root = e.run.split('/')[0]
-      if (e.kind === 'para' && bot) ops.push({ t: 'para', e, root, bot, ids: ids(root), key: key(e, i) })
+      if (e.kind === 'para' && bot) ops.push({ t: 'para', e, root, bot, ids: told.get(root) ?? (Array.isArray(e.data.ids) ? (e.data.ids as string[]) : ids(root)), key: key(e, i) })
     })
   }
-  take(events, (run) => s.messages.find((m) => m.run === run)?.paras ?? [], (e) => [e.seq], s.epoch)
+  // 连了服务器，自己写的按服务器排的先后算，不按写出来的时候，不然两个人同时改一段，各看各的
+  const placed = new Map(open ? events.flatMap((e) => (e.kind === 'placed' ? [[Number(e.data.seq), e.seq]] : [])) : [])
+  take(events, (run) => s.messages.find((m) => m.run === run)?.paras ?? [], (e) => [!open || e.data.from ? e.seq : placed.get(e.seq) ?? e.seq + LATE], s.epoch)
   for (const { show, events: list } of reels) if (show.by === me) take(list, () => show.paras, (_, i) => [show.after + 0.5, orderOf(show.id), i])
   // 记进故事线的那份是照写作台抄的，不重复放
   for (const d of s.drafts) if (d.cause !== 'codex') ops.push({ t: 'draft', d, key: [(d.after ?? 0) + 0.5, orderOf(s.trace.find((e) => e.draft === d.id)!.id)] })
@@ -130,8 +140,8 @@ export function paperOf(s: AppState, me: Role, events: Ev[], reels: Reel[] = [])
     const p = (set ?? after)?.p ?? partOf(typeof e.data.part === 'string' && e.data.part.trim() ? e.data.part.trim() : LOOSE)
     // 同一趟活里写的几段，算一稿
     let v = top(p)
-    if (v?.run !== root) v = add(p, { id: `${root}@${e.seq}`, name: next(p), at: '', by: bot, run: root, paras: [...(v?.paras ?? [])] })
-    const only = e.to ? me : undefined
+    if (v?.run !== root) v = add(p, { id: `${root}@${parts.flatMap((x) => x.versions).filter((x) => x.run === root).length}`, name: next(p), at: '', by: bot, run: root, paras: [...(v?.paras ?? [])] })
+    const only = e.to && !open ? me : undefined
     Object.assign(v, { at: when(e.at), only: v.only ?? only })
     const para: Para = { id: set ? slotOf(n) : `${root}:${n}`, segs: (e.data.segs as Seg[]) ?? [], by: bot, op: `${e.run}#${e.seq}`, t: Date.parse(e.at), warn, only }
     if (set) v.paras[set.i] = para
@@ -159,9 +169,10 @@ export function asideOf(s: AppState, v: Version, x: Para): string {
 }
 
 /** 说话时带给后端的稿子：从上往下排好段号。ids 记住每个段号是哪一段 */
-export function carry(parts: Part[]): { draft: { n: number; text: string; part: string }[]; ids: string[] } {
-  const all = parts.flatMap((p) => nowOf(p).paras.map((x) => ({ id: x.id, text: plainText(x.segs), part: p.name })))
-  return { draft: all.map(({ text, part }, i) => ({ n: i + 1, text, part })), ids: all.map((x) => x.id) }
+export function carry(parts: Part[], shared = false): { draft: { n: number; text: string; part: string; id: string }[]; ids: string[] } {
+  // shared：这趟活大家都看得到，只有自己看得到的段落不带
+  const all = parts.flatMap((p) => nowOf(p).paras.filter((x) => !shared || !x.only).map((x) => ({ id: x.id, text: plainText(x.segs), part: p.name })))
+  return { draft: all.map((x, i) => ({ n: i + 1, ...x })), ids: all.map((x) => x.id) }
 }
 
 const HAN = '一二三四五六七八九十'
