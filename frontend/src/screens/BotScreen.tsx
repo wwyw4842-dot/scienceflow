@@ -5,12 +5,12 @@ import { BOTS, jobOf, spaced } from '../domain/bots'
 import { plainText } from '../domain/checks'
 import { MEMBERS } from '../domain/copy'
 import { partyName } from '../domain/feed'
-import { homeOf, toIdea } from '../domain/ideas'
+import { homeOf, toIdea, whoSees } from '../domain/ideas'
 import { toRemember } from '../domain/memory'
 import { plan } from '../domain/plan'
 import { digest, orderOf, runsFor, type Output, type Run } from '../domain/runs'
 import { changedAnchor, currentDraft, nextStep } from '../domain/state'
-import type { AppState, BotId, Party, Role, Slot } from '../domain/types'
+import type { AppState, BotId, IdeaView, Party, Role, Slot } from '../domain/types'
 import { detectAnchorConflict, detectAnchorWish, detectSlots } from '../replay/fakeAi'
 import { useStore } from '../store'
 import { AskCard, SmallAsk, useOption } from '../ui/AskCard'
@@ -86,7 +86,7 @@ export function BotScreen({ id }: { id: BotId }) {
         <>
           <div className="log" ref={log}>
             <div className="log-in">
-              <Said by={id}>{main ? intro(role, turn?.role === role) : hello(id, role, lines.length > 0)}</Said>
+              <Said by={id}>{main ? intro(role, turn?.role === role) : hello(id, role, lines.length > 0, s.ideaView)}</Said>
               {main && role === 'pi' && <Digest />}
               {lines.map((l) => <LineView key={l.id} l={l} main={main} me={role} asked={ask?.show} fold={l.id !== lastOut} fresh={l.id === lines.at(-2)?.id && l.id.startsWith('m')} />)}
               {job && <div className="typing" role="status"><span className="spin sm" />{job.title}</div>}
@@ -115,9 +115,9 @@ const WHERE: Record<string, BotId> = { say: 'write', rewrite: 'write', 'apply-no
 const intro = (role: Role, turn: boolean) =>
   role === 'jia' ? '你现在是甲，负责写论文。你说想法，我安排别的 Bot 去做，做完告诉你。轮到乙或张老师时，我会请你切过去。'
     : `你现在是${MEMBERS[role].name}。${turn ? '有一件事要你决定，在下面。' : '需要你决定的事，我会放在这里，点选项就行。'}也可以问我进度和结果。`
-const hello = (id: BotId, role: Role, any: boolean) => {
+const hello = (id: BotId, role: Role, any: boolean, view: IdeaView) => {
   const o = BOTS[id].owner
-  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? '你跟我说的话、你的想法，只有你看得到。' : ''}${any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`}`
+  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? `你跟我说的话只有你看得到。你现在写的想法，${whoSees(view, role)}` : ''}${any ? '下面是我做过的事，点开能看到每一步。' : '我还没有做过事，做了会列在这里。'}`}`
 }
 
 /** 总管排的先后：谁在做，谁在等，等什么 */
@@ -213,6 +213,7 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
           ))}
         </div>
       )}
+      {(id === 'main' || id === homeOf(role)) && toIdea(text) && <p className={s.ideaView === 'self' ? 'mut' : 'warn-t'} role="status">这条想法{s.ideaView === 'all' ? '' : '，'}{whoSees(s.ideaView, role)}</p>}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。发出去以后，我会先问张老师，锚点不变。</p>}
       {unsure && <div className="unsure" role="status">这句是写作要求，还是在问我？<button type="button" className="btn sec" onClick={say}>写作要求，记下来</button><button type="button" className="btn sec" onClick={chat}>只是问一句</button></div>}
       {propose && <div className="comp-opt"><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></div>}

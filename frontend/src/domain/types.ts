@@ -162,13 +162,17 @@ export interface Message {
   nodeId?: string
 }
 
-/** 想法。没有 open 就还没公开，只有本人看得到 */
+/** 新写的想法给谁看，由张老师定：只有本人、本人和张老师、大家 */
+export type IdeaView = 'self' | 'pi' | 'all'
+/** 想法。没有 open 就还没公开 */
 export interface Idea {
   id: string
   by: Role
   /** 原话，记下以后谁都不能改 */
   text: string
   at: string
+  /** 写下时张老师设的是“本人和张老师”。写下以后不再变 */
+  pi?: boolean
   open?: { at: string; seq: number }
   /** 没公开就不想要了 */
   dropped?: boolean
@@ -207,6 +211,7 @@ export interface AppState {
   trace: TraceEvent[]
   messages: Message[]
   ideas: Idea[]
+  ideaView: IdeaView
   /** 人手动加的、批准 Bot 记的记忆。其余的从原话、决定和结果推导 */
   memos: { id: string; bot: BotId; text: string; by: Role; at: string; from: '手动加的' | '批准的' }[]
   /** 停用的记忆，不删除 */

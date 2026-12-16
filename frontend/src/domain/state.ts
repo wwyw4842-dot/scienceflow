@@ -16,7 +16,7 @@ import type {
   Anchor, AppState, ArtifactId, BotId, Card, Draft, GrantId, Role, Seg, Slot, SnippetId, StepNode, Strength, TraceEvent,
 } from './types'
 
-export const SCHEMA = 10
+export const SCHEMA = 11
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -120,6 +120,7 @@ export function initialState(): AppState {
     ideas: [
       { id: 'i1', by: 'jia', text: '数字经济可能是通过缓解融资约束，才带动了绿色创新', at: '周一 10:20', open: { at: '周一 10:40', seq: 2.6 }, nodeId: 'idea', replies: [{ by: 'yi', kind: 'add', text: '融资约束可以先用利息支出占比来衡量。', at: '周一 11:02', seq: 2.7 }] },
     ],
+    ideaView: 'self',
     memos: [],
     memoOff: {},
     memoAsk: {},

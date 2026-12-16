@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { answer } from '../src/domain/answer'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
-import { homeOf, ideasFor, toIdea } from '../src/domain/ideas'
+import { homeOf, ideasFor, toIdea, whoSees } from '../src/domain/ideas'
 import { allMemos, maySee } from '../src/domain/memory'
 import { plan } from '../src/domain/plan'
 import { runsFor } from '../src/domain/runs'
@@ -101,6 +101,63 @@ describe('公开以后大家都知道', () => {
     expect(reduce(s, { type: 'ideaTry', as: 'pi', id })).toBe(s)
     // 还没有结果，改锚点时不算作废的
     expect(usesAnchors(s).some((x) => x.id === nodeId)).toBe(false)
+  })
+})
+
+describe('新想法给谁看，张老师有开关', () => {
+  const set = (s: AppState, view: 'self' | 'pi' | 'all') => apply(s, { type: 'ideaView', as: 'pi', view })
+  it('默认只有本人；只有张老师能改；改了甲和乙都收到通知，也留在过程追溯里', () => {
+    const s0 = initialState()
+    expect(s0.ideaView).toBe('self')
+    for (const as of ['jia', 'yi'] as Role[]) expect(reduce(s0, { type: 'ideaView', as, view: 'all' })).toBe(s0)
+    const s = set(s0, 'pi')
+    for (const r of ['jia', 'yi'] as Role[]) {
+      expect(threads(s, r).find((t) => t.key === 'pi')!.last!.text).toContain('以后新写的想法，本人和张老师看得到。之前写的不变')
+      expect(unreadTotal(s, r)).toBe(unreadTotal(s0, r) + 1)
+    }
+    expect(s.trace.at(-1)).toMatchObject({ by: 'pi', title: '改了新想法给谁看' })
+    expect(reduce(s, { type: 'ideaView', as: 'pi', view: 'pi' })).toBe(s)
+  })
+  it('之前写的不会被翻出来：改成哪一档，旧的私密想法张老师都看不到', () => {
+    for (const v of ['pi', 'all'] as const) {
+      const s = set(noted(), v)
+      for (const r of ['pi', 'yi'] as Role[]) expect(view(s, r), `${v} ${r}`).not.toContain('政府补贴')
+    }
+  })
+  it('“本人和张老师”：新写的张老师看得到，乙看不到；张老师不能替人公开；改回去也不影响已经说好的', () => {
+    let s = apply(set(initialState(), 'pi'), { type: 'ideaAdd', as: 'jia', text: WORDS })
+    expect(view(s, 'pi')).toContain('政府补贴')
+    expect(view(s, 'yi')).not.toContain('政府补贴')
+    expect(reduce(s, { type: 'ideaShare', as: 'pi', id: last(s).id })).toBe(s)
+    expect(reduce(s, { type: 'ideaTry', as: 'pi', id: last(s).id })).toBe(s)
+    s = apply(set(s, 'self'), { type: 'ideaAdd', as: 'jia', text: '第二个，先自己留着' })
+    expect(view(s, 'pi')).toContain('政府补贴')
+    expect(view(s, 'pi')).not.toContain('先自己留着')
+    // 不要了的，张老师也不再看到
+    const id = s.ideas.at(-2)!.id
+    expect(view(apply(s, { type: 'ideaDrop', as: 'jia', id }), 'pi')).not.toContain('政府补贴')
+  })
+  it('张老师自己的想法，选“本人和张老师”时仍只有自己看得到', () => {
+    const s = apply(set(initialState(), 'pi'), { type: 'ideaAdd', as: 'pi', text: WORDS })
+    for (const r of ['jia', 'yi'] as Role[]) expect(view(s, r)).not.toContain('政府补贴')
+  })
+  it('“大家”：记下就公开，另外两个人各收到一条，地图多一步', () => {
+    const s = apply(set(initialState(), 'all'), { type: 'ideaAdd', as: 'yi', text: WORDS })
+    expect(last(s).open).toBeTruthy()
+    for (const r of ['pi', 'jia'] as Role[]) expect(threads(s, r).find((t) => t.key === 'yi')!.last!.kind).toBe('idea')
+    expect(s.nodes.at(-1)!.idea).toBe(last(s).id)
+  })
+  it('写之前和记下以后，说的都是现在真的谁看得到', () => {
+    expect(whoSees('self', 'jia')).toBe('只有你看得到，张老师也看不到。')
+    expect(whoSees('pi', 'jia')).toContain('张老师也看得到，乙看不到')
+    expect(whoSees('pi', 'pi')).toContain('只有你看得到')
+    expect(whoSees('all', 'yi')).toContain('收不回来')
+    expect(answer('main', `我有个想法：${WORDS.slice(0, -1)}`, set(initialState(), 'pi'), 'jia')).toContain('你和张老师看得到')
+    expect(answer('main', `我有个想法：${WORDS.slice(0, -1)}`, set(initialState(), 'all'), 'jia')).toContain('已经告诉大家')
+  })
+  it('开关只管想法：私下的聊天和教 Bot 记的，选哪一档张老师都看不到', () => {
+    const s = apply(set(initialState(), 'all'), { type: 'memoAdd', as: 'jia', bot: 'write', text: '张老师不喜欢长句' }, { type: 'chat', as: 'jia', bot: 'write', text: '这段是不是写得很差', reply: 'x' })
+    for (const w of ['不喜欢长句', '写得很差']) expect(view(s, 'pi')).not.toContain(w)
   })
 })
 

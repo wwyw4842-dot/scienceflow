@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { MEMBERS } from '../domain/copy'
-import { REPLY, ideaOf, ideaWhyNot, toIdea } from '../domain/ideas'
-import type { Idea } from '../domain/types'
+import { REPLY, VIEW, ideaOf, ideaWhyNot, ideasFor, toIdea, whoSees } from '../domain/ideas'
+import type { Idea, IdeaView } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from './Icon'
 import { Avatar } from './bits'
@@ -40,7 +40,20 @@ export function IdeaReplies({ i }: { i: Idea }) {
   return <ul className="idea-l">{i.replies.map((r) => <li key={r.seq}><Avatar who={r.by} size="sm" /><span><b>{r.by === role ? '你' : MEMBERS[r.by].name}{r.kind === 'like' ? '支持' : `${REPLY[r.kind]}：`}</b>{r.text}</span><time>{r.at}</time></li>)}</ul>
 }
 
-/** 自己 Bot 里的“想法”页。没公开的只有自己看得到 */
+/** 张老师定：以后新写的想法给谁看。之前写的不变，改了会通知甲和乙 */
+function ViewSwitch() {
+  const { s, act, notify } = useStore()
+  const set = (view: IdeaView) => { if (view !== s.ideaView && act({ type: 'ideaView', as: 'pi', view })) notify('改好了，已经告诉甲和乙') }
+  return (
+    <div className="view-s">
+      <b id="view-l">新写的想法给谁看</b>
+      <div className="seg" role="group" aria-labelledby="view-l">{(Object.keys(VIEW) as IdeaView[]).map((v) => <button key={v} className={s.ideaView === v ? 'on' : ''} aria-pressed={s.ideaView === v} onClick={() => set(v)}>{VIEW[v].replace(/都?看得到$/, '')}</button>)}</div>
+      <p className="mut">只管以后新写的。已经写下的，照当时说好的来。改了会马上通知甲和乙。</p>
+    </div>
+  )
+}
+
+/** 自己 Bot 里的“想法”页 */
 export function Ideas() {
   const { s, role, act, notify } = useStore()
   const [text, setText] = useState('')
@@ -50,30 +63,34 @@ export function Ideas() {
   const told = mine.filter((i) => i.open)
   const gone = mine.filter((i) => i.dropped)
   const others = s.ideas.filter((i) => i.by !== role && i.open).reverse()
+  const shown = ideasFor(s, role).filter((i) => i.by !== role && !i.open).reverse()
   const add = () => {
     const words = toIdea(text) || text
     const no = ideaWhyNot(s, role, words)
     if (no) return notify(no)
-    if (act({ type: 'ideaAdd', as: role, text: words })) { setText(''); notify('记下了，只有你看得到') }
+    if (act({ type: 'ideaAdd', as: role, text: words })) { setText(''); notify(s.ideaView === 'all' ? '记下了，也告诉大家了' : '记下了') }
   }
   return (
     <div className="files ideas">
-      <p className="lock-n"><Icon name="lock" small />没公开的想法只有你看得到，{role === 'pi' ? '甲和乙' : '张老师'}也看不到。</p>
+      {role === 'pi' && <ViewSwitch />}
+      <p className={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock-n' : 'lock-n eye'}><Icon name={s.ideaView === 'self' || (s.ideaView === 'pi' && role === 'pi') ? 'lock' : 'eye'} small />现在写的想法，{whoSees(s.ideaView, role)}</p>
       <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add() }}>
         <input aria-label="说一个想法" placeholder="想到什么写什么，不用想清楚" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="btn pri" disabled={!text.trim()}>记下</button>
+        <button className="btn pri" disabled={!text.trim()}>{s.ideaView === 'all' ? '记下并告诉大家' : '记下'}</button>
       </form>
-      <h2>只有你看得到的</h2>
+      <h2>还没告诉大家的</h2>
       {secret.length === 0 && <p className="mut">还没有。</p>}
       {secret.map((i) => (
         <article key={i.id} className="idea-c secret">
           <p className="words">{i.text}</p>
-          <time>{i.at}</time>
+          <div className="idea-h"><Icon name={i.pi ? 'eye' : 'lock'} small />{i.pi ? '你和张老师看得到' : '只有你看得到'}<time>{i.at}</time></div>
           {sure === i.id ? (
             <div className="ops"><span className="mut">发出去就收不回来。</span><button className="op rec" autoFocus onClick={() => { if (act({ type: 'ideaShare', as: role, id: i.id })) { setSure(null); notify('告诉大家了，地图的探索区也有了') } }}>确定告诉大家</button><button className="op" onClick={() => setSure(null)}>再想想</button></div>
           ) : <div className="ops"><button className="op" onClick={() => setSure(i.id)}>告诉大家</button><button className="link" onClick={() => act({ type: 'ideaDrop', as: role, id: i.id })}>不要了</button></div>}
         </article>
       ))}
+      {shown.length > 0 && <h2>同学写的，还没告诉大家</h2>}
+      {shown.map((i) => <article key={i.id} className="idea-c secret"><div className="idea-h"><Avatar who={i.by} size="sm" />{MEMBERS[i.by].name}的想法<time>{i.at}</time></div><p className="words">{i.text}</p><p className="mut">只有{MEMBERS[i.by].name}和你看得到。要不要告诉大家，由{MEMBERS[i.by].name}决定。</p></article>)}
       <h2>你告诉大家的</h2>
       {told.length === 0 && <p className="mut">还没有。</p>}
       {told.map((i) => <Public key={i.id} i={i} />)}

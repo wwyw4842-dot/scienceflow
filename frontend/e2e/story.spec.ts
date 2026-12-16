@@ -402,6 +402,30 @@ test('想法默认只有自己看得到：别人翻遍每一页都没有；点�
   await expect(page.locator('.idea-c', { hasText: SECRET })).toContainText('张老师说试试看')
 })
 
+test('张老师的开关：新想法给谁看。之前写的不翻出来，同学写之前就看得到现在谁能看', async ({ page, context }) => {
+  await page.goto('/?as=jia#/bot/write/ideas')
+  await page.getByLabel('说一个想法').fill('旧的，只给自己看')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.idea-c.secret')).toContainText('只有你看得到')
+  const pi = await context.newPage()
+  await pi.goto('/?as=pi#/bot/gate/ideas')
+  await pi.getByRole('group', { name: '新写的想法给谁看' }).getByRole('button', { name: '本人和张老师' }).click()
+  // 甲这边不用刷新，提示就变了，也收到通知
+  await expect(page.locator('.lock-n')).toContainText('张老师也看得到，乙看不到')
+  await page.getByLabel('说一个想法').fill('新的，张老师能看')
+  await page.keyboard.press('Enter')
+  await expect(pi.locator('.idea-c', { hasText: '新的，张老师能看' })).toContainText('由甲决定')
+  await expect(pi.locator('body')).not.toContainText('旧的，只给自己看')
+  await page_(page, /消息/)
+  await page.locator('.th', { hasText: '张老师' }).click()
+  await expect(page.locator('.bub').last()).toContainText('之前写的不变')
+  // 在聊天里说想法，发出去之前也写明谁看得到
+  await bot(page, '总管')
+  await expect(page.getByRole('heading', { name: '总管', level: 1 })).toBeVisible()
+  await page.locator('.composer textarea').fill('我有个想法：再看看补贴')
+  await expect(page.locator('.composer')).toContainText('张老师也看得到')
+})
+
 test('研究地图只看不改：拖不动、没有编辑按钮，进度变了自己更新', async ({ page, context }) => {
   await page.goto('/?as=jia#/map')
   const lit = page.locator('.react-flow__node', { hasText: '基准面板回归' })
