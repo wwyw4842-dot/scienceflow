@@ -384,8 +384,10 @@ class LockTest(unittest.TestCase):
             self.assertEqual(lock.home().stat().st_mode & 0o777, 0o700)
 
     def test_own_secrets_stay_home(self):
-        with mock.patch.dict(os.environ, {"DB_PASSWORD": "x", "CODEX_API_KEY": "k"}):
-            env = lock.env(Path("/tmp/x"), "some-model")
+        with mock.patch.dict(os.environ, {"DB_PASSWORD": "x", "OPENAI_API_KEY": "别的用途"}):
+            env = lock.env(Path("/tmp/x"), "some-model", "k")
+            self.assertNotIn("CODEX_API_KEY", lock.env(Path("/tmp/x")))
+        self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("DB_PASSWORD", env)
         self.assertEqual((env["CODEX_API_KEY"], env["INITIAL_AGENT_MODE"]), ("k", "read-only"))
         cfg = json.loads(env["CODEX_CONFIG"])
