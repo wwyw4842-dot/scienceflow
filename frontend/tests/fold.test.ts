@@ -27,7 +27,7 @@ describe('真跑的事件折成一趟活', () => {
   it('做完的没有一步还写着“正在做”；正文和结果都在；先后按序号排', () => {
     expect(r).toMatchObject({ status: 'ok', bot: 'write', by: 'main', who: 'jia' })
     expect(JSON.stringify(r)).not.toContain('正在做')
-    expect(r.segs).toContainEqual({ ref: 't2.b' })
+    expect(r.wrote).toBe(real.filter((e) => e.kind === 'para' && e.data.how !== 'note').length)
     expect(r.order).toBe(1e6 + real[0].seq)
   })
   it('放到一半就看得到谁还在做', () => {
@@ -89,10 +89,16 @@ describe('照实说', () => {
     // 小组协作里也有这一句，只出现一次
     expect(letters(initialState(), list).filter((l) => l.from === 'main')).toMatchObject([{ to: 'stat', kind: 'job', text: '跑检验', reply: '算好了' }])
   })
-  it('从私下聊天派的，标着只有本人看得到，记得是从哪段聊天来的；放录制的写明是录好的', () => {
-    const r = fold([start({ bot: 'stat', chat: 'write' }, 'r2', 'jia')])[0]
-    expect(r).toMatchObject({ only: true, chat: 'write' })
+  it('从私下聊天派的，标着只有本人看得到，记得是哪个对话里的；放录制的写明是录好的', () => {
+    const r = fold([{ ...start({ bot: 'stat' }, 'r2', 'jia'), thread: 't2' }])[0]
+    expect(r).toMatchObject({ only: true, thread: 't2' })
     expect(fold([start({ recorded: true })])[0].recorded).toBe(true)
+  })
+  it('跑的代码、输出、出来的文件都在；跑错了的标出来，没跑完的不再转圈', () => {
+    const files = [{ id: 'f1', name: '结果.csv', src: '/api/file/f1' }]
+    const r = fold([start(), ev('run', { id: 1, title: '看数据', skill: '', code: 'print(1)' }), ev('ran', { id: 1, ok: true, out: '1', files }), ev('run', { id: 2, title: '画图', code: 'x' }, 1), ev('ran', { id: 2, ok: false, out: '没有 x', files: [] }, 1), ev('run', { id: 3, title: '再画', code: 'y' })])[0]
+    expect(r.labs!.map((x) => [x.title, x.out, x.wait, !!x.bad])).toEqual([['看数据', '1', false, false], ['画图', '没有 x', false, true], ['再画', '', true, false]])
+    expect(r.labs![0].files).toEqual(files)
   })
   it('用了外面接进来的 MCP，写明是哪一个；只来了一半的事件不会出错', () => {
     const r = fold([start(), ev('use', { id: 1, tool: 'find_paper', mcp: 'zotero', args: { words: '绿色创新' } }), ev('step', { id: 1, tool: 'find_paper', mcp: 'zotero', ok: true, line: '找到 3 篇', source: 'zotero' })])[0]

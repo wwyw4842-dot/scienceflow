@@ -2,7 +2,7 @@
  * MCP：Bot 的工具和数据从哪里接进来。
  * 技能写明用哪些工具，每个工具只归一个 MCP。“技能用了哪些 MCP”“MCP 被哪些技能用”都从这里推导，不另写，所以两边不会对不上。
  */
-import { BOTS, BOT_IDS, SKILLS, skillsOf, usedIn, type Skill } from './bots'
+import { botOf, BOT_IDS, SKILLS, skillsOf, usedIn, type Skill } from './bots'
 import type { Run } from './runs'
 import type { BotId } from './types'
 
@@ -43,8 +43,8 @@ export const MCPS: Mcp[] = [
 ]
 /** Bot 自带的，不经过 MCP */
 const OWN: Record<string, string> = {
-  detect_slots: '认要求', dispatch: '派活', collect: '收活', merge_results: '合起来', compare_inputs: '对比输入', collect_digest: '整理变化', ask_bot: '问别的 Bot', write_paragraph: '写正文', find_recording: '找录制',
-  start_work: '开工', save_skill: '做一个技能', add_mcp: '接一个 MCP', add_plugin: '装一个插件',
+  detect_slots: '认要求', dispatch: '派活', collect: '收活', merge_results: '合起来', compare_inputs: '对比输入', collect_digest: '整理变化', ask_bot: '问别的 Bot', write_paragraph: '写正文', read_draft: '看稿子', note_paragraph: '贴批注', find_recording: '找录制',
+  run_code: '跑代码', list_files: '看资料', save_skill: '做一个技能', make_bot: '建一个 Bot', add_mcp: '接一个 MCP', add_plugin: '装一个插件',
 }
 export const BUILT_IN = Object.keys(OWN)
 
@@ -68,7 +68,7 @@ export function search(text: string) {
   const hit = (...t: string[]) => t.some((x) => x.toLowerCase().includes(q))
   const skills = SKILLS.filter((k) => hit(k.name, k.desc))
   const mcps = MCPS.filter((m) => hit(m.name, m.desc, ...m.tools.flatMap((t) => [t.name, t.code])))
-  const bots = BOT_IDS.filter((b) => hit(BOTS[b].name, BOTS[b].job))
+  const bots = BOT_IDS.filter((b) => hit(botOf(b).name, botOf(b).job))
   const nearMcps = MCPS.filter((m) => !mcps.includes(m) && skills.some((k) => mcpsOfSkill(k).includes(m)))
   const nearSkills = SKILLS.filter((k) => !skills.includes(k) && mcps.some((m) => mcpsOfSkill(k).includes(m)))
   return { skills, mcps, bots, nearMcps, nearSkills, none: !skills.length && !mcps.length && !bots.length }

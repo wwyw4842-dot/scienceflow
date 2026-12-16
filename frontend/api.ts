@@ -3,20 +3,22 @@
  * 后端没开，或者答的不是约定的样子，都算没开，界面退回录好的那一套。
  */
 import type { Ev } from './src/domain/fold'
-import type { BotId, Role } from './src/domain/types'
+import type { BotId, OwnBot, OwnId, Role } from './src/domain/types'
 
-/** off：后端没开；replay：开着，但只放录制；codex：真跑 */
-export type Agent = 'off' | 'replay' | 'codex'
+/** off：后端没开；replay：开着，但只放录制；login：要真跑，还没登录；codex：真跑 */
+export type Agent = 'off' | 'replay' | 'login' | 'codex'
 export type How = 'stop' | 'go' | 'say'
 export interface Made { name: string; when: string; by: Role; bot: BotId | ''; at: string; only: string; on: boolean; kind?: string; url?: string; command?: string; args?: string[]; source?: string; version?: string }
 /** 等人点头的条子。may：我能不能点 */
 export interface Slip { id: string; what: string; line: string; by: Role; at: string; may: boolean }
 export interface Library { skills: Made[]; mcps: Made[]; plugins: Made[]; asks: Slip[] }
+/** 说一句时带的：哪个对话、现在的稿子、人正看着哪个小节。memory 只放大家都能看的 */
+export interface Say { thread?: string; draft?: { n: number; text: string; part: string }[]; part?: string; memory?: string }
 export type Got<T> = T | { error: string }
 
 async function call<T>(method: 'GET' | 'POST', path: string, as: Role, body?: object): Promise<Got<T>> {
   try {
-    const r = await fetch(`/api/${path}?as=${as}`, { method, cache: 'no-store', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+    const r = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}as=${as}`, { method, cache: 'no-store', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
     const x = await r.json()
     return x && typeof x === 'object' ? x : { error: '后端没开' }
   } catch {
@@ -26,17 +28,43 @@ async function call<T>(method: 'GET' | 'POST', path: string, as: Role, body?: ob
 
 export async function hello(as: Role): Promise<Agent> {
   const x = await call<{ agent: Agent }>('GET', 'hello', as)
-  return 'agent' in x && (x.agent === 'codex' || x.agent === 'replay') ? x.agent : 'off'
+  return 'agent' in x && ['codex', 'login', 'replay'].includes(x.agent) ? x.agent : 'off'
 }
-/** 派活，大家看得到。马上返回编号。memory 只放大家都能看的 */
-export const say = (as: Role, bot: BotId, text: string, memory: string) => call<{ run: string; ahead: number }>('POST', 'say', as, { bot, text, memory })
-/** 私下聊天，只有本人看得到。text 是空的就是没连上 */
-export const chat = (as: Role, bot: BotId, text: string) => call<{ text: string | null }>('POST', 'chat', as, { bot, text })
+/** 说一句就是一趟活，马上返回编号，回答和过程都在事件里。跟总管说的大家看得到，跟别的 Bot 说的只有本人看得到。open：张老师派的任务，交给哪个 Bot 都大家看得到 */
+export const say = (as: Role, bot: BotId, text: string, more: Say, open = bot === 'main') => call<{ run: string; ahead: number; warn?: string }>('POST', open ? 'say' : 'chat', as, { bot, text, ...more })
+/** 删对话：后端把对应的会话一起清掉 */
+export const dropThread = (as: Role, bot: BotId, thread: string) => call<object>('POST', 'thread/drop', as, { bot, thread })
 /** n 是 0 就是整趟 */
 export const steer = (as: Role, run: string, n: number, how: How, words?: string) => call<{ warn: string }>('POST', 'steer', as, { run, n, how, words })
 export const library = (as: Role) => call<Library>('GET', 'library', as)
 export const flip = (as: Role, what: string, x: Made) => call<object>('POST', 'library/switch', as, { what, name: x.name, only: x.only, on: !x.on })
 export const allow = (as: Role, id: string, yes: boolean) => call<object>('POST', 'library/allow', as, { id, yes })
+/** 自己建的 Bot。改动以后都还回最新的名单 */
+export const bots = (as: Role) => call<{ bots: OwnBot[] }>('GET', 'bots', as)
+export const makeBot = (as: Role, x: { name: string; job: string; color?: string }) => call<{ id: OwnId; bots: OwnBot[] }>('POST', 'bots', as, x)
+export const setBot = (as: Role, x: { id: BotId; name?: string; job?: string; soul?: string }) => call<{ bots: OwnBot[] }>('POST', 'bots/set', as, x)
+export const dropBot = (as: Role, id: BotId) => call<{ bots: OwnBot[] }>('POST', 'bots/drop', as, { id })
+
+/** 在这台电脑上弹出 ChatGPT 的登录页 */
+export const login = (as: Role) => call<object>('POST', 'login', as, {})
+/** Bot 在哪几个文件夹里干活。每个对话各选各的，第一个是主的 */
+export const folders = (as: Role, bot: BotId, thread: string) => call<{ folders: string[] }>('GET', `folder?bot=${bot}&thread=${thread}`, as)
+/** ask：弹出系统的选择窗口，加一个；drop：去掉一个 */
+export const setFolder = (as: Role, bot: BotId, thread: string, x: { how: 'ask' } | { how: 'drop'; path: string }) => call<{ folders: string[] }>('POST', 'folder', as, { bot, thread, ...x })
+/** 全组的资料，名单在事件里 */
+export async function share(as: Role, f: File): Promise<Got<{ id: string }>> {
+  try {
+    return await (await fetch(`/api/files?as=${as}&name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f })).json()
+  } catch {
+    return { error: '后端没开' }
+  }
+}
+export const dropFile = (as: Role, id: string) => call<object>('POST', 'files/drop', as, { id })
+/** 取一份资料的内容 */
+export async function load(src: string, name: string): Promise<File | null> {
+  const r = await fetch(src).catch(() => null)
+  return r?.ok ? new File([await r.blob()], name) : null
+}
 
 /** 一条一条收事件，断了就说一声。只在 hello 成了以后才连，不然浏览器会报错。返回关掉它的办法 */
 export function follow(as: Role, after: number, on: (e: Ev) => void, lost: () => void) {

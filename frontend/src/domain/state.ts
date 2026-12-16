@@ -7,7 +7,7 @@ import {
   canReplayNote, canReplayRejudge, detectAnchorConflict, detectSlots, pickByRule, replayNote, replayRejudge, replayWrite, type Replay,
 } from '../replay/fakeAi'
 import { checkAdherence, passedCount, refsOf, runRedlines } from './checks'
-import { BOTS, spaced } from './bots'
+import { botOf, spaced } from './bots'
 import { MEMBERS, REDLINES, SNIPPETS } from './copy'
 import { isHandedIn } from './live'
 import { applyIdea, ideaWhyNot, isIdeaAction, toIdea, homeOf, type IdeaAction } from './ideas'
@@ -15,10 +15,10 @@ import { applyMemo, isMemoAction, mayTeach, toRemember, type MemoAction } from '
 import type { Run } from './runs'
 import { DATASET } from './stats'
 import type {
-  Anchor, AppState, ArtifactId, BotId, Card, Draft, Phase, Role, Seg, Slot, SnippetId, Steer, StepNode, Strength, TraceEvent, Zone,
+  Anchor, AppState, ArtifactId, BotId, Card, CoreBot, Draft, Phase, Role, Seg, Show, Slot, SnippetId, Steer, StepNode, Strength, TraceEvent, Zone,
 } from './types'
 
-export const SCHEMA = 13
+export const SCHEMA = 14
 
 export type AnchorChoice = 'keep' | 'approve' | 'parallel'
 export type Action =
@@ -35,7 +35,7 @@ export type Action =
   | { type: 'decide'; as: Role; choice: 'A' | 'B' }
   | { type: 'note'; as: Role; text: string }
   | { type: 'signoff'; as: Role }
-  /** 把 Codex 交回的正文存成新的一稿 */
+  /** 写作台上「结果解读」有了 Codex 写的新一稿，记进故事线，张老师才能拿它定稿 */
   | { type: 'keep'; as: Role; segs: Seg[] }
   | { type: 'proposeAnchor'; as: Role; anchor: Anchor['id']; value: string; reason: string }
   | { type: 'decideAnchor'; as: Role; card: string; choice: AnchorChoice }
@@ -47,9 +47,15 @@ export type Action =
   | { type: 'assign'; as: Role; to: Role; text: string }
   | { type: 'startTask'; as: Role; id: string; run?: string }
   | { type: 'finishTask'; as: Role; id: string }
-  /** reply 空着：接了 Codex，回话稍后用 heard 补上。after：见 Message */
-  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string; after?: number }
-  | { type: 'heard'; as: Role; bot: BotId; text: string; after: number }
+  /** reply 空着：接了 Codex，回话在那趟活里。after、run、paras：见 Message */
+  | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string; after?: number; thread?: string; at?: string; run?: string; paras?: string[] }
+  | { type: 'chatName'; as: Role; bot: BotId; id: string; name: string }
+  | { type: 'chatDrop'; as: Role; bot: BotId; id: string; t: number }
+  /** 人在写作台上改一段 */
+  | { type: 'pen'; as: Role; part: string; slot: string; text: string; at: string; after: number; only?: Role }
+  /** 用回旧的一稿。另存成最新的，中间的都留着 */
+  | { type: 'back'; as: Role; part: string; to: string; at: string; after: number; only?: Role }
+  | { type: 'show'; as: Role; bot: BotId; what: Show['what']; say: string; thread?: string; t: number; at: string; after: number; paras: string[] }
   | { type: 'see'; as: Role; thread: string; upto: number }
 
 export const RERUN = '要改，先记下'
@@ -113,6 +119,9 @@ export function initialState(): AppState {
       { id: 'm4', from: 'yi', to: 'jia', text: '基准回归跑完了，表 2 你可以直接引用。', at: '周二 10:20' },
       { id: 'm5', from: 'jia', to: 'yi', text: '收到，我这两天写结果解读。', at: '周二 10:31' },
     ],
+    chats: [],
+    pens: [],
+    shows: [],
     ideas: [
       { id: 'i1', by: 'jia', text: '数字经济可能是通过缓解融资约束，才带动了绿色创新', at: '周一 10:20', open: { at: '周一 10:40', seq: 2.6 }, nodeId: 'idea', replies: [{ by: 'yi', kind: 'add', text: '融资约束可以先用利息支出占比来衡量。', at: '周一 11:02', seq: 2.7 }] },
     ],
@@ -189,7 +198,7 @@ export function robust(s: AppState) {
   return { held, done, over: done === 3 }
 }
 /** 这个副聊天归哪个 Bot */
-export const botOfSub = (key: string): BotId => (/^r-(base|robust|utest)/.test(key) ? 'stat' : /^r-g-/.test(key) ? 'gate' : 'write')
+export const botOfSub = (key: string): CoreBot => (/^r-(base|robust|utest)/.test(key) ? 'stat' : /^r-g-/.test(key) ? 'gate' : 'write')
 /** 录好的这趟活替谁做的。他和 Bot 的主人都能打断、插话 */
 export const whoFor = (key: string): Role | null => (/^r-(w|c|g|utest)/.test(key) ? 'jia' : null)
 export const availableArtifacts = (s: AppState): ArtifactId[] => (s.tested ? ['t2', 't3'] : ['t2'])
@@ -261,10 +270,6 @@ export function interpretStatus(s: AppState): { tone: Tone; label: string; desc:
       return { tone: 'ok', label: `${name}写好了`, desc: s.adopted && draftOf(s, 'B') ? `张老师选了 ${d.branch} 版，还没定稿` : '还没定稿', when }
   }
 }
-
-/** 进度编号 1–5 */
-export const PROGRESS = ['说怎么写', '写初稿', '补检验', '第二稿', '定稿']
-export const progress = (s: AppState): number => ({ empty: 0, untested: s.tested ? 3 : 2, ready: 4, forked: 4, chosen: 4, final: 5 })[phaseOf(s)]
 
 const HAN = '一二三四五六七八九十'
 /** A 版按先后叫初稿、第二稿、第三稿……，乙另写的叫 B 版 */
@@ -388,7 +393,7 @@ export function reduce(prev: AppState, a: Action): AppState {
     }
     case 'keep':
       if (!a.segs.length || s.drafts.some((d) => JSON.stringify(d.segs) === JSON.stringify(a.segs))) return prev
-      addDraft({ segs: a.segs, decisions: [] }, { cause: 'codex' }, '存了一稿', '写作 Bot 写的')
+      addDraft({ segs: a.segs, decisions: [] }, { cause: 'codex' }, '写了新的一稿', 'Codex 写的')
       return s
     case 'proposeAnchor': {
       const anchor = s.anchors.find((x) => x.id === a.anchor)!
@@ -464,10 +469,10 @@ export function reduce(prev: AppState, a: Action): AppState {
     case 'subGo': {
       // Bot 的主人、派这趟活的人能打断、插话；已经交活的不行（还在放过程的那几个，状态里还没有，放行）
       const bot = botOfSub(a.key)
-      if (![BOTS[bot].owner, whoFor(a.key)].includes(a.as) || !/^r-.+-\d+$/.test(a.key) || isHandedIn(prev, a.key)) return prev
+      if (![botOf(bot).owner, whoFor(a.key)].includes(a.as) || !/^r-.+-\d+$/.test(a.key) || isHandedIn(prev, a.key)) return prev
       const stop = isStopped(s, a.key)
       const list = (s.steer[a.key] ??= [])
-      const who = `${spaced(BOTS[bot].name)}的子 Agent ${a.key.split('-').at(-1)}`
+      const who = `${spaced(botOf(bot).name)}的子 Agent ${a.key.split('-').at(-1)}`
       const note = (title: string, quote?: string) => log({ node: 'steer', kind: 'decide', by: a.as, title, detail: '', quote, at: s.now })
       if (a.type === 'subStop') {
         if (stop) return prev
@@ -511,12 +516,38 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (keep && mayTeach(a.as, a.bot)) applyMemo(s, { type: 'memoAdd', as: a.as, bot: a.bot, text: keep })
       const idea = toIdea(a.text)
       if (idea && (a.bot === 'main' || a.bot === homeOf(a.as)) && !ideaWhyNot(s, a.as, idea)) applyIdea(s, { type: 'ideaAdd', as: a.as, text: idea })
-      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now, after: a.after })
-      if (a.reply) s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now, after: a.after })
+      const more = { at: a.at ?? s.now, after: a.after, ...(a.thread && { thread: a.thread }) }
+      s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, ...more, ...(a.run && { run: a.run, paras: a.paras }) })
+      if (a.reply) s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, ...more })
+      if (a.thread) chatOf(a.bot, a.as, a.thread)
       return s
     }
-    case 'heard':
-      s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.text, at: s.now, after: a.after })
+    case 'chatName':
+      if (!a.name.trim()) return prev
+      chatOf(a.bot, a.as, a.id).name = [...a.name.trim()].slice(0, 30).join('')
+      return s
+    case 'chatDrop': {
+      // 总管的第一个对话是大家的故事线，不归哪个人删
+      if (!a.id && a.bot === 'main') return prev
+      const c = chatOf(a.bot, a.as, a.id)
+      if (a.id) c.off = true
+      else Object.assign(c, { name: undefined, cut: { seq: s.seq, t: a.t } })
+      return s
+    }
+    case 'pen': {
+      // 连着改同一段，只留最后的样子
+      const had = s.pens.at(-1)
+      const { as, type: _, ...pen } = a
+      if (had && had.by === as && had.slot === a.slot && had.after === a.after) Object.assign(had, { text: a.text, at: a.at })
+      else s.pens.push({ id: `e${++s.seq}`, by: as, ...pen })
+      return s
+    }
+    case 'back':
+      s.pens.push({ id: `e${++s.seq}`, by: a.as, part: a.part, back: a.to, at: a.at, after: a.after, ...(a.only && { only: a.only }) })
+      return s
+    case 'show':
+      s.shows.push({ id: `p${++s.seq}`, by: a.as, bot: a.bot, what: a.what, say: a.say, t: a.t, at: a.at, after: a.after, paras: a.paras, ...(a.thread && { thread: a.thread }) })
+      if (a.thread) chatOf(a.bot, a.as, a.thread)
       return s
     case 'see':
       if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
@@ -524,6 +555,13 @@ export function reduce(prev: AppState, a: Action): AppState {
       return s
   }
 
+  function chatOf(bot: BotId, by: Role, id: string) {
+    const had = s.chats.find((c) => c.bot === bot && c.by === by && c.id === id)
+    if (had) return had
+    const c: AppState['chats'][number] = { id, bot, by, order: ++s.seq }
+    s.chats.push(c)
+    return c
+  }
   /** 地图上的一步完成了，对应的任务跟着完成 */
   function finishTasks(nodeId: string) {
     for (const m of s.messages) if (m.nodeId === nodeId && m.task === 'open') m.task = 'done'

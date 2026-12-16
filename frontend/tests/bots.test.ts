@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { UNKNOWN, answer, isQuestion } from '../src/domain/answer'
-import { asks } from '../src/domain/asks'
+import { asks, sayIt } from '../src/domain/asks'
 import { BOTS, BOT_IDS, CATEGORIES, FLOWS, RIGHTS, SKILLS, STOPS, skillsOf, usedIn } from '../src/domain/bots'
 import { SNIPPET_IDS } from '../src/domain/copy'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
 import { crewOf, fateOf, helpersOf, planOf, runs } from '../src/domain/runs'
 import { STAGES, autoStep, currentDraft, initialState, lacksOf, phaseOf, reduce, stateAt, type Action } from '../src/domain/state'
 import type { AppState, Role } from '../src/domain/types'
+import { JIA_WORDS, detectSlots } from '../src/replay/fakeAi'
 
 const ROLES: Role[] = ['pi', 'jia', 'yi']
 const apply = (s: AppState, list: Action[]) => list.reduce((x, a) => { const n = reduce(x, a); expect(n, a.type).not.toBe(x); return n }, s)
@@ -55,7 +56,7 @@ describe('谁都不用等谁', () => {
     expect(phaseOf(apply(s, asks(s, 'pi')[0].options[0].run('')))).toBe('final')
   })
   it('甲说一句以后，一次都不用再点，就能到第二稿', () => {
-    const s = settle(apply(initialState(), asks(initialState(), 'jia')[0].options[0].run('')))
+    const s = settle(apply(initialState(), sayIt(JIA_WORDS, detectSlots(JIA_WORDS)).run('')))
     expect(currentDraft(s)!.id).toBe('v2')
     expect(asks(s, 'jia').some((a) => a.main)).toBe(false)
   })

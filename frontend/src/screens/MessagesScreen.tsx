@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { answer } from '../domain/answer'
-import { BOTS, isBot, spaced } from '../domain/bots'
+import { botOf, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { partyFull, threads, type Post } from '../domain/feed'
 import { toIdea } from '../domain/ideas'
@@ -47,7 +47,7 @@ export function MessagesScreen() {
 }
 
 function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
-  const { s, role, act, go, notify, agent, tell, asking } = useStore()
+  const { s, role, act, go, notify, agent, tell } = useStore()
   const [text, setText] = useState('')
   const [task, setTask] = useState(false)
   const log = useRef<HTMLDivElement>(null)
@@ -62,8 +62,8 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
   const bot = isBot(who)
   const send = () => {
     if (!text.trim()) return
-    // 接了 Codex 就真的问它，只有自己看得到。“记住：”“我有个想法：”只记在本机
-    if (bot && agent === 'codex' && toRemember(text) === null && toIdea(text) === null) { tell(who, text); return setText('') }
+    // 接了 Codex 就真的问它，过程和回答在它的聊天里。“记住：”“我有个想法：”只记在本机
+    if (bot && agent === 'codex' && toRemember(text) === null && toIdea(text) === null) { void tell(who, text); return go(`bot/${who}`) }
     const ok = bot ? act({ type: 'chat', as: role, bot: who, text, reply: answer(who, text, s, role) }) : act({ type: task ? 'assign' : 'message', as: role, to: who as Role, text })
     if (ok) { setText(''); if (task) { notify(`任务已派给${MEMBERS[who as Role].name}`); setTask(false) } }
   }
@@ -83,13 +83,12 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
           day = d
           return <div key={p.id} className="conv-i">{sep && <div className="day">{d}</div>}<Bubble p={p} me={role} /></div>
         })}
-        {asking === who && <div className="typing"><span className="spin sm" /><span role="status">正在想</span></div>}
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
         {!bot && role === 'pi' && <div className="comp-opt"><label><input type="checkbox" checked={task} onChange={(e) => setTask(e.target.checked)} />作为任务派给{MEMBERS[who as Role].name}</label></div>}
         {bot && <Hint text={text} bot={who} />}
         <div className="comp-row">
-          <textarea rows={1} aria-label="写消息" placeholder={bot ? `问${spaced(BOTS[who].name)}一句` : task ? '写下要做什么，什么时候要' : '写消息'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+          <textarea rows={1} aria-label="写消息" placeholder={bot ? `问${spaced(botOf(who).name)}一句` : task ? '写下要做什么，什么时候要' : '写消息'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <button className="send" aria-label="发送" disabled={!text.trim()}><Icon name="send" /></button>
         </div>
       </form>

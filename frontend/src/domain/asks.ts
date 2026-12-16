@@ -2,9 +2,9 @@
  * 现在能让这个人定的、能回的几件事。谁都不用等谁，不回也不挡别人。一次只摊开一件，其余收着。
  * 选项背后就是状态机的动作，这里不做任何判断以外的事。
  */
-import { JIA_WORDS, PI_NOTE, YI_REASON, detectSlots } from '../replay/fakeAi'
+import { PI_NOTE, YI_REASON } from '../replay/fakeAi'
 import { MEMBERS } from './copy'
-import { RERUN, anchorCost, currentDraft, draftA, draftName, draftOf, inbox, jiaWords, lacksOf, noteFits, phaseOf, wordsOf, type Action } from './state'
+import { RERUN, anchorCost, currentDraft, draftA, draftName, draftOf, inbox, lacksOf, noteFits, phaseOf, wordsOf, type Action } from './state'
 import { closeTip, type Output } from './runs'
 import type { AppState, BotId, Card, Party, Role, Slot } from './types'
 
@@ -36,8 +36,6 @@ export interface Ask {
   lacks?: string[]
   /** 检查 Bot 的建议，放在问题下面 */
   tip?: string
-  /** 示例原话：单独摆出来，旁边就是按钮 */
-  sample?: string
   quotes?: { by: Role; text: string }[]
   show?: Output
   options: Option[]
@@ -65,15 +63,10 @@ export const sayIt = (text: string, slots: Slot[]): Option => ({ label: '发送'
 
 function mainAsk(s: AppState, role: Role): Ask[] {
   const d = currentDraft(s)
-  const words = d ? wordsOf(s, d) : undefined
+  // 甲想说什么直接说，不先问
+  if (role === 'jia' || !d) return []
+  const words = wordsOf(s, d)
   const quote = words ? [{ by: 'jia' as const, text: words.text }] : []
-  if (role === 'jia')
-    return d ? [] : [{
-      id: 'say', from: 'main', main: true, q: jiaWords(s) ? '换一句试试？' : '「结果解读」这一段，你想怎么写？',
-      more: jiaWords(s) ? '上一句记下了，但没有录制过，写不出正文。' : undefined,
-      sample: JIA_WORDS, options: [{ ...sayIt(JIA_WORDS, detectSlots(JIA_WORDS)), label: '用这句试试', rec: true }],
-    }]
-  if (!d) return []
   const name = draftName(d.id)
   const b = draftOf(s, 'B')
   if (role === 'yi') {

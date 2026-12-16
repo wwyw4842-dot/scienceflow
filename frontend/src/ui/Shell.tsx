@@ -1,71 +1,106 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { BOTS, BOT_IDS, spaced } from '../domain/bots'
+import { botOf, BOT_IDS, isCore, spaced } from '../domain/bots'
 import { MEMBERS, PROJECT } from '../domain/copy'
 import { unreadTotal } from '../domain/feed'
 import { asks } from '../domain/asks'
 import { botLine } from '../domain/runs'
-import { OLD, PROGRESS, STAGES, changedAnchor, interpretStatus, stageOf } from '../domain/state'
+import { OLD, STAGES, changedAnchor, interpretStatus, stageOf } from '../domain/state'
 import { lookup } from '../domain/stats'
-import type { BotId } from '../domain/types'
+import type { BotId, OwnId } from '../domain/types'
+import { chatHref, chatsOf, newThread, seenKey, threadIn, type Talking } from '../domain/chats'
+import { sayIt } from '../domain/asks'
+import { JIA_WORDS, detectSlots } from '../replay/fakeAi'
+import { useOption } from './AskCard'
 import { DataPicker, Result } from '../screens/Result'
 import { isOver } from '../domain/live'
-import { useLive, useRuns, useStore, type Panel } from '../store'
+import { talkKey, useLive, useRuns, useStore, type Panel } from '../store'
+import { Glide, Later, useNew, useStay } from './motion'
 import { Icon, type IconName } from './Icon'
 import { BotFace } from './Face'
 import { LiveBar } from './Live'
-import { subHref, useSubs } from './Subs'
+import { Menu, at, type At } from './Menu'
+import { NewBot } from './NewBot'
 import { AccountMenu } from './AccountMenu'
 import { useModal } from './bits'
 
-/** 一个 Bot：点名字进主聊天。下面能展开当前这趟活的副聊天；一开新的活，旧的就收走，在过程追溯里看 */
+/** 一个 Bot。正看着它，下面就列出跟它的几个对话，最近的在上面 */
 function BotRow({ b }: { b: BotId }) {
-  const { s, role, route } = useStore()
-  const { here: subs, busy } = useSubs(b)
+  const { s, role, route, asking, go, dropBot } = useStore()
   const here = route.page === 'bot' && (route.id ?? 'main') === b
-  const sub = here && route.sub?.startsWith('sub-') ? route.sub.slice(4) : null
-  // 正在看它就展开；它派活时自动弹出来，做完也留着。自己点过箭头，以自己点的为准
-  const [mine, setMine] = useState<boolean | null>(null)
-  useEffect(() => { if (busy) setMine(true) }, [busy])
-  const open = subs.length > 0 && (mine ?? here)
   const live = useLive()
   const doing = live.findLast((x) => x.r.bot === b && !isOver(x.r, x.t))?.r
   const runs = useRuns()
-  // 真跑的活：在做就写在做什么，刚做完就写结果
+  const [menu, setMenu] = useState<At | null>(null)
+  const own = !isCore(b)
+  const born = useNew()
+  // 在做就写在做什么，刚做完就写结果，没活就写它干什么
   const real = runs.findLast((r) => r.bot === b && r.began && r.status === 'run')
-  const told = b !== 'main' || !!runs.findLast((r) => r.bot === b)?.began
-  const line: ReturnType<typeof botLine> = real ? { text: `正在做：${real.task}`, tone: 'run' } : live.length && (b === 'main' || doing) ? { text: doing ? `正在做：${doing.task}` : '正在安排', tone: doing ? 'run' : 'ok' } : told ? botLine(runs, b) : { text: interpretStatus(s).label, tone: asks(s, role).some((a) => a.main) ? 'warn' : 'ok' }
-  // 手上有两趟活时，分开写明各是为了什么
-  const many = new Set(subs.map((x) => x.run)).size > 1
+  const told = runs.findLast((r) => r.bot === b)
+  const line: ReturnType<typeof botLine> = asking.some((x) => x.key.startsWith(`${b}/`)) ? { text: '正在想', tone: 'run' }
+    : real ? { text: `正在做：${real.task}`, tone: 'run' }
+    : live.length && (b === 'main' || doing) ? { text: doing ? `正在做：${doing.task}` : '正在安排', tone: doing ? 'run' : 'ok' }
+    : own ? { text: botOf(b).job, tone: 'ok' }
+    : b !== 'main' || told?.began ? botLine(runs, b)
+    : { text: s.drafts.length ? interpretStatus(s).label : botOf(b).job, tone: asks(s, role).some((a) => a.main) ? 'warn' : 'ok' }
+  // 别的对话做完了没看的
+  const unseen = !here && chatsOf(s, b, role, runs).some((c) => c.done > (s.seen[role][seenKey(b, c.id)] ?? 0)) && !line.tone.startsWith('run')
   return (
-    <div className="bot-w">
-      <div className={here && !sub ? 'bot-l on' : 'bot-l'}>
-        <a href={`#/bot/${b}`} className="bot-row" aria-current={here && !sub ? 'page' : undefined} title={BOTS[b].name}>
-          <BotFace bot={b} />
-          <span className="bot-b"><b>{BOTS[b].name}{BOTS[b].owner && BOTS[b].owner !== role && <i>{MEMBERS[BOTS[b].owner!].name}的</i>}</b><span>{line.text}</span></span>
-          {line.tone === 'warn' && <span className="pip" title="需要留意" />}
-          {line.tone === 'run' && <span className="spin sm" title="进行中" />}
-        </a>
-        {subs.length > 0 && <button className="chev" aria-label={`${open ? '收起' : '展开'}${spaced(BOTS[b].name)}的副聊天`} aria-expanded={open} onClick={() => setMine(!open)}><Icon name="down" small /></button>}
-      </div>
-      {open && (
-        <ul className="subs" aria-label={`${spaced(BOTS[b].name)}的聊天`}>
-          <li><a href={`#/bot/${b}`} className={here && !sub ? 'on' : ''}><Icon name="home" small /><span>主聊天</span></a></li>
-          {subs.map((x, i) => (
-            <li key={x.key}>{many && subs[i - 1]?.run !== x.run && <span className="subs-c">{x.run.task}</span>}<a href={subHref(x)} className={x.key === sub ? 'on' : ''} aria-current={x.key === sub ? 'page' : undefined} title={`子 Agent ${x.n}：${x.name}，为了“${x.run.task}”`}>
-              {x.state === 'run' ? <span className="spin sm" /> : <i className={x.state}>{x.state === 'done' ? '✓' : x.state === 'stop' ? '‖' : '·'}</i>}<span>{x.name}</span><time>{{ run: '正在做', wait: '等着', stop: '停下了', done: x.run.at.split(' ')[0] }[x.state]}</time>
-            </a></li>
-          ))}
-        </ul>
-      )}
+    <div className={`bot-w${born}`}>
+      <a href={`#/bot/${b}`} className={`bot-row${here ? ' on' : ''}${real || doing ? ' busy' : ''}`} aria-current={here ? 'page' : undefined} title={botOf(b).name} onContextMenu={own ? (e) => setMenu(at(e)) : undefined}>
+        <BotFace bot={b} />
+        <span className="bot-b"><b>{botOf(b).name}{botOf(b).owner && botOf(b).owner !== role && <i>{MEMBERS[botOf(b).owner!].name}的</i>}</b><span>{line.text}</span></span>
+        {line.tone === 'warn' && <span className="pip" title="需要留意" />}
+        {line.tone === 'run' && <span className="spin sm" title="进行中" />}
+        {unseen && <span className="pip new" title="做完了，还没看" />}
+      </a>
+      {here && <Chats b={b} />}
+      {menu && <Menu where={menu} onClose={() => setMenu(null)} items={[{ label: '改名字和那句话', run: () => go(`bot/${b}/files`) }, { label: '删掉', sure: '确定删掉', run: () => { dropBot(b as OwnId); if (here) go('bot/main') } }]} />}
     </div>
+  )
+}
+
+/** 跟这个 Bot 的几个对话。空的不列，最后一行是“新对话” */
+function Chats({ b }: { b: BotId }) {
+  const { s, role, route, act, go, asking, dropChat } = useStore()
+  const runs = useRuns()
+  const now = threadIn(route.sub)
+  const list = chatsOf(s, b, role, runs)
+  const [menu, setMenu] = useState<{ where: At; c: Talking } | null>(null)
+  const [edit, setEdit] = useState<{ id: string; name: string } | null>(null)
+  const empty = list.find((c) => c.id === now)?.empty ?? true
+  const sending = (c: string) => asking.some((x) => x.key === talkKey(b, c))
+  const save = () => { if (edit?.name.trim()) act({ type: 'chatName', as: role, bot: b, id: edit.id, name: edit.name }, true); setEdit(null) }
+  return (
+    <ul className="subs" aria-label={`跟${spaced(botOf(b).name)}的对话`}>
+      {list.filter((c) => !c.empty || sending(c.id)).map((c) => (
+        <li key={c.id}>
+          {edit?.id === c.id ? <form onSubmit={(e) => { e.preventDefault(); save() }}><input aria-label="对话的名字" autoFocus maxLength={30} value={edit.name} onFocus={(e) => e.target.select()} onChange={(e) => setEdit({ ...edit, name: e.target.value })} onBlur={save} onKeyDown={(e) => e.key === 'Escape' && setEdit(null)} /></form> : (
+            <>
+              <a href={`#/${chatHref(b, c.id)}`} className={c.id === now ? 'on' : ''} aria-current={c.id === now ? 'page' : undefined} onContextMenu={(e) => setMenu({ where: at(e), c })}>
+                <span>{c.name}</span>
+                {c.busy || sending(c.id) ? <span className="spin sm" title="正在做" /> : c.id !== now && c.done > (s.seen[role][seenKey(b, c.id)] ?? 0) && <span className="pip new" title="做完了，还没看" />}
+              </a>
+              <button className="more-b" aria-label={`${c.name}：改名或删掉`} onClick={(e) => setMenu({ where: at(e), c })}><Icon name="more" small /></button>
+            </>
+          )}
+        </li>
+      ))}
+      <li><a href={empty ? `#/${chatHref(b, now)}` : `#/${chatHref(b, 'new')}`} className={empty ? 'on add' : 'add'} onClick={(e) => { if (!empty) { e.preventDefault(); go(chatHref(b, newThread())) } }}><Icon name="pen" small /><span>新对话</span></a></li>
+      {menu && <Menu where={menu.where} onClose={() => setMenu(null)} items={[
+        { label: '改名', run: () => setEdit({ id: menu.c.id, name: menu.c.name }) },
+        ...(b === 'main' && !menu.c.id ? [] : [{ label: '删掉', sure: '确定删掉', run: () => { dropChat(b, menu.c.id); if (menu.c.id === now) go(chatHref(b)) } }]),
+      ]} />}
+    </ul>
   )
 }
 
 function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   const box = useRef<HTMLElement>(null)
   useEffect(() => { if (open) box.current?.querySelector<HTMLElement>('a')?.focus() }, [open])
-  const { s, role, route, jump, setRole, agent, events } = useStore()
-  const mine = BOT_IDS.filter((b) => b === 'main' || BOTS[b].owner === role)
+  const { s, role, route, jump, setRole, agent, events, mine: own, go } = useStore()
+  const run = useOption()
+  const [making, setMaking] = useState(false)
+  const mine = BOT_IDS.filter((b) => b === 'main' || botOf(b).owner === role)
   const rest = BOT_IDS.filter((b) => !mine.includes(b))
   const unread = unreadTotal(s, role)
   const nav: { page: string; icon: IconName; text: string; n?: number }[] = [
@@ -76,15 +111,17 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
   ]
   return (
     <aside ref={box} className={open ? 'side open' : 'side'} id="side" onClick={(e) => (e.target as Element).closest('a') && onClose()}>
-      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div><em>{agent === 'codex' ? '已接 Codex' : events.length ? '断开了' : '演示版'}</em></div>
-      <nav aria-label="Bot">
-        <div className="cap">我的 Bot</div>{mine.map((b) => <BotRow key={b} b={b} />)}
+      <div className="brand"><span className="mark" aria-hidden="true">S</span><div><b>ScienceFlow</b><span>{PROJECT.name}</span></div>{agent === 'login' ? <a className="st" href="#/me">没登录</a> : <em className={agent === 'codex' ? 'st ok' : agent === 'off' && events.length ? 'st bad' : 'st'}>{agent === 'codex' ? '已接 Codex' : agent === 'off' && events.length ? '断开了' : '演示版'}</em>}</div>
+      <Glide sel=".bot-row.on, .nav a.on" />
+      <Later><nav aria-label="Bot">
+        <div className="cap">我的 Bot<button className="icon-btn" aria-label="建一个 Bot" title="建一个 Bot" onClick={() => setMaking(true)}><Icon name="plus" small /></button></div>
+        {[...mine, ...own.map((b) => b.id)].map((b) => <BotRow key={b} b={b} />)}
         <div className="cap">课题组的 Bot</div>{rest.map((b) => <BotRow key={b} b={b} />)}
-      </nav>
+      </nav></Later>
       <nav className="nav" aria-label="页面">
         {nav.map((x) => (
           <a key={x.page} href={`#/${x.page}`} className={route.page === x.page ? 'on' : ''} aria-current={route.page === x.page ? 'page' : undefined} title={x.text}>
-            <Icon name={x.icon} /><span className="nav-t">{x.text}</span>{!!x.n && <span className="n">{x.n}<span className="sr"> 条未读</span></span>}
+            <Icon name={x.icon} /><span className="nav-t">{x.text}</span>{!!x.n && <span className="n" key={x.n}>{x.n}<span className="sr"> 条未读</span></span>}
           </a>
         ))}
       </nav>
@@ -92,16 +129,12 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
         <summary title="演示控制"><span className="nav-t">演示控制</span><Icon name="down" small /></summary>
         <label htmlFor="stage">跳到哪一步</label>
         <select id="stage" value={stageOf(s)} onChange={(e) => jump(+e.target.value)}>{STAGES.map((x, i) => <option key={x.name} value={i}>{i + 1}. {x.name}</option>)}</select>
+        <button className="btn sec" onClick={() => { if (role !== 'jia') setRole('jia', 'bot/main'); else go('bot/main'); run(sayIt(JIA_WORDS, detectSlots(JIA_WORDS))) }}>放一遍录好的</button>
         <button className="btn sec" onClick={() => { jump(0); setRole('jia', 'bot/main') }}>从头开始</button>
-        <p>这几步和数字都是录好的示例。</p>
       </details>
+      {making && <NewBot onClose={() => setMaking(false)} />}
     </aside>
   )
-}
-
-/** 1–5 的进度编号 */
-export function Steps({ at }: { at: number }) {
-  return <ol className="steps" aria-label="进度">{PROGRESS.map((t, i) => <li key={t} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}><i>{i < at ? '✓' : i + 1}</i>{t}</li>)}</ol>
 }
 
 function SourcePop() {
@@ -152,6 +185,13 @@ function Moved() {
   return a ? <div className="paused" role="status"><Icon name="warn" small /><span>{a.label}改成了 {a.value}，旧结果标着“{OLD}”。</span>{role === 'pi' && <button className="link" onClick={() => act({ type: 'restoreAnchors', as: role })}>改回原来的锚点</button>}</div> : null
 }
 
+function Toast({ text }: { text: string | null }) {
+  const { here, shut } = useStay(!!text, 180)
+  const last = useRef('')
+  if (text) last.current = text
+  return here ? <div className={!text && shut ? 'toast shut' : 'toast'} key={last.current}>{last.current}</div> : null
+}
+
 export function Shell({ title, icon, extra, children }: { title: string; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
   const { s, role, toast, panel } = useStore()
   const [menu, setMenu] = useState(false)
@@ -182,7 +222,7 @@ export function Shell({ title, icon, extra, children }: { title: string; icon?: 
       {panel && <Drawer panel={panel} />}
       <SourcePop />
       <LiveBar />
-      <div className="toast-w" role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
+      <div className="toast-w" role="status" aria-live="polite"><Toast text={toast} /></div>
     </div>
   )
 }

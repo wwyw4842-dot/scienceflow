@@ -3,12 +3,12 @@
  * 全部从状态推导，不另存一份，所以和正文、卡片不会对不上。
  */
 import { JIA_WORDS, RECORDED_ANCHORS } from '../replay/fakeAi'
-import { BOTS, spaced } from './bots'
+import { botOf, spaced } from './bots'
 import { hedgesIn, refsOf } from './checks'
 import { REDLINES, SNIPPETS, usedLabel } from './copy'
 import { comparePair, currentDraft, draftName, draftOf, lacksOf, isStopped, robust, whoFor, wordsOf } from './state'
 import { ARTIFACTS, DATASET, U, U_ESTIMATE, num } from './stats'
-import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, Seg, Steer, TraceEvent } from './types'
+import type { AppState, ArtifactId, BotId, Decision, Draft, NumRef, Party, Role, Steer, TraceEvent } from './types'
 
 export interface CallItem { k: string; v?: string; note?: string; ref?: NumRef; bad?: boolean }
 export interface Call {
@@ -28,6 +28,8 @@ export interface Call {
   sub?: number
   /** 找哪个 Bot 帮的忙 */
   help?: BotId
+  /** 交给别的 Bot 的，它那边是哪一趟 */
+  child?: string
   /** 子 Agent 还没交回来，在等什么 */
   wait?: string
   /** 派活时写明：怎样算做好。组长照着这条验收 */
@@ -48,6 +50,9 @@ export interface Call {
   mcp?: string
 }
 export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair'; a: Draft['id'] }
+/** 跑一段代码：用了哪个技能、代码、输出、跑出来的文件 */
+export interface Lab { id: number; title: string; skill: string; code: string; out: string; wait: boolean; /** 代码跑出错了 */ bad?: boolean; files: { name: string; src: string }[] }
+
 export interface Run {
   id: string
   order: number
@@ -71,26 +76,32 @@ export interface Run {
   began?: number
   /** 只有本人看得到 */
   only?: boolean
-  /** 从跟哪个 Bot 的私下聊天里派出来的 */
-  chat?: BotId
+  /** 在哪个对话里说的。没有就是第一个 */
+  thread?: string
+  /** 人说的原话 */
+  words?: string
+  /** 组长边干边说的话。第一句是打算怎么干 */
+  talks?: string[]
+  /** 跑过的代码，和跑出来的表、图 */
+  labs?: Lab[]
+  /** 连同交给别的 Bot 的，一共写了几段 */
+  wrote?: number
   /** 连不上 Codex，放的是录制 */
   recorded?: boolean
   /** 人对组长说过的话，管一整趟 */
   notes?: Steer[]
-  /** 交回的正文 */
-  segs?: Seg[]
   /** 还缺什么、要留意什么。只提醒 */
   lacks?: string[]
 }
 /** Bot 的主人、派这趟活的人，能打断、插话 */
-export const maySteer = (r: Pick<Run, 'bot' | 'who'>, as: Role) => BOTS[r.bot].owner === as || r.who === as
+export const maySteer = (r: Pick<Run, 'bot' | 'who'>, as: Role) => botOf(r.bot).owner === as || r.who === as
 
 /** 这趟活派了几个子 Agent、找了哪些 Bot。数目从调用记录里数，不另写，所以不会对不上 */
 export const crewOf = (r: Pick<Run, 'calls'>) => new Set(r.calls.flatMap((c) => c.sub ?? [])).size
 export const helpersOf = (r: Run) => [...new Set(r.calls.flatMap((c) => c.help ?? []))]
 export function planOf(r: Run): string {
   const n = crewOf(r)
-  const help = helpersOf(r).map((b) => BOTS[b].name).join('、')
+  const help = helpersOf(r).map((b) => botOf(b).name).join('、')
   const how = [n && `派了 ${n} 个子 Agent`, help && `找${spaced(help)}帮忙`].filter(Boolean).join('，')
   return `${how || '自己做，没派子 Agent'}。${r.why}`
 }

@@ -1,8 +1,10 @@
 /**
- * 调度过程和副聊天。
+ * 调度过程，和谁在干什么。
  * 过程按记录一步一步放出来：先想怎么安排，再派子 Agent 同时做，交活后组长收尾。
- * 副聊天是组长和一个子 Agent 的对话，从同一份记录推导，不另写。
+ * 聊天里一个人一行：谁、正在干什么、干完打勾。点开一行，看组长怎么交代、它交回了什么，从同一份记录推导，不另写。
  */
+import { botOf } from './bots'
+import { BUILT_IN, mcpOf } from './mcp'
 import { planOf, runs, type Call, type Run } from './runs'
 import { halted } from './state'
 import type { AppState, BotId, Role, Steer } from './types'
@@ -78,8 +80,31 @@ export const held = (list: Run[], tick: number, stopped: (key: string) => boolea
   const now = spread(list, tick), next = spread(list, tick + 1)
   return list.some((r, i) => next[i] >= 0 && subsOf(r, next[i]).some((x) => x.state === 'done' && stopped(x.key) && !subsOf(r, Math.max(now[i], 0)).some((y) => y.key === x.key && y.state === 'done')))
 }
-/** Bot 下面只留当前这趟活的副聊天。一开新的活，旧的就收走，去过程追溯里看；没做完的不收 */
-export const current = (list: Run[]) => list.filter((r, i) => i === list.length - 1 || r.status === 'run')
+/* ---------- 谁在干什么 ---------- */
+
+/** 一行：一个子 Agent，或者组长自己。now：正在干什么，干完了就是交回了什么 */
+export interface Hand { key: string; name: string; bot: BotId; lead?: boolean; state: Sub['state'] | 'bad'; now: string; sub?: Sub }
+const first = (t: string) => t.replace(/[“”「」]/g, '').split(/\n/).map((x) => x.replace(/^[\s\-•·\d.、]+/, '').trim()).find(Boolean)?.split(/[。！？；]/)[0] ?? ''
+/** 工具的本名不给人看 */
+const doing = (c?: Call) => (!c ? '' : BUILT_IN.includes(c.code) || mcpOf(c.code) || c.tool !== c.code ? `正在${c.tool}` : '正在用接进来的工具')
+/** kid：交给别的 Bot 的那一趟。t：录好的放到第几拍 */
+export function handsOf(r: Run, t?: number, stopped?: (key: string) => boolean, kid?: (id: string) => Run | undefined): Hand[] {
+  const steps = t === undefined ? r.calls.map((c): Step => (c.wait ? 'run' : 'done')) : stepsAt(r, t)
+  const out = subsOf(r, t, stopped).map((x): Hand => {
+    const deep = [...(x.c.steps ?? []), ...(kid?.(x.c.child ?? '')?.calls ?? [])].findLast((c) => c.wait && !c.sub)
+    return {
+      key: x.key, name: x.name, bot: x.c.help ?? r.bot, sub: x, state: x.c.bad ? 'bad' : x.state,
+      now: x.state === 'stop' ? '停下了' : x.state === 'wait' ? '还没轮到' : x.state === 'run' ? doing(deep) || first(x.c.ask) : first(x.c.got) || '做完了',
+    }
+  })
+  const over = t === undefined ? r.status !== 'run' : isOver(r, t)
+  const own = r.calls.map((c, i) => ({ c, s: steps[i] })).filter((x) => !x.c.sub)
+  const busy = out.some((h) => h.state === 'run' || h.state === 'stop')
+  const now = own.findLast((x) => x.s === 'run')?.c
+  const lead: Hand = { key: `${r.id}-0`, name: botOf(r.bot).name, bot: r.bot, lead: true, state: halted(r.notes) && !over ? 'stop' : over ? (r.status === 'warn' && !!r.began ? 'bad' : 'done') : busy ? 'wait' : 'run',
+    now: over ? (r.wrote ? `写了 ${r.wrote} 段` : own.length ? own.at(-1)!.c.got : '合起来了') : halted(r.notes) ? '停下了' : busy ? '等大家交回来' : doing(now) || ((r.talks?.length ?? 0) > 1 ? first(r.talks!.at(-1)!) : out.length ? '正在合起来' : r.talks?.length || r.why ? '正在做' : '正在想') }
+  return [...out, lead]
+}
 
 export interface Talk { who: 'lead' | 'sub' | 'man'; by?: Role; text: string; call?: boolean; steps?: Call[] }
 /** 组长交代什么、中途问过什么、怎么交活、组长收不收 */

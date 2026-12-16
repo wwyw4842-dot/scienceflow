@@ -1,80 +1,151 @@
-import { useEffect, useRef, useState } from 'react'
-import { BOTS, spaced } from '../domain/bots'
-import { MEMBERS } from '../domain/copy'
-import { partyName } from '../domain/feed'
-import { groups, isOver, planAt, stepsAt, ticksOf, type Step } from '../domain/live'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { botOf, spaced } from '../domain/bots'
+import { plainText } from '../domain/checks'
+import { handsOf, isOver, planAt, talkOf, ticksOf, type Hand } from '../domain/live'
+import { nowOf, textOf, type Part, type Version } from '../domain/paper'
 import { maySteer, type Run } from '../domain/runs'
-import type { BotId } from '../domain/types'
-import { halted, isStopped } from '../domain/state'
+import { isStopped } from '../domain/state'
+import { MEMBERS } from '../domain/copy'
+import type { BotId, Draft } from '../domain/types'
 import { useLive, useRuns, useStore, type Job } from '../store'
 import { Icon } from './Icon'
-import { Avatar } from './bits'
+import { Labs } from './Labs'
+import { Fold, useNew } from './motion'
+import { showPaper } from './Preview'
+import { Avatar, Words } from './bits'
 
-const SAY: Record<Step, string> = { wait: '还没轮到', run: '正在做', done: '做完了' }
+/* ---------- 写好的稿子，在聊天里只留一行，点了右边就翻过去 ---------- */
 
-/** 一趟正在做的活：怎么想的、派给谁、谁先交活。steps：每一步到哪了；live：现在真的在做，能打断，不是重放 */
-function Doing({ r, steps, plan, over, live }: { r: Run; steps: Step[]; plan: string | null; over?: boolean; live?: boolean }) {
-  const { s, role, steer, go } = useStore()
-  const own = live && maySteer(r, role)
-  // 整趟也能打断、插话。录好的那条线只能管到子 Agent
-  const lead = own && !!r.began
-  const held = halted(r.notes)
+const Chip = ({ p, v }: { p: Part; v: Version }) => {
+  const { look } = useStore()
+  return <button className="doc" onClick={() => { showPaper(); look(p.name, v === nowOf(p) ? undefined : v.id) }}><Icon name="file" small /><b>{p.name}</b><span>{v.name}</span><Icon name="right" small /></button>
+}
+export function DocChips({ run, drafts = [] }: { run?: string; drafts?: Draft['id'][] }) {
+  const { paper } = useStore()
+  const hit = paper.flatMap((p) => { const v = p.versions.filter((x) => (run && x.run === run) || (x.draft && drafts.includes(x.draft))); return (run ? v.slice(-1) : v).map((x) => ({ p, v: x })) })
+  return hit.length ? <div className="docs">{hit.map(({ p, v }) => <Chip key={p.name + v.id} p={p} v={v} />)}</div> : null
+}
+
+/* ---------- 一趟活 ---------- */
+
+/** 人看的话：正文已经在右边了，这里不再贴一遍 */
+function speech(text: string, parts: Part[]): string {
+  const same = (t: string) => t.replace(/\s/g, '')
+  const body = new Set(parts.flatMap((p) => p.versions.flatMap((v) => [...v.paras.map((x) => same(plainText(x.segs))), same(textOf(v))])))
+  return text.split(/\n\s*\n/).filter((t) => !/^\s*-{3,}\s*$/.test(t) && !body.has(same(t))).join('\n\n').trim() || '写好了。'
+}
+
+function Mark({ s }: { s: Hand['state'] }) {
+  return s === 'run' ? <span className="spin sm" /> : <i key={s} className={`mk ${s}`}>{s === 'done' ? <Icon name="check" /> : { bad: '!', stop: '‖', wait: '' }[s]}</i>
+}
+const STATE: Record<Hand['state'], string> = { run: '正在做', done: '做完了', bad: '没做成', stop: '停下了', wait: '等着' }
+
+/** 一个人一行：谁、正在干什么、干完打勾。点开看组长怎么交代、交回了什么，能插话、能停 */
+function HandRow({ h, r, can, i }: { h: Hand; r: Run; can: boolean; i: number }) {
+  const { s, steer, role } = useStore()
+  const [on, setOn] = useState(false)
+  const own = r.calls.filter((c) => !c.sub)
+  const open = h.lead ? own.length > 0 : true
+  const talks = h.sub && talkOf(h.sub, r.began ? undefined : s.steer[h.key])
+  const may = can && !!h.sub && (h.state === 'run' || h.state === 'stop')
+  const name = { lead: '组长', sub: h.name }
   return (
-    <div className={`run live ${over ? r.status : ''}`}>
-      <div className="run-h"><Avatar who={r.bot} size="sm" /><span className="run-t">{over ? r.line : r.task}</span>{over ? <span className="run-m">{r.status === 'warn' ? '!' : '✓'}</span> : <>{lead && <button className="link" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '打断'}</button>}{held ? <span className="run-m">停下了</span> : <span className="spin sm" />}</>}</div>
-      {!over && (
-        <div className="run-x">
-          <div className="run-by">{partyName(r.by)}让它做的{r.only && '，只有你看得到'}</div>
-          <p className="plan"><b>怎么安排：</b>{plan ?? '正在判断，自己做还是派子 Agent……'}</p>
-          {groups(plan || r.began ? r.calls : []).map((g) => {
-            const rows = g.list.map(({ c, i }) => {
-              const key = `${r.id}-${c.sub}`
-              const stop = !!c.sub && steps[i] === 'run' && !!live && (isStopped(s, key) || halted(c.notes))
-              return (
-              <div key={i} className={`lv st-${stop ? 'stop' : steps[i]}`}>
-                <span className="call-ic">{stop ? '‖' : steps[i] === 'run' ? <span className="spin sm" /> : steps[i] === 'done' ? '✓' : i + 1}</span>
-                <span className="call-t"><b>{c.tool}</b><span>{c.ask}</span>{!!c.steps?.length && <ul className="lv-s">{c.steps.map((x, k) => <li key={k} className={x.wait ? 'on' : ''}>{x.tool}{x.ask && `：${x.ask}`}{!x.wait && `，${x.got}`}</li>)}</ul>}</span>
-                {c.sub && <span className="call-w">子 Agent {c.sub}{steps[i] === 'done' ? '，交活了' : stop ? '，停下了' : ''}</span>}
-                {own && c.sub && steps[i] === 'run' && (stop ? <button className="link" onClick={() => go(`bot/${r.bot}/sub-${key}`)}>说怎么改</button> : <button className="link" onClick={() => steer(key, 'stop')}>打断</button>)}
-                {c.help && <span className="call-w"><Avatar who={c.help} size="sm" />{BOTS[c.help].name}</span>}
-                <span className="sr">{stop ? '停下了' : SAY[steps[i]]}</span>
-              </div>
-              )
-            })
-            return g.crew ? <div key={g.list[0].i} className="crew">{rows}</div> : rows
-          })}
-          {r.notes?.filter((k) => k.kind === 'say').map((k, i) => <p key={i} className="lv-n words"><b>{MEMBERS[k.by]?.name}：</b>{k.text}{k.warn && <span className="warn-t">（{k.warn}）</span>}</p>)}
-          {lead && !r.id.includes('/') && <Say onSay={(t) => steer(`${r.id}-0`, 'say', t)} />}
+    <li className={`hand ${h.state}`} style={{ '--i': i } as CSSProperties}>
+      <button className="hand-h" aria-expanded={open ? on : undefined} disabled={!open} onClick={() => setOn(!on)}>
+        {h.lead || h.bot !== r.bot ? <Avatar who={h.bot} size="sm" /> : <Avatar who={r.bot} size="sm" mark={[...h.name][0]} />}
+        <b>{h.name}</b><span className="hand-n">{h.now}</span><Mark s={h.state} /><span className="sr">{STATE[h.state]}</span>
+      </button>
+      <Fold open={on}>
+        <div className="hand-x">
+          {h.lead && own.map((c, i) => <p key={i}><b>{c.tool}</b>{c.got || c.ask}</p>)}
+          {talks?.map((l, i) => (
+            <div key={i} className={l.who}><b>{l.who === 'man' ? (l.by === role ? '你' : MEMBERS[l.by!].name) : name[l.who]}</b>
+              <div className="words">{l.text}{l.steps?.map((c, k) => <span key={k} className="hand-s">{c.tool}{c.ask && `：${c.ask}`}{c.got && `，${c.got}`}</span>)}</div>
+            </div>
+          ))}
+          {may && <Say name={h.name} onSay={(t) => steer(h.key, 'say', t)}><button type="button" className="btn sec" onClick={() => steer(h.key, h.state === 'stop' ? 'go' : 'stop')}>{h.state === 'stop' ? '接着做' : '停下'}</button></Say>}
         </div>
-      )}
-    </div>
+      </Fold>
+    </li>
   )
 }
 
 /** 边做边插一句 */
-function Say({ onSay }: { onSay: (t: string) => void }) {
+function Say({ name, onSay, children }: { name?: string; onSay: (t: string) => void; children?: React.ReactNode }) {
   const [text, setText] = useState('')
+  const hint = name ? `跟${name}说一句` : '插一句，照着改'
   return (
-    <form className="memo-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { onSay(text); setText('') } }}>
-      <input aria-label="插一句" placeholder="插一句，它照着改" value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="btn sec">发送</button>
+    <form className="say-f" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { onSay(text); setText('') } }}>
+      <input aria-label={name ? `跟${name}说一句` : '插一句'} placeholder={hint} value={text} onChange={(e) => setText(e.target.value)} />
+      {children}
     </form>
   )
 }
 
-/** 录好的一趟活，放到第 t 拍的样子 */
-const LiveRun = ({ r, t, live }: { r: Run; t: number; live?: boolean }) => <Doing r={r} steps={stepsAt(r, t)} plan={planAt(r, t)} over={isOver(r, t)} live={live} />
-/** 真在跑的一趟，直接摊开 */
-export const RealRun = ({ r }: { r: Run }) => <Doing r={r} steps={r.calls.map((c) => (c.wait ? 'run' : 'done'))} plan={r.why || null} live />
+const Took = ({ since }: { since: number }) => {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
+  return <span className="took">{Math.max(1, Math.round((now - since) / 1000))} 秒</span>
+}
 
-/** 正在干活：一趟接一趟放出来。only：只看这个 Bot 的 */
+/** 一趟活：先说打算怎么干，再看谁在干什么，做完收成一行。t：录好的放到第几拍；host：现在是谁的聊天页；still：只是重放 */
+export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; still?: boolean }) {
+  const { s, role, steer, paper, skip, playing } = useStore()
+  const all = useRuns()
+  const [on, setOn] = useState(false)
+  const over = t === undefined ? r.status !== 'run' : isOver(r, t)
+  const hands = handsOf(r, t, (k) => isStopped(s, k), (id) => all.find((x) => x.id === id))
+  const crew = hands.length > 1
+  const tape = playing === r.id
+  const can = !still && !over && maySteer(r, role) && !tape
+  // 整趟也能停、能插话。录好的那条线只能管到一个一个的子 Agent
+  const whole = can && !!r.began
+  const lead = hands.at(-1)!
+  const held = lead.state === 'stop'
+  // 交给别的 Bot 跑的，也摆出来
+  const labs = [r, ...all.filter((x) => x.id.startsWith(`${r.id}/`))].flatMap((x) => x.labs ?? [])
+  const say = labs.length && r.talks?.[0] ? r.talks[0] : over ? (r.began ? speech(r.line, paper) : r.line) : r.talks?.[0] ?? (t === undefined || planAt(r, t) ? r.why : '')
+  const root = r.id.split('/')[0]
+  const stop = whole && <button type="button" className="btn sec" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>
+  const list = <ul className="hands" aria-label="谁在干什么">{hands.map((h, i) => <HandRow key={h.key} h={h} r={r} can={can} i={i} />)}</ul>
+  const born = useNew()
+  const note = [crew && `${hands.length} 个一起做`, over && r.cost].filter(Boolean).join('，')
+  return (
+    <div className={`work ${over ? r.status : 'live'}${born}`}>
+      <Avatar who={r.bot} size="sm" />
+      <div className="work-b">
+        {host !== r.bot && <b className="nm">{botOf(r.bot).name}</b>}
+        <div className="work-t">
+          {say && <Words text={say} />}
+          {r.recorded && <em className="eg">录好的</em>}
+          {over && !labs.length && (crew || r.calls.length > 0) && <button className="fold" aria-expanded={on} onClick={() => setOn(!on)}>{note || '怎么做的'}<Icon name="down" small /></button>}
+        </div>
+        {labs.length > 0 && <Labs list={labs} />}
+        {labs.length > 0 && over && <Words text={r.line} />}
+        {/* 干活时摊开，干完慢慢收成一行 */}
+        <Fold open={over ? on && !labs.length : crew}>
+          <div className="team-c">
+            {list}
+            {!over && (whole || tape) && <div className="team-f">{whole ? <Say onSay={(x) => steer(`${r.id}-0`, 'say', x)}><Took since={r.began!} />{stop}</Say> : <><Took since={r.began!} /><button className="link" onClick={skip}>直接看结果</button></>}</div>}
+          </div>
+        </Fold>
+        {!over && !crew && <div className="typing">{held ? <Mark s="stop" /> : <span className="spin sm" />}<span role="status">{lead.now}</span>{stop}</div>}
+        {r.notes?.filter((k) => k.kind === 'say').map((k, i) => <p key={i} className="lv-n words"><b>{MEMBERS[k.by]?.name}：</b>{k.text}{k.warn && <span className="warn-t">（{k.warn}）</span>}</p>)}
+        {over && (r.began ? <DocChips run={root} /> : r.out?.t === 'draft' && <DocChips drafts={[r.out.id]} />)}
+        {over && !!r.lacks?.length && <p className="warn-t">{r.lacks.join('；')}</p>}
+      </div>
+    </div>
+  )
+}
+
+/** 录好的那条线正在放：一趟接一趟。only：只看这个 Bot 的 */
 export function LiveJob({ job, only }: { job: Job; only?: BotId }) {
   const { skip } = useStore()
   const shown = useLive().filter((x) => !only || x.r.bot === only)
   return (
     <div className="live-j">
-      <div className="typing"><span className="spin sm" /><span role="status">{shown.length ? `${spaced(BOTS[shown.at(-1)!.r.bot].name)}正在做（播放录好的示例）` : job.title}</span>{job.ids.length > 0 && <button className="link" onClick={skip}>不看过程，直接看结果</button>}</div>
-      {shown.map((x) => <LiveRun key={x.r.id} r={x.r} t={x.t} live />)}
+      {shown.map((x) => <Work key={x.r.id} r={x.r} t={x.t} host={only ?? 'main'} />)}
+      <div className="typing"><span className="spin sm" /><span role="status">{shown.length ? `${spaced(botOf(shown.at(-1)!.r.bot).name)}正在做（播放录好的示例）` : job.title}</span>{job.ids.length > 0 && <button className="link" onClick={skip}>不看过程，直接看结果</button>}</div>
     </div>
   )
 }
@@ -90,19 +161,16 @@ export function Replay({ r, onEnd }: { r: Run; onEnd: () => void }) {
   }, [t, last, onEnd])
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => box.current?.focus(), [])
-  return <div ref={box} tabIndex={-1} className="re"><LiveRun r={r} t={Math.min(t, last)} /></div>
+  return <div ref={box} tabIndex={-1} className="re"><Work r={r} t={Math.min(t, last)} still /></div>
 }
 
-/** 不在聊天页时，右下角告诉一声正在干活 */
+/** 不在聊天页时，右上角告诉一声正在干活 */
 export function LiveBar() {
   const { job, go, route } = useStore()
   const shown = useLive().at(-1)?.r
-  const real = useRuns().findLast((r) => r.began && r.status === 'run')
+  const real = useRuns().findLast((r) => r.began && r.status === 'run' && !r.id.includes('/'))
   const now = shown ?? real
-  // 聊天页里本来就看得到过程，别的页面才提示
-  // 副聊天里也不放，免得盖住“打断”；那里和左边都写着它的状态
-  const here = route.id ?? 'main'
-  const chat = route.page === 'bot' && ((!route.sub && (here === 'main' ? !now?.only || now.chat === 'main' : here === now?.bot || here === now?.chat)) || !!route.sub?.startsWith('sub-'))
-  if ((!job && !now) || chat) return null
-  return <div className="live-bar" role="status"><span className="spin sm" /><span>{now ? `${spaced(BOTS[now.bot].name)}正在做：${now.task}` : job!.title}</span><button className="link" onClick={() => go(`bot/${now?.only ? (now.chat ?? now.bot) : 'main'}`)}>看过程<Icon name="right" small /></button></div>
+  // 聊天页里左边写着谁在忙，过程也看得到，别的页面才提示
+  if ((!job && !now) || route.page === 'bot') return null
+  return <div className="live-bar" role="status"><span className="spin sm" /><span>{now ? `${spaced(botOf(now.bot).name)}正在做：${now.task}` : job!.title}</span><button className="link" onClick={() => go(real && now === real ? `bot/${real.bot}${real.thread ? `/c-${real.thread}` : ''}` : 'bot/main')}>看过程<Icon name="right" small /></button></div>
 }

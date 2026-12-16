@@ -9,17 +9,17 @@ import statSoul from '../bots/stat/soul.md?raw'
 import statFlow from '../bots/stat/workflow.md?raw'
 import writeSoul from '../bots/write/soul.md?raw'
 import writeFlow from '../bots/write/workflow.md?raw'
-import { SKILLS, skillsOf } from '../domain/bots'
+import { SKILLS, isCore, nameWhyNot, skillsOf } from '../domain/bots'
 import { mcpsOfBot } from '../domain/mcp'
-import type { BotId } from '../domain/types'
+import type { BotId, CoreBot, OwnBot } from '../domain/types'
 import { useStore } from '../store'
 import { McpChip, SkillChip, type Open } from './Chips'
 import { Icon } from './Icon'
 import { MemoryList, Permissions } from './Memory'
 import { Markdown } from './bits'
 
-const SOUL: Record<BotId, string> = { main: mainSoul, write: writeSoul, stat: statSoul, check: checkSoul, gate: gateSoul }
-const FLOW: Record<BotId, string> = { main: mainFlow, write: writeFlow, stat: statFlow, check: checkFlow, gate: gateFlow }
+const SOUL: Record<CoreBot, string> = { main: mainSoul, write: writeSoul, stat: statSoul, check: checkSoul, gate: gateSoul }
+const FLOW: Record<CoreBot, string> = { main: mainFlow, write: writeFlow, stat: statFlow, check: checkFlow, gate: gateFlow }
 
 const FILES = ['soul.md', 'workflow.md', 'memory.md', 'permissions.md'] as const
 
@@ -36,6 +36,37 @@ function Related({ id, onOpen }: { id: BotId; onOpen: (o: Open) => void }) {
   )
 }
 
+/** 自己建的 Bot：名字、那句话、说明书都能改 */
+function OwnFile({ b }: { b: OwnBot }) {
+  const { mine, setBot, dropBot, notify, go, lib } = useStore()
+  const [name, setName] = useState(b.name)
+  const [job, setJob] = useState(b.job)
+  const [soul, setSoul] = useState(b.soul ?? '')
+  const [sure, setSure] = useState(false)
+  const [tab, setTab] = useState<'memory' | 'permissions'>('memory')
+  const skills = lib?.skills.filter((k) => k.bot === b.id) ?? []
+  const save = async () => {
+    const no = nameWhyNot(name, mine, b.id) || (job.trim() ? '' : '写一句它干什么')
+    if (no) return notify(no)
+    // 说明书第一行就是那句话。两处都动了，以那句话为准
+    const x = { ...(name.trim() !== b.name && { name: name.trim() }), ...(job.trim() !== b.job ? { job: job.trim() } : soul !== (b.soul ?? '') ? { soul } : {}) }
+    if (!Object.keys(x).length || (await setBot({ id: b.id, ...x }))) notify('存好了')
+  }
+  return (
+    <div className="files own-f">
+      <form onSubmit={(e) => { e.preventDefault(); void save() }}>
+        <label className="f-l" htmlFor="own-n">名字</label><input id="own-n" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} />
+        <label className="f-l" htmlFor="own-j">一句话，它干什么</label><input id="own-j" maxLength={200} value={job} onChange={(e) => setJob(e.target.value)} />
+        {b.soul !== undefined && <><label className="f-l" htmlFor="own-s">说明书</label><textarea id="own-s" rows={10} value={soul} onChange={(e) => setSoul(e.target.value)} /></>}
+        <div className="own-a"><button className="btn pri">保存</button>{sure ? <><button type="button" className="btn sec" onClick={() => { dropBot(b.id); go('bot/main') }}>确定删掉</button><button type="button" className="link" onClick={() => setSure(false)}>不删</button></> : <button type="button" className="link" onClick={() => setSure(true)}>删掉这个 Bot</button>}</div>
+      </form>
+      {skills.length > 0 && <dl className="rel"><div><dt>会的技能</dt><dd className="lks">{skills.map((k) => <button key={k.name} className="lk" onClick={() => go('library/made')}>{k.name}</button>)}</dd></div></dl>}
+      <div className="file-tabs" role="group" aria-label="文件">{(['memory', 'permissions'] as const).map((f) => <button key={f} className={f === tab ? 'on' : ''} aria-pressed={f === tab} onClick={() => setTab(f)}><Icon name="file" small />{f}.md</button>)}</div>
+      {tab === 'memory' ? <MemoryList id={b.id} /> : <Permissions id={b.id} />}
+    </div>
+  )
+}
+
 /** Bot 自己的档案：它是谁、怎么干活、记得什么、能做什么 */
 export function BotFiles({ id, onOpen }: { id: BotId; onOpen?: (o: Open) => void }) {
   const { go } = useStore()
@@ -45,6 +76,8 @@ export function BotFiles({ id, onOpen }: { id: BotId; onOpen?: (o: Open) => void
     const k = SKILLS.find((x) => x.name === name)
     if (k) open({ t: 'skill', id: k.id })
   }
+  const mine = useStore().mine.find((b) => b.id === id)
+  if (!isCore(id)) return mine ? <OwnFile key={mine.name + mine.job + mine.soul} b={mine} /> : null
   return (
     <div className="files">
       <Related id={id} onOpen={open} />

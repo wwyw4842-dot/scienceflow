@@ -1,143 +1,183 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { UNKNOWN, answer, isQuestion } from '../domain/answer'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { answer, isQuestion } from '../domain/answer'
 import { asks, sayIt } from '../domain/asks'
-import { BOTS, jobOf, spaced } from '../domain/bots'
-import { plainText } from '../domain/checks'
+import { botOf, isCore, jobOf, spaced, toMake, triesOf } from '../domain/bots'
+import { chatsOf, linesOf, newThread, seenKey, threadIn, type Line } from '../domain/chats'
 import { MEMBERS } from '../domain/copy'
 import { partyName } from '../domain/feed'
-import { homeOf, ideaWhyNot, maybeIdea, toIdea, whoSees } from '../domain/ideas'
+import { homeOf, ideaWhyNot, maybeIdea, toIdea } from '../domain/ideas'
 import { toRemember } from '../domain/memory'
 import { plan } from '../domain/plan'
-import { digest, orderOf, type Output, type Run } from '../domain/runs'
-import { currentDraft, interpretStatus, lacksOf, noteFits, phaseOf } from '../domain/state'
-import type { AppState, BotId, IdeaView, Party, Role, Slot } from '../domain/types'
+import { digest, type Output, type Run } from '../domain/runs'
+import { currentDraft, draftName, interpretStatus, lacksOf, phaseOf } from '../domain/state'
+import type { BotId, CoreBot, Party, Role, Slot } from '../domain/types'
 import { JIA_WORDS, detectAnchorConflict, detectAnchorWish, detectSlots } from '../replay/fakeAi'
-import { useLive, useRuns, useStore } from '../store'
+import { talkKey, useRuns, useStore } from '../store'
 import { AskCard, Lacks, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
+import { BotFace } from '../ui/Face'
 import { Icon } from '../ui/Icon'
 import { Hint, Ideas } from '../ui/Ideas'
-import { LiveJob } from '../ui/Live'
+import { DocChips, LiveJob, Work } from '../ui/Live'
 import { Slips } from '../ui/Made'
+import { NewBot } from '../ui/NewBot'
+import { Folders } from '../ui/Folders'
+import { Glide, Later, follow, useNew, useSettle, useStay } from '../ui/motion'
+import { Preview, showPaper, togglePane, turnToPaper, usePane } from '../ui/Preview'
 import { ProposeAnchor, type Wish } from '../ui/ProposeAnchor'
-import { SubChat } from '../ui/Subs'
 import { Team } from '../ui/Team'
 import { Avatar } from '../ui/bits'
-import { OutputView, RunView, Written } from '../ui/blocks'
+import { OutputView } from '../ui/blocks'
 
-type Line = { id: string; order: number } & ({ t: 'said'; by: Party; text: string; at: string; about?: string } | { t: 'did'; by: Role; text: string; at: string } | { t: 'run'; r: Run })
-
-/** 总管的聊天：课题组三个人看到的是同一条故事线 */
-function story(s: AppState, role: Role, list: Run[]): Line[] {
-  const out: Line[] = []
-  for (const u of s.utterances)
-    if (['结果解读与成文', '改判规范', '批注'].includes(u.where) || u.where.endsWith('变更提议'))
-      out.push({ id: u.id, order: orderOf(u.id), t: 'said', by: u.by, text: u.text, at: u.at, about: u.where.endsWith('变更提议') ? `提议改${u.where.replace('变更提议', '')}，理由是` : u.where === '批注' ? '写了批注' : undefined })
-  for (const e of s.trace)
-    if (['interpret', 'anchors'].includes(e.node) && e.by && (e.kind === 'decide' || e.kind === 'final'))
-      out.push({ id: e.id, order: orderOf(e.id), t: 'did', by: e.by, text: e.title.replace(/^(张老师|乙)/, '') + (e.quote ? `：“${e.quote}”` : ''), at: e.at })
-  // 私下派的活不进大家共同的故事线，在派它的那段聊天里
-  for (const r of list) if (orderOf('c10') < r.order && (!r.only || r.chat === 'main')) out.push({ id: r.id, order: r.order, t: 'run', r })
-  return [...out, ...private_(s, 'main', role)].sort((a, b) => a.order - b.order)
-}
-/** 自己和这个 Bot 的问答，只有自己看得到 */
-const private_ = (s: AppState, bot: BotId, role: Role): Line[] =>
-  s.messages.filter((m) => (m.from === role && m.to === bot) || (m.from === bot && m.to === role)).map((m) => ({ id: m.id, order: orderOf(m.id), t: 'said', by: m.from, text: m.text, at: m.at }))
-
-/** 稿子、两版、表 3 在故事线里直接摊开。正在问的那件事已经带着内容，就不再重复一遍 */
-const big = (r: Run) => !!r.out && (r.out.t === 'draft' || r.out.t === 'pair' || (r.out.t === 'table' && r.out.id === 't3'))
 const same = (a?: Output, b?: Output) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b)
 
+/** 聊天在左，稿子在右，中间能拖。窄屏变成两个标签 */
 export function BotScreen({ id }: { id: BotId }) {
-  const { s, role, route, go, job, setRole, asking } = useStore()
-  const files = route.sub === 'files'
-  const main = id === 'main'
-  const planning = main && route.sub === 'plan'
-  const team = route.sub === 'team'
-  // “想法”只在自己的 Bot 里有，别人点进来看不到这一页
-  const own = BOTS[id].owner === role
-  const thinking = own && !!route.sub?.startsWith('ideas')
+  const { role, route, go, paper } = useStore()
+  const [sheet, setSheet] = useState(false)
+  const tab = route.sub === 'files' || route.sub === 'plan' || route.sub === 'team' ? route.sub : route.sub?.startsWith('ideas') ? 'ideas' : 'chat'
+  // 在看聊天时稿子有了新的，标签上有个小点
+  const size = paper.reduce((n, p) => n + p.versions.reduce((k, v) => k + 1 + v.paras.length, 0), 0)
+  const [had, setHad] = useState(size)
+  useEffect(() => { if (sheet) setHad(size) }, [sheet, size])
+  // 稿子多出一段，翻过去看。一趟活只翻一次，人再翻走就不拉回来
+  const writer = useRuns().findLast((r) => r.began && r.status === 'run' && !r.id.includes('/'))?.id
+  const seen = useRef({ size, run: '' })
+  useEffect(() => {
+    if (size > seen.current.size && writer && seen.current.run !== writer) { seen.current.run = writer; turnToPaper() }
+    seen.current.size = size
+  }, [size, writer])
+  // 五个固定的才有小组协作；想法记在自己的那个 Bot 里，别人点进来看不到这一页
+  const pane = usePane()
+  const side = useStay(pane.on, 380)
+  const tabs: [string, string][] = [['chat', '聊天'], ...(id === 'main' ? [['plan', '计划']] : []), ...(id === homeOf(role) ? [['ideas', '想法']] : []), ...(isCore(id) ? [['team', '小组协作']] : []), ['files', '档案']] as [string, string][]
+  const open = (k: string) => { setSheet(false); if (k !== 'chat' || tab !== 'chat') go(`bot/${id}${k === 'chat' ? '' : `/${k}`}`) }
+  return (
+    <div className={`desk${sheet ? ' on-paper' : ''}`}>
+      <div className="chat">
+        <div className="tabs" role="group" aria-label="看什么">
+          <Glide line sel="button.on" />
+          {tabs.map(([k, t]) => [
+            <button key={k} className={tab === k && !(sheet && k === 'chat') ? 'on' : ''} aria-pressed={tab === k && !sheet} onClick={() => open(k)}>{t}</button>,
+            k === 'chat' && <button key="sheet" className={`to-paper${sheet && tab === 'chat' ? ' on' : ''}`} aria-pressed={sheet && tab === 'chat'} onClick={() => { if (tab !== 'chat') go(`bot/${id}`); showPaper(); setSheet(true) }}>预览{size > had && !sheet && <span className="pip" />}</button>,
+          ])}
+          {tab === 'chat' && !pane.on && <button className="pane-b" onClick={togglePane}><Icon name="file" small />打开预览</button>}
+        </div>
+        {tab === 'files' ? <div className="files-w"><BotFiles key={id} id={id} /></div>
+          : tab === 'plan' ? <div className="files-w"><Plan /></div>
+          : tab === 'ideas' ? <div className="files-w"><Ideas at={route.sub?.slice(6)} /></div>
+          : tab === 'team' ? <div className="files-w"><Team id={id} /></div>
+          : <Talk key={threadIn(route.sub)} id={id} thread={threadIn(route.sub)} />}
+      </div>
+      {tab === 'chat' && side.here && <>{pane.on && <Grip />}<Preview shut={side.shut} /></>}
+    </div>
+  )
+}
+
+const WIDE = 'scienceflow-paper'
+/** 中间那条：拖着改两边的宽窄，键盘用左右键 */
+function Grip() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pct, setPct] = useState(() => { const n = Number(localStorage.getItem(WIDE)); return n >= 28 && n <= 68 ? n : 45 })
+  useLayoutEffect(() => { ref.current!.parentElement!.style.setProperty('--paper', `${pct}%`) }, [pct])
+  const set = (n: number) => { const x = Math.round(Math.min(68, Math.max(28, n))); setPct(x); try { localStorage.setItem(WIDE, String(x)) } catch { /* 不能存就只管这一次 */ } }
+  const drag = (e: PointerEvent) => { if (!e.buttons) return; const b = ref.current!.parentElement!.getBoundingClientRect(); set(((b.right - e.clientX) / b.width) * 100) }
+  return <div ref={ref} className="grip" role="separator" aria-orientation="vertical" aria-label="拖动改宽窄" aria-valuenow={pct} aria-valuemin={28} aria-valuemax={68} tabIndex={0} onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={drag} onKeyDown={(e) => { const d = { ArrowLeft: 4, ArrowRight: -4 }[e.key]; if (d) { e.preventDefault(); set(pct + d) } }} />
+}
+
+/** 右上角的“新对话”：不弹窗、不起名。本来就空着，就还在这一个 */
+export function NewTalk({ id }: { id: BotId }) {
+  const { s, role, go, route } = useStore()
+  const runs = useRuns()
+  const here = threadIn(route.sub)
+  const start = () => {
+    if (route.sub && !here || linesOf(s, id, here, role, runs).length) go(`bot/${id}/c-${newThread()}`)
+    document.querySelector<HTMLElement>('.composer textarea')?.focus()
+  }
+  return <button className="btn sec new-t" onClick={start}><Icon name="pen" small /><span>新对话</span></button>
+}
+
+function Talk({ id, thread }: { id: BotId; thread: string }) {
+  const { s, role, job, setRole, asking, act, agent } = useStore()
+  const main = id === 'main' && !thread
   const queue = useMemo(() => asks(s, role), [s, role])
   // 主线的问题，也出现在干这活的 Bot 那里（只有它的主人看得到）
-  const ask = queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && BOTS[id].owner === role))
-  const small = main ? queue.filter((a) => a !== ask) : []
+  const ask = thread ? undefined : queue.find((a) => (main ? a.main || a.urgent : a.main && WHERE[a.id] === id && botOf(id).owner === role))
+  const small = main ? queue.filter((a) => a !== ask && !a.card) : []
   const list = useRuns()
-  const lines = useMemo<Line[]>(() => (main ? story(s, role, list) : [...list.filter((r) => r.bot === id || r.chat === id).map((r) => ({ id: r.id, order: r.order, t: 'run' as const, r })), ...private_(s, id, role)].sort((a, b) => a.order - b.order)), [s, role, id, main, list])
+  const lines = useMemo(() => linesOf(s, id, thread, role, list), [s, id, thread, role, list])
   const log = useRef<HTMLDivElement>(null)
-  const busy = !!job
+  const busy = !!job && !thread
   // 人刚点的那一件、刚写的批注正在做，先不摆问题；总管自己接着做的不耽误别人说话
   const mine = busy && (!job.auto || job.auto === 'note')
   const phase = phaseOf(s)
   const others = (['jia', 'yi', 'pi'] as Role[]).filter((r) => r !== role && asks(s, r).some((a) => a.main))
   const tail = lines.at(-1)?.id
-  // 最新一稿直接摊开，旧稿收起。定稿后正文在最下面单独显示，这里都收起
-  const lastOut = phase === 'final' ? undefined : lines.findLast((l) => l.t === 'run' && big(l.r))?.id
+  const sending = asking.filter((x) => x.key === talkKey(id, thread))
+  // 送到了，还没开工
+  const last = s.messages.findLast((m) => m.run && m.to === id && m.from === role && (m.thread ?? '') === thread)
+  const waiting = sending.length > 0 || (agent !== 'off' && !!last && last.run !== undefined && !list.some((r) => r.id === last.run) && Date.now() - s.epoch > 0 && lines.at(-1)?.id === last.id)
+  const blank = !lines.length && !sending.length && !busy && !ask
+  // 看着的这个对话，做完的都算看过了
+  const done = chatsOf(s, id, role, list).find((c) => c.id === thread)?.done ?? 0
+  useEffect(() => { if (done) act({ type: 'see', as: role, thread: seenKey(id, thread), upto: done }, true) }, [done, act, role, id, thread])
+  const size = list.filter((r) => r.began && r.status === 'run').reduce((n, r) => n + r.calls.length + (r.talks?.length ?? 0) + (r.labs ?? []).reduce((k, x) => k + (x.wait ? 1 : 2), 0), 0)
   useEffect(() => {
     const el = log.current
     if (!el) return
     // 滚到底；但问题比屏幕还高时，从问题的第一行开始看。刚问过 Bot 时，先看到它的回答
-    const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh' : '.ask')
+    const q = el.querySelector<HTMLElement>(tail?.startsWith('m') ? '.fresh-q' : '.ask')
     const bottom = el.scrollHeight - el.clientHeight
     el.scrollTo({ top: q && !busy ? Math.min(bottom, q.offsetTop - el.offsetTop - 14) : bottom })
-  }, [tail, ask?.id, busy, files, planning, team, thinking])
+  }, [tail, ask?.id, busy, sending.length])
   // 放过程时，人在底部才跟着往下走；往上翻着看，就不打扰
-  const steps = useLive().length
   useEffect(() => {
     const el = log.current
-    if (el && busy && el.scrollHeight - el.scrollTop - el.clientHeight < 420) el.scrollTo({ top: el.scrollHeight })
-  }, [steps, busy])
-  if (route.sub?.startsWith('sub-')) return <SubChat bot={id} id={route.sub.slice(4)} />
-
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 900) return follow(el)
+  }, [size])
+  const hero = isCore(id) ? (id === 'main' ? HELLO[role] : `${jobOf(id, role)}。`) : `我是${botOf(id).name}，${jobOf(id, role).replace(/[。.]$/, '')}。`
+  const starts = isCore(id) ? (id === 'main' ? STARTS[role] : [EG[id]]) : triesOf(botOf(id))
+  const box = useRef<HTMLDivElement>(null)
+  useSettle(box, blank)
   return (
-    <div className="chat">
-      <div className="tabs" role="group" aria-label="看什么">
-        <button className={files || planning || team || thinking ? '' : 'on'} aria-pressed={!files && !planning && !team && !thinking} onClick={() => go(`bot/${id}`)}>聊天</button>
-        {main && <button className={planning ? 'on' : ''} aria-pressed={planning} onClick={() => go('bot/main/plan')}>计划</button>}
-        {own && <button className={thinking ? 'on' : ''} aria-pressed={thinking} onClick={() => go(`bot/${id}/ideas`)}>想法</button>}
-        <button className={team ? 'on' : ''} aria-pressed={team} onClick={() => go(`bot/${id}/team`)}>小组协作</button>
-        <button className={files ? 'on' : ''} aria-pressed={files} onClick={() => go(`bot/${id}/files`)}>档案</button>
-      </div>
-      {files ? <div className="files-w"><BotFiles id={id} /></div> : planning ? <div className="files-w"><Plan /></div> : thinking ? <div className="files-w"><Ideas at={route.sub?.slice(6)} /></div> : team ? <div className="files-w"><Team id={id} /></div> : (
-        <>
-          <div className="log" ref={log}>
-            <div className="log-in">
-              <Said by={id}>{main ? INTRO[role] : hello(id, role, lines.length > 0, s.ideaView)}</Said>
-              {main && role === 'pi' && <Digest />}
-              {lines.map((l) => <LineView key={l.id} l={l} main={main} me={role} asked={ask?.show} fold={l.id !== lastOut} fresh={l.id === lines.at(-2)?.id && l.id.startsWith('m')} />)}
-              {asking === id && <div className="typing"><span className="spin sm" /><span role="status">正在想</span></div>}
-              {job && <LiveJob job={job} only={main ? undefined : id} />}
-              {main && !mine && phase === 'final' && <Final />}
-              {main && !busy && !ask && (phase !== 'final' || others.length > 0) && (
-                <div className="idle">
-                  <p>{interpretStatus(s).label}，{interpretStatus(s).desc}。</p>
-                  {others.map((r) => <button key={r} className="btn sec" onClick={() => setRole(r)}>切到{MEMBERS[r].name}</button>)}
-                </div>
-              )}
-              {main && <Slips />}
-              {!mine && ask && <AskCard key={ask.id + JSON.stringify(ask.show)} ask={ask} />}
-              {main && !busy && !ask && small.map((a) => <SmallAsk key={a.id} ask={a} />)}
-              {main && !busy && ask && small.length > 0 && <button className="link more" onClick={() => go(`msg/${small[0].from}`)}>另外还有 {small.length} 件，在消息里</button>}
-            </div>
+    <Later><div className={blank ? 'talk blank' : 'talk'} ref={box}>
+      {blank ? <div className="hero"><BotFace bot={id} size="xl" /><h2>{hero}</h2></div> : (
+        <div className="log" ref={log}>
+          <div className="log-in">
+            {!isCore(id) && !thread && <Said by={id}>{hero}</Said>}
+            {main && role === 'pi' && phase !== 'empty' && <Digest />}
+            {lines.map((l) => <LineView key={l.id} l={l} host={id} me={role} asked={ask?.show} fresh={l.id === lines.at(-2)?.id && l.id.startsWith('m')} />)}
+            {sending.map((x, i) => <div key={i} className="mine new"><div className="words">{x.text}</div></div>)}
+            {waiting && <div className="typing in"><span className="spin sm" /><span role="status">正在想</span></div>}
+            {busy && <LiveJob job={job} only={main ? undefined : id} />}
+            {main && !mine && phase === 'final' && <Final />}
+            {main && !busy && !ask && s.drafts.length > 0 && (phase !== 'final' || others.length > 0) && (
+              <div className="idle">
+                <p>{interpretStatus(s).label}，{interpretStatus(s).desc}。</p>
+                {others.map((r) => <button key={r} className="btn sec" onClick={() => setRole(r)}>切到{MEMBERS[r].name}</button>)}
+              </div>
+            )}
+            {main && <Slips />}
+            {!mine && ask && <AskCard key={ask.id + JSON.stringify(ask.show)} ask={ask} />}
+            {main && !busy && !ask && small.map((a) => <SmallAsk key={a.id} ask={a} />)}
           </div>
-          <Composer id={id} />
-        </>
+        </div>
       )}
-    </div>
+      <Composer id={id} thread={thread} starts={blank ? starts : []} />
+    </div></Later>
   )
 }
 
 /** 主线问题对应的 Bot */
-const WHERE: Record<string, BotId> = { say: 'write', peer: 'stat', choose: 'gate', signoff: 'gate' }
-
-const INTRO: Record<Role, string> = {
-  jia: '你现在是甲，负责写论文。这一段怎么写，说一句就行，剩下的我来安排，做完告诉你。定稿以后也能接着改。',
-  yi: '你现在是乙。统计 Bot 算完的，你什么时候看都行，觉得不对就说。也可以问我进度和结果。',
-  pi: '你现在是张老师。选版本、写批注、定稿，什么时候都行。也可以问我进度和结果。',
+const WHERE: Record<string, CoreBot> = { peer: 'stat', choose: 'gate', signoff: 'gate' }
+const HELLO: Record<Role, string> = { jia: '今天写哪一段？', yi: '今天看哪个结果？', pi: '想先看什么？' }
+/** 空对话下面可点的开头，点了填进输入框 */
+const STARTS: Record<Role, string[]> = {
+  jia: ['写一段引言', '帮我建一个 Bot', '看看稿子哪里太平'],
+  yi: ['现在到哪一步了？', '拐点是多少？', '帮我建一个 Bot'],
+  pi: ['这周有什么变化？', '哪条红线没过？', '帮我建一个 Bot'],
 }
-const hello = (id: BotId, role: Role, any: boolean, view: IdeaView) => {
-  const o = BOTS[id].owner
-  return `${jobOf(id, role)}。${o && o !== role ? `我归${MEMBERS[o].name}管，你可以看我做了什么，也可以问我。${MEMBERS[o].name}私下跟我说的，你看不到；你问我的，别人也看不到。` : `${o ? `你跟我说的话只有你看得到。你现在写的想法，${whoSees(view, role)}` : ''}${any ? '' : '我还没有做过事。'}`}`
-}
+const EG: Record<CoreBot, string> = { main: '现在到哪一步了？', write: '用了哪些规范？', stat: '拐点是多少？', check: '哪条红线没过？', gate: '两版差在哪里？' }
 
 /** 总管排的先后：谁在做，谁在等，等什么 */
 function Plan() {
@@ -164,56 +204,59 @@ function Digest() {
 }
 
 function Final() {
-  const { s, notify } = useStore()
+  const { s } = useStore()
   const d = currentDraft(s)!
-  const copy = () => navigator.clipboard.writeText(plainText(d.segs)).then(() => notify('已复制'), () => notify('浏览器不让复制，请手动选中'))
-  return <div className="final"><OutputView out={{ t: 'draft', id: d.id }} /><Lacks list={lacksOf(s, d)} /><button className="btn pri" onClick={copy}>复制这一段</button></div>
+  return <div className="final"><b>✓ 定稿了，用的是{draftName(d.id)}</b><DocChips drafts={[d.id]} /><Lacks list={lacksOf(s, d)} /></div>
 }
 
 function Said({ by, children, at }: { by: Party; children: ReactNode; at?: string }) {
-  return <div className="said"><Avatar who={by} size="sm" /><div className="said-b"><div className="words">{children}</div>{at && <time>{at}</time>}</div></div>
+  return <div className={`said${useNew()}`}><Avatar who={by} size="sm" /><div className="said-b"><div className="words">{children}</div>{at && <time>{at}</time>}</div></div>
 }
 
-function LineView({ l, main, me, asked, fold, fresh }: { l: Line; main: boolean; me: Role; asked?: Output; fold?: boolean; fresh?: boolean }) {
+function LineView({ l, host, me, asked, fresh }: { l: Line; host: BotId; me: Role; asked?: Output; fresh?: boolean }) {
+  const born = useNew()
   switch (l.t) {
     case 'said':
-      return l.by === me ? <div className={fresh ? 'mine fresh' : 'mine'}>{l.about && <b className="nm">{l.about}</b>}<div className="words">{l.text}</div><time>{l.at}</time></div> : <Said by={l.by} at={l.at}>{l.by in MEMBERS && <b className="nm">{MEMBERS[l.by as Role].name}{l.about}</b>}{l.text}</Said>
+      return l.by === me ? <div className={(fresh ? 'mine fresh-q' : 'mine') + born}>{l.about && <b className="nm">{l.about}</b>}<div className="words">{l.text}</div><time>{l.at}</time></div> : <Said by={l.by} at={l.at}>{l.by in MEMBERS && <b className="nm">{MEMBERS[l.by as Role].name}{l.about}</b>}{l.text}</Said>
     case 'did':
       return <div className="did"><Avatar who={l.by} size="sm" />{l.by === me ? '你' : MEMBERS[l.by].name}{l.text}<time>{l.at}</time></div>
     case 'run':
-      {
-      const show = l.r.out && (!main || big(l.r)) && !same(l.r.out, asked)
-      return <><RunView r={l.r} chat={main} />{l.r.segs && <Written r={l.r} />}{show && (fold && main ? <details className="old"><summary>看{{ pair: '两版', table: '这张表', draft: '这一稿', checks: '检查结果' }[l.r.out!.t]}<Icon name="down" small /></summary><OutputView out={l.r.out!} why /></details> : <OutputView out={l.r.out!} why />)}</>
-    }
+      return <><Work r={l.r} host={host} />{shows(l.r, host) && !same(l.r.out, asked) && <OutputView out={l.r.out!} brief />}</>
   }
 }
+/** 表 3 在哪都摊开，检查结果只在检查 Bot 那里。稿子在右边，这里只有一行 */
+const shows = (r: Run, host: BotId) => r.out && r.out.t !== 'draft' && (host !== 'main' || r.out.t === 'pair' || (r.out.t === 'table' && r.out.id === 't3'))
 
-/** 在私人聊天里写的话，想当写作要求时带去总管那里。不落存档，用一次就清掉 */
-let draft = ''
-const leaveDraft = (t: string) => { draft = t }
-const takeDraft = () => { const t = draft; draft = ''; return t }
+/** 没写完的话留着：换个对话再回来还在，在私人聊天里写的也能带去总管那里。换人、刷新就没了 */
+const drafts = new Map<string, string>()
+const OFF = { off: '没接 Codex，现在干不了活。', replay: '没接 Codex，现在干不了活。', login: '还没登录 Codex，现在干不了活。', codex: '' }
 
-/** 底部输入框：什么时候都能发。在总管这里，甲说的是写作要求，张老师说的是批注，其余是向 Bot 提问 */
-function Composer({ id }: { id: BotId }) {
-  const { s, role, act, notify, go, route, agent, tell } = useStore()
+/** 底部输入框：什么时候都能发。没接 Codex 时，在总管的第一个对话里，甲说的是写作要求，张老师说的是批注，其余是向 Bot 提问 */
+function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: string[] }) {
+  const { s, role, act, notify, go, route, agent, tell, playing, playReel } = useStore()
   const run = useOption()
-  const [text, setText] = useState(() => (id === 'main' ? takeDraft() : ''))
+  const here = `${role}/${talkKey(id, thread)}`
+  const [text, put] = useState(() => drafts.get(here) ?? '')
+  const setText = (t: string) => { put(t); if (t) drafts.set(here, t); else drafts.delete(here) }
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (matchMedia('(min-width: 901px)').matches) box.current?.focus({ preventScroll: true }) }, [])
   const [dropped, setDropped] = useState<string[]>([])
   const [weak, setWeak] = useState(false)
-  // 自己的 Bot 是私人聊天：在那里打的字只当私聊。写作要求和批注大家都看得到，只能在总管这里说
-  // 接上 Codex 以后，跟总管说什么都行，说了就派活
-  // 示例那句永远放录制
-  const codex = agent === 'codex' && !(id === 'main' && role === 'jia' && text.trim() === JIA_WORDS)
-  const kind = id !== 'main' ? null : codex ? '要做的事' : role === 'jia' ? '写作要求' : role === 'pi' && s.drafts.length ? '批注' : null
+  const [make, setMake] = useState<string | null>(null)
+  const main = id === 'main' && !thread
+  // 接上 Codex 以后，说什么都行，说了它自己判断是答一句还是开工。示例那句永远放录制
+  const codex = agent === 'codex' && !(main && role === 'jia' && text.trim() === JIA_WORDS)
+  const kind = !main || codex ? null : role === 'jia' ? '写作要求' : role === 'pi' && s.drafts.length ? '批注' : null
   const jia = kind === '写作要求'
   // 锚点只能在总管这里改：甲、乙提议，张老师直接改。地图上的“去总管那里提议”也会带着是哪个锚点跳过来
-  const propose = id === 'main'
   const [wish, setWish] = useState<Wish | null>(null)
-  const linked = propose && route.sub?.startsWith('anchor') ? ((s.anchors.find((a) => `anchor-${a.id}` === route.sub)?.id ?? 'sample')) : null
+  const linked = main && route.sub?.startsWith('anchor') ? ((s.anchors.find((a) => `anchor-${a.id}` === route.sub)?.id ?? 'sample')) : null
   const open = wish ?? (linked && { id: linked })
-  const asking = isQuestion(text) || !!toRemember(text) || toIdea(text) !== null
-  /** 没听出是要求还是提问，先问清楚，不乱记成原话 */
-  const [unsure, setUnsure] = useState<'ask' | 'idea' | 'anchor' | null>(null)
+  const quiet = toRemember(text) !== null || toIdea(text) !== null
+  const asking = isQuestion(text) || quiet
+  /** 听不准是想法、是改锚点，还是写作要求，先问清楚，不直接发给大家 */
+  const [unsure, setUnsure] = useState<'idea' | 'anchor' | null>(null)
+  const pub = id === 'main' ? (codex ? '要做的事' : '写作要求') : ''
   const note = () => {
     const words = text.trim()
     const no = ideaWhyNot(s, role, words)
@@ -223,24 +266,46 @@ function Composer({ id }: { id: BotId }) {
   const slots: Slot[] = jia && !asking ? detectSlots(text).filter((x) => !dropped.includes(x.id)).map((x) => (x.id === 'strength' && weak ? { ...x, value: x.value === '强' ? '弱' : '强' } : x)) : []
   const clash = jia && !asking ? detectAnchorConflict(text, s.anchors) : null
   const clear = () => { setText(''); setDropped([]); setWeak(false); setUnsure(null) }
-  // 发出去就清空，放过程的时候可以接着写别的
-  const say = () => { if (codex) tell(id, text); else run(jia ? sayIt(text, slots) : { label: kind!, done: '批注记下了', run: () => [{ type: 'note', as: 'pi', text }] }); clear() }
-  const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s, role) })) clear() }
+  // 发出去就清空，放过程的时候可以接着写别的。没送到就放回来
+  const say = () => {
+    const words = text
+    clear()
+    if (codex) return void tell(id, words, thread).then((ok) => { if (!ok) put((now) => now || words) })
+    run(jia ? sayIt(words, slots) : { label: '批注', done: '批注记下了', run: () => [{ type: 'note', as: 'pi', text: words }] })
+  }
+  // 没接 Codex：答得上来的照答，要它干活的照实说干不了
+  const chat = () => {
+    // 自己建的 Bot，没接 Codex 就放录好的那一趟，画面上写着“录好的”
+    if (!isCore(id) && !asking && !playing) {
+      const again = s.shows.some((x) => x.by === role && x.what === 'write')
+      playReel(id, again ? 'edit' : 'write', thread, text.trim())
+      clear()
+      return
+    }
+    if (act({ type: 'chat', as: role, bot: id, thread, text, reply: !asking && (!isCore(id) || WORK.test(text)) ? OFF[agent] || OFF.off : answer(id, text, s, role) })) clear()
+  }
+  const [sent, setSent] = useState(0)
   const send = () => {
     if (!text.trim()) return
+    setSent(sent + 1)
+    // 没接 Codex：要分析数据的，放录好的那次分析
+    if (agent !== 'codex' && !playing && !quiet && (/混凝土|分析.*数据|数据.*分析|跑.*(数据|模型)/.test(text) || (!isCore(id) && /数据/.test(botOf(id).job)))) { playReel(id, 'lab', thread, text.trim()); return clear() }
     // 提到“想法”又听不准的，先问清楚，不能直接发给大家
-    if (kind && !asking && maybeIdea(text)) return setUnsure('idea')
-    if (kind && !asking && (slots.length > 0 || clash || (!jia && noteFits(s, text)))) return say()
-    const want = propose && !asking ? detectAnchorWish(text, s.anchors) : null
+    if (id === 'main' && !asking && maybeIdea(text) && (codex || kind)) return setUnsure('idea')
+    const want = main && !asking ? detectAnchorWish(text, s.anchors) : null
+    if (jia && !asking && (slots.length > 0 || clash)) return say()
+    if (kind === '批注' && !asking && !want) return say()
     // 甲说怎么写时，也可能只是提到锚点，先问清楚，不直接弹窗
-    if (want && jia) return setUnsure('anchor')
+    if (want && (jia || (codex && role === 'jia'))) return setUnsure('anchor')
     if (want) return setWish({ ...want, reason: text })
     // “记住：”“我有个想法：”只记在本机，不发给后端
-    if (codex && toRemember(text) === null && toIdea(text) === null) return say()
-    if (kind && !asking && answer(id, text, s, role).startsWith(UNKNOWN)) return setUnsure('ask')
+    if (codex && !quiet) return say()
+    const job = toMake(text)
+    if (job !== null) return setMake(job && `帮我${job}`)
     chat()
   }
-  const hint = codex ? (kind ? '要做什么，说一句就去做' : `跟${spaced(BOTS[id].name)}说，只有你看得到`) : !kind ? `问${spaced(BOTS[id].name)}一句，比如“${EG[id]}”` : !jia ? '想改什么，说一句' : s.drafts.length ? '还想怎么改，直接说' : '也可以用你自己的话说'
+  const hint = id === 'main' ? (codex ? '要做什么，说一句就去做' : role === 'jia' ? '这一段想怎么写？' : role === 'pi' && s.drafts.length ? '想改什么，说一句' : '问一句，或者说要做什么') : `跟${spaced(botOf(id).name)}说`
+  const open_ = id === 'main' && (codex || (!!kind && !asking && (slots.length > 0 || kind === '批注')))
   return (
     <>
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
@@ -255,19 +320,24 @@ function Composer({ id }: { id: BotId }) {
         </div>
       )}
       <Hint text={text} bot={id} />
-      {(codex || kind === '批注') && kind && !asking && text.trim() && <p className="mut" role="status">大家都看得到</p>}
-      {slots.length > 0 && !clash && <p className="mut" role="status">发出去就是写作要求，张老师和{role === 'jia' ? '乙' : '甲'}都看得到。</p>}
-      {role === 'jia' && id === homeOf(role) && !asking && detectSlots(text).length > 0 && <p className="mut" role="status">在这里说，只有你看得到。想当成写作要求，<button type="button" className="link" onClick={() => { leaveDraft(text); go('bot/main') }}>拿去总管那里说</button></p>}
+      {agent !== 'codex' && role === 'jia' && id === homeOf(role) && !asking && detectSlots(text).length > 0 && <p className="mut" role="status">想当成写作要求，<button type="button" className="link" onClick={() => { drafts.set(`${role}/main/`, text); clear(); go('bot/main') }}>拿去总管那里说</button></p>}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。照样写，也告诉张老师，锚点不变。</p>}
-      {unsure && <div className="unsure" role="status">{unsure === 'idea' ? `先记成你自己的想法，还是当成${kind}？${kind}大家都看得到。` : unsure === 'anchor' ? `是想改锚点，还是这一段的写作要求？写作要求大家都看得到。` : `这句是${kind}，还是在问我？${kind}大家都看得到。`}{unsure === 'anchor' && <button type="button" className="btn sec" onClick={() => { const w = detectAnchorWish(text, s.anchors); if (w) setWish({ ...w, reason: text }) }}>想改锚点</button>}{unsure === 'idea' && <button type="button" className="btn sec" onClick={note}>是想法，{s.ideaView === 'self' ? '只给自己看' : '记下来'}</button>}<button type="button" className="btn sec" onClick={say}>{kind}，记下来</button><button type="button" className="btn sec" onClick={chat}>只是问一句</button></div>}
-      {propose && <div className="comp-opt"><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></div>}
+      {unsure && <div className="unsure" role="status">{unsure === 'idea' ? `先记成你自己的想法，还是当成${pub}？${pub}大家都看得到。` : `是想改锚点，还是${pub}？${pub}大家都看得到。`}{unsure === 'anchor' && <button type="button" className="btn sec" onClick={() => { const w = detectAnchorWish(text, s.anchors); if (w) setWish({ ...w, reason: text }) }}>想改锚点</button>}{unsure === 'idea' && <button type="button" className="btn sec" onClick={note}>是想法，{s.ideaView === 'self' ? '只给自己看' : '记下来'}</button>}<button type="button" className="btn sec" onClick={say}>是{pub}</button></div>}
       <div className="comp-row">
-        <textarea rows={1} aria-label={kind ? hint : `问${spaced(BOTS[id].name)}一句`} placeholder={hint} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false); setUnsure(null) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
-        <button className="send" aria-label="发送" disabled={!text.trim()}><Icon name="send" /></button>
+        <textarea ref={box} rows={1} aria-label={hint} placeholder={hint} value={text} onChange={(e) => { setText(e.target.value); setDropped([]); setWeak(false); setUnsure(null) }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+        <button className="send" aria-label="发送"><Icon key={sent} name="send" go={sent > 0} /></button>
       </div>
+      <div className="comp-f">
+        {toIdea(text) !== null ? null : open_ ? <span><Icon name="eye" small />大家都看得到</span> : <span><Icon name="lock" small />只有你看得到</span>}
+        {main && <><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></>}
+        {(agent === 'codex' || agent === 'login') && <Folders bot={id} thread={thread} />}
+      </div>
+      {starts.length > 0 && !text && <div className="starts">{starts.map((x, i) => <button key={x} style={{ '--i': i } as CSSProperties} type="button" onClick={() => { setText(x); box.current?.focus() }}>{x}</button>)}</div>}
     </form>
     {open && <ProposeAnchor key={open.id} wish={open} onClose={(sent) => { if (sent && wish?.reason) clear(); setWish(null); if (linked) go('bot/main') }} />}
+    {make !== null && <NewBot job={make} onClose={() => { setMake(null); clear() }} />}
     </>
   )
 }
-const EG: Record<BotId, string> = { main: '现在到哪一步了？', write: '用了哪些规范？', stat: '拐点是多少？', check: '哪条红线没过？', gate: '两版差在哪里？' }
+/** 听起来是要它干活，不是问一句 */
+const WORK = /写|改|跑|查|算|列|画|整理|梳理|润色|补|找|挑|看看/

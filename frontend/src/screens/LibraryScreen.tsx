@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BOTS, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isBot, placeOf, skill, skillsOf, usedIn, type Skill } from '../domain/bots'
+import { botOf, BOT_IDS, CATEGORIES, FLOWS, SKILLS, isCore, placeOf, skill, skillsOf, usedIn, type Skill } from '../domain/bots'
 import { REDLINES, STRENGTH_LABEL, SNIPPETS, usedLabel } from '../domain/copy'
 import { MCPS, botsOfMcp, botsOfSkill, callsOf, mcp, mcpsOfBot, mcpsOfSkill, search, skillsOfMcp, type Mcp } from '../domain/mcp'
 import { blockedCount, draftName, snippetStats } from '../domain/state'
@@ -38,7 +38,7 @@ export function LibraryScreen() {
           <label className="find"><Icon name="search" small /><input type="search" aria-label="搜技能、Bot 和 MCP" placeholder="搜技能、Bot 和 MCP，比如：拐点" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         </div>
         {q.trim() ? <Found q={q} {...links} />
-          : tab === 'bot' ? <ByBot id={route.sub && isBot(route.sub) ? route.sub : 'main'} onOpen={setOpen} />
+          : tab === 'bot' ? <ByBot id={route.sub && isCore(route.sub) ? route.sub : 'main'} onOpen={setOpen} />
             : tab === 'made' ? <Made />
             : tab === 'mcp' ? <ByMcp {...links} />
               : <BySkill {...links} />}
@@ -98,7 +98,7 @@ function BySkill(links: Links) {
       </div>
       {f && (
         <ol className="flow" aria-label={`${f.name}的步骤`}>
-          {f.steps.map((x, i) => <li key={x.name}><i>{i + 1}</i><b>{x.name}</b><span>{x.bot && <Avatar who={x.bot} size="sm" />}{x.bot && BOTS[x.bot].name}</span>{x.human && <em>{x.human}</em>}</li>)}
+          {f.steps.map((x, i) => <li key={x.name}><i>{i + 1}</i><b>{x.name}</b><span>{x.bot && <Avatar who={x.bot} size="sm" />}{x.bot && botOf(x.bot).name}</span>{x.human && <em>{x.human}</em>}</li>)}
         </ol>
       )}
       {CATEGORIES.map((c) => {
@@ -125,7 +125,7 @@ function ByBot({ id, onOpen }: { id: BotId; onOpen: Links['onOpen'] }) {
       <div className="bb-l" role="group" aria-label="选一个 Bot">
         {BOT_IDS.map((b) => (
           <button key={b} className={b === id ? 'bot-row on' : 'bot-row'} aria-pressed={b === id} onClick={() => go(`library/bot/${b}`)}>
-            <BotFace bot={b} /><span className="bot-b"><b>{BOTS[b].name}</b><span>{skillsOf(b).length} 个技能，{mcpsOfBot(b).length} 个 MCP</span></span>
+            <BotFace bot={b} /><span className="bot-b"><b>{botOf(b).name}</b><span>{skillsOf(b).length} 个技能，{mcpsOfBot(b).length} 个 MCP</span></span>
           </button>
         ))}
       </div>
@@ -166,7 +166,7 @@ function SkillDialog({ id, onClose, onOpen, onBot }: { id: string; onClose: () =
       <h3>哪些 Bot 会</h3>
       <div className="lks">{users.map((b) => <BotChip key={b} b={b} onBot={onBot} />)}</div>
       <h3>用在哪里</h3>
-      <ul className="plain">{usedIn(id).map((u) => <li key={u.flow.id + u.n}>{u.flow.name}，第 {u.n} 步「{u.step.name}」，{BOTS[u.step.bot!].name}</li>)}</ul>
+      <ul className="plain">{usedIn(id).map((u) => <li key={u.flow.id + u.n}>{u.flow.name}，第 {u.n} 步「{u.step.name}」，{botOf(u.step.bot!).name}</li>)}</ul>
       {k.snippet && st && (
         <>
           <h3>什么时候用</h3>

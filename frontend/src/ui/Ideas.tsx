@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BOTS, spaced } from '../domain/bots'
+import { botOf, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { REPLY, VIEW, homeOf, ideaOf, ideaWhyNot, ideasFor, seenBy, toIdea, whoSees } from '../domain/ideas'
 import { toRemember } from '../domain/memory'
@@ -13,7 +13,7 @@ export function Hint({ text, bot }: { text: string; bot: BotId }) {
   const { s, role } = useStore()
   const home = homeOf(role)
   if ((bot === 'main' || bot === home) && toIdea(text)) return <p className={s.ideaView === 'self' ? 'mut' : 'warn-t'} role="status">这条想法{s.ideaView === 'all' ? '' : '，'}{whoSees(s.ideaView, role)}</p>
-  if (toRemember(text) && BOTS[bot].owner === null) return <p className="warn-t" role="status">记在{spaced(BOTS[bot].name)}这里，大家都看得到。只想自己看，就跟{spaced(BOTS[home].name)}说。</p>
+  if (toRemember(text) && botOf(bot).owner === null) return <p className="warn-t" role="status">记在{spaced(botOf(bot).name)}这里，大家都看得到。只想自己看，就跟{spaced(botOf(home).name)}说。</p>
   return null
 }
 

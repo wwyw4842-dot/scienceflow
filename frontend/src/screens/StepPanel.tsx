@@ -1,4 +1,4 @@
-import { BOTS, spaced } from '../domain/bots'
+import { botOf, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { homeOf, ideaOf } from '../domain/ideas'
 import { nodeStatus } from '../domain/state'
@@ -7,7 +7,7 @@ import { useRuns, useStore } from '../store'
 import { IdeaReplies } from '../ui/Ideas'
 import { Avatar, Quote } from '../ui/bits'
 import { RunView } from '../ui/blocks'
-import { botOf } from './MapScreen'
+import { workerOf } from './MapScreen'
 
 const RUNS: Record<string, (id: string) => boolean> = {
   lit: (id) => id === 'r-lit', baseline: (id) => id === 'r-base', robust: (id) => id === 'r-robust', utest: (id) => id === 'r-utest', interpret: (id) => /^r-([wc]|rule)-/.test(id),
@@ -35,8 +35,8 @@ export function StepPanel() {
           {idea.by !== role && <button className="btn sec" onClick={() => go(`bot/${homeOf(role)}/ideas-${idea.id}`)}>去回一句</button>}
         </>
       )}
-      {(!idea || idea.tried) && <div className="who-row"><Avatar who={n.owner} size="sm" />{n.owner === role ? '你' : MEMBERS[n.owner].name}负责<Avatar who={botOf(n)} size="sm" />{spaced(BOTS[botOf(n)].name)}干活</div>}
-      {done.length > 0 && <><h3>Bot 做过的事</h3>{done.map((r) => <RunView key={r.id} r={r} full />)}</>}
+      {(!idea || idea.tried) && <div className="who-row"><Avatar who={n.owner} size="sm" />{n.owner === role ? '你' : MEMBERS[n.owner].name}负责<Avatar who={workerOf(n)} size="sm" />{spaced(botOf(workerOf(n)).name)}干活</div>}
+      {done.length > 0 && <><h3>Bot 做过的事</h3>{done.map((r) => <RunView key={r.id} r={r} />)}</>}
       {n.id === 'interpret' && <button className="btn pri" onClick={() => go('bot/main')}>去和总管聊这一步</button>}
     </aside>
   )

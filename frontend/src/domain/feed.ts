@@ -3,7 +3,7 @@
  * 会话按“对方是谁”来分，和聊天软件一样。卡片和检查结果从状态推导，不另存。
  */
 import { asks, type Ask } from './asks'
-import { BOTS, isBot } from './bots'
+import { botOf, isBot } from './bots'
 import { MEMBERS, REDLINES } from './copy'
 import { closeTip, orderOf, runs, type Run } from './runs'
 import { draftA, draftName, draftOf } from './state'
@@ -104,6 +104,6 @@ export function threads(s: AppState, role: Role): Thread[] {
   }).sort((a, b) => (b.last?.order ?? -1) - (a.last?.order ?? -1))
 }
 export const unreadTotal = (s: AppState, role: Role) => threads(s, role).reduce((n, t) => n + t.unread, 0)
-export const partyName = (p: Party) => (isBot(p) ? BOTS[p].name : MEMBERS[p].name)
+export const partyName = (p: Party) => (isBot(p) ? botOf(p).name : MEMBERS[p].name)
 /** 在别人眼里，Bot 要带上主人 */
-export const partyFull = (p: Party, me: Role) => (isBot(p) && BOTS[p].owner && BOTS[p].owner !== me ? `${MEMBERS[BOTS[p].owner!].name}的${BOTS[p].name}` : partyName(p))
+export const partyFull = (p: Party, me: Role) => (isBot(p) && botOf(p).owner && botOf(p).owner !== me ? `${MEMBERS[botOf(p).owner!].name}的${botOf(p).name}` : partyName(p))

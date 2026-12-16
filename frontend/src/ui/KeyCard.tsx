@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import type { Role } from '../domain/types'
 import { useStore } from '../store'
 
 /** 后端给的。永远只有最后四位，拿不到整个 key */
@@ -6,9 +7,9 @@ interface Status { set: boolean; tail?: string; at?: string; env?: boolean; chec
 type Got = Status | { error: string } | 'off'
 
 /** 后端没开，或者答的不是我们要的，都算没开 */
-async function ask(method: 'GET' | 'PUT' | 'DELETE', key?: string): Promise<Got> {
+async function ask(as: Role, method: 'GET' | 'PUT' | 'DELETE', key?: string): Promise<Got> {
   try {
-    const r = await fetch('/api/key?as=pi', { method, cache: 'no-store', ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) }) })
+    const r = await fetch(`/api/key?as=${as}`, { method, cache: 'no-store', ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) }) })
     const x = await r.json()
     return typeof x?.error === 'string' || typeof x?.set === 'boolean' ? x : 'off'
   } catch {
@@ -16,21 +17,21 @@ async function ask(method: 'GET' | 'PUT' | 'DELETE', key?: string): Promise<Got>
   }
 }
 
-/** 全组共用的 key。只在输入框里待到点“保存”，不进课题状态，不存浏览器 */
+/** 我自己的 key。只在输入框里待到点“保存”，不进课题状态，不存浏览器 */
 export function KeyCard() {
-  const { notify } = useStore()
+  const { notify, role } = useStore()
   const [now, setNow] = useState<Status | 'off' | null>(null)
   const [text, setText] = useState('')
   const [bad, setBad] = useState('')
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState(false)
   const [change, setChange] = useState(false)
-  useEffect(() => { let on = true; void ask('GET').then((x) => on && setNow(x === 'off' || 'error' in x ? 'off' : x)); return () => { on = false } }, [])
+  useEffect(() => { let on = true; void ask(role, 'GET').then((x) => on && setNow(x === 'off' || 'error' in x ? 'off' : x)); return () => { on = false } }, [role])
 
   const send = async (method: 'PUT' | 'DELETE', done: (x: Status) => string) => {
     setBusy(true)
     setBad('')
-    const x = await ask(method, text)
+    const x = await ask(role, method, text)
     setBusy(false)
     if (x === 'off') return setBad('后端没开，没有保存')
     if ('error' in x) return setBad(x.error)

@@ -1,4 +1,4 @@
-import { BOTS, isBot, spaced } from '../domain/bots'
+import { botOf, isBot, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { useStore } from '../store'
 import { Icon } from './Icon'
@@ -35,7 +35,7 @@ export function Made() {
                 <div className="made-h"><b>{x.name}</b><input type="checkbox" role="switch" className="sw" aria-label={`用${x.name}`} checked={x.on} onChange={() => flip(what, x)} /></div>
                 <p>{x.when}</p>
                 {(x.url || x.command || x.source) && <code>{x.url || x.source || [x.command, ...(x.args ?? [])].join(' ')}</code>}
-                <em>{isBot(x.bot) && `${spaced(BOTS[x.bot].name)}替`}{x.by === role ? '你' : MEMBERS[x.by]?.name}{did}，{day(x.at)}{what === 'skill' && x.version && x.version !== '1' && `，第 ${x.version} 版`}</em>
+                <em>{x.bot && isBot(x.bot) && `${spaced(botOf(x.bot).name)}替`}{x.by === role ? '你' : MEMBERS[x.by]?.name}{did}，{day(x.at)}{what === 'skill' && x.version && x.version !== '1' && `，第 ${x.version} 版`}</em>
                 {x.only && <em><Icon name="lock" small />只有你看得到</em>}
               </div>
             ))}

@@ -1,8 +1,7 @@
-import { BOTS, isBot } from './domain/bots'
-import { progress } from './domain/state'
+import { botOf, isCore } from './domain/bots'
 import type { BotId } from './domain/types'
 import { AccountScreen } from './screens/AccountScreen'
-import { BotScreen } from './screens/BotScreen'
+import { BotScreen, NewTalk } from './screens/BotScreen'
 import { LibraryScreen } from './screens/LibraryScreen'
 import { MapScreen } from './screens/MapScreen'
 import { MessagesScreen } from './screens/MessagesScreen'
@@ -10,16 +9,19 @@ import { SignIn } from './screens/SignIn'
 import { TraceScreen } from './screens/TraceScreen'
 import { useStore } from './store'
 import { BotFace } from './ui/Face'
-import { Shell, Steps } from './ui/Shell'
+import { Shell } from './ui/Shell'
 
 export function App() {
-  const { s, role, signedIn, route } = useStore()
+  const { role, signedIn, route, mine, known } = useStore()
   if (!signedIn) return <SignIn />
   switch (route.page) {
     case 'bot': {
-      const id: BotId = route.id && isBot(route.id) ? route.id : 'main'
+      const want = route.id ?? 'main'
+      // 自己建的，名单还没拿到就先空着，别闪一下总管
+      if (!isCore(want) && !known) return <Shell title=""><div className="chat" /></Shell>
+      const id: BotId = isCore(want) ? want : (mine.find((b) => b.id === want)?.id ?? 'main')
       return (
-        <Shell title={BOTS[id].name} icon={<BotFace bot={id} size="lg" />} extra={id === 'main' ? <Steps at={progress(s)} /> : undefined}>
+        <Shell title={botOf(id).name} icon={<BotFace bot={id} size="lg" />} extra={<NewTalk id={id} />}>
           <BotScreen key={id + role} id={id} />
         </Shell>
       )

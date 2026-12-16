@@ -17,7 +17,7 @@ import { StepPanel } from './StepPanel'
  */
 
 /** 这一步由哪个 Bot 干活 */
-export const botOf = (n: StepNode): BotId => (n.owner === 'yi' ? 'stat' : 'write')
+export const workerOf = (n: StepNode): BotId => (n.owner === 'yi' ? 'stat' : 'write')
 
 const W = 200
 // 只按主要节点取景，背景色块不参与；底部给图例留位
@@ -41,7 +41,7 @@ function StepCard({ data }: NodeProps<Node<StepData>>) {
       <div className="node-t">{step.title}</div>
       <div className="node-d">{st.desc}</div>
       <div className="node-f">
-        <Avatar who={step.owner} size="sm" /><Avatar who={botOf(step)} size="sm" />
+        <Avatar who={step.owner} size="sm" /><Avatar who={workerOf(step)} size="sm" />
         <span className="when">{st.when}</span>
       </div>
       <Handle type="source" id="b" position={Position.Bottom} />
