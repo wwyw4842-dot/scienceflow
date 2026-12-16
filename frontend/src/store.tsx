@@ -1,3 +1,5 @@
+import { connected, subscribe, submit, type Snapshot } from '../api'
+import { installStats } from './domain/stats'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROLES } from './domain/copy'
 import { SCHEMA, changedAnchor, initialState, reduce, stateAt, type Action } from './domain/state'
@@ -15,7 +17,7 @@ interface Store {
   job: Job | null
   toast: string | null
   source: { ref: NumRef; x: number; y: number } | null
-  act: (a: Action) => boolean
+  act: (a: Action) => Promise<boolean>
   /** 回放一段录制：先显示进度，再落状态 */
   play: (job: Job, ms: number, a: Action | Action[], then?: () => void) => void
   go: (to: string) => void
@@ -55,13 +57,24 @@ const readRoute = (): Route => {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [s, setS] = useState(load)
+  const [s, setS] = useState(() => connected ? initialState() : load())
   const [role, setRoleState] = useState(readRole)
   const [route, setRoute] = useState(readRoute)
   const [job, setJob] = useState<Job | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [source, showSource] = useState<Store['source']>(null)
   const live = useRef(s)
+  const version = useRef(-1)
+  const [ready, setReady] = useState(!connected)
+  const receive = useCallback((snapshot: Snapshot) => {
+    setToast((t) => t === '连接中断，正在重连…' ? null : t)
+    if (snapshot.version <= version.current) return
+    showSource(null)
+    installStats(snapshot.state.analysis)
+    version.current = snapshot.version
+    setS(snapshot.state)
+    setReady(true)
+  }, [])
   const timer = useRef(0)
   const toastTimer = useRef(0)
 
@@ -84,8 +97,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setS(next)
     }
     addEventListener('hashchange', onHash)
-    addEventListener('storage', onStorage)
+    if (!connected) addEventListener('storage', onStorage)
+    const close = connected ? subscribe(receive, () => setToast('连接中断，正在重连…')) : null
     return () => {
+      close?.()
       removeEventListener('hashchange', onHash)
       removeEventListener('storage', onStorage)
       clearTimeout(timer.current)
@@ -99,7 +114,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 3600)
   }, [])
 
-  const act = useCallback((a: Action) => {
+  const renderedVersion = version.current
+  const remote = useCallback(async (action: Action | { type: 'jump'; stage: number }) => {
+    try {
+      receive(await submit(role, renderedVersion, action))
+      return true
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '提交失败，请重试')
+      return false
+    }
+  }, [role, receive, notify, renderedVersion])
+
+  const act = useCallback(async (a: Action) => {
+    if (connected) return remote(a)
     // 以存档为准：别的窗口可能刚写过，而同步事件还没到
     const now = read() ?? live.current
     const next = reduce(now, a)
@@ -110,17 +137,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     commit(next)
     return true
-  }, [commit, notify])
+  }, [commit, notify, remote])
 
   const play = useCallback<Store['play']>((j, ms, a, then) => {
     clearTimeout(timer.current)
+    if (connected) {
+      setJob(j)
+      void (async () => {
+        for (const action of [a].flat()) if (!await act(action)) return
+        then?.()
+      })().finally(() => setJob(null))
+      return
+    }
     const { epoch } = read() ?? live.current
     setJob(j)
-    timer.current = window.setTimeout(() => {
+    timer.current = window.setTimeout(async () => {
       setJob(null)
       if ((read() ?? live.current).epoch !== epoch) return notify('演示进度已在别的窗口改动，这次回放取消了')
-      const ok = [a].flat().every((x) => act(x))
-      if (ok) then?.()
+      for (const action of [a].flat()) if (!await act(action)) return
+      then?.()
     }, ms)
   }, [act, notify])
 
@@ -145,12 +180,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     clearTimeout(timer.current)
     setJob(null)
     showSource(null)
+    if (connected) { void remote({ type: 'jump', stage }); return }
     commit({ ...stateAt(stage), epoch: Date.now() })
-  }, [commit])
+  }, [commit, remote])
 
   const value = useMemo(
     () => ({ s, role, route, job, toast, source, act, play, go, setRole, jump, notify, showSource }),
     [s, role, route, job, toast, source, act, play, go, setRole, jump, notify],
   )
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  if (!ready) return <p role="status">{toast ?? '正在读取课题…'}</p>
+  return <Ctx.Provider key={connected ? s.epoch : 0} value={value}>{children}</Ctx.Provider>
 }

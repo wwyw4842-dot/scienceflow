@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { MEMBERS, SNIPPETS, STRENGTH_LABEL } from '../domain/copy'
 import { comparePair, currentDraft, draftOf } from '../domain/state'
-import { DATASET } from '../domain/stats'
+import { DATASET, statistics } from '../domain/stats'
 import type { Draft, TraceEvent, TraceKind } from '../domain/types'
 import { useStore } from '../store'
 import { Icon, type IconName } from '../ui/Icon'
@@ -50,7 +50,7 @@ export function TraceScreen() {
                 {railB && <span className={`rl b ${i === firstB ? 'first' : ''} ${i === lastB ? 'last' : ''}`} />}
                 <Marker e={e} />
                 <button className="st-b" aria-expanded={open === e.id} onClick={() => setOpen(open === e.id ? null : e.id)}>
-                  <span className="st-t">{e.title}<span className="tm">{e.at}</span></span>
+                  <span className="st-t">{e.title}<span className="tm">{e.at}{e.durationMs != null ? ` · ${e.durationMs.toFixed(2)} ms` : statistics && ' · 示例记录，耗时未知'}</span></span>
                   <span className="st-d">{e.detail}{e.quote && <q className="words">{e.quote}</q>}</span>
                 </button>
                 {open === e.id && <Detail e={e} canRejudge={s.phase === 'passed' && e.kind === 'gate'} onRejudge={ask} />}
@@ -75,6 +75,8 @@ function Marker({ e }: { e: TraceEvent }) {
 function Detail({ e, canRejudge, onRejudge }: { e: TraceEvent; canRejudge: boolean; onRejudge: () => void }) {
   const { s, go } = useStore()
   const d = e.draft && draftOf(s, e.draft)
+  if (e.kind === 'gate' && !d && e.decisions)
+    return <div className="st-x">{e.decisions.map((x) => <DecisionRow key={x.snippet} d={x} />)}</div>
   if (e.kind === 'gate' && d)
     return (
       <div className="st-x">
@@ -82,16 +84,17 @@ function Detail({ e, canRejudge, onRejudge }: { e: TraceEvent; canRejudge: boole
         {canRejudge && <button className="btn sec sm" onClick={onRejudge}>改判「{SNIPPETS.conservative.name}」</button>}
       </div>
     )
+  if (d && (e.kind === 'check' || e.kind === 'recheck')) return <Cells draft={d} />
   if (d) return <div className="st-x"><Paragraph segs={d.segs} small /></div>
   if (e.kind === 'code')
-    return <div className="st-x"><dl><dt>输入</dt><dd>{DATASET.file}，{DATASET.obs.toLocaleString('en-US')} 条观测</dd><dt>数据编号</dt><dd>#a91f</dd><dt>运行方式</dt><dd>录制回放，示例数据</dd></dl>{s.utest !== 'none' && <button className="btn ghost sm" onClick={() => go(`node/utest/${e.title.startsWith('U') ? 't3' : 't2'}`)}>打开结果表</button>}</div>
+    return <div className="st-x"><dl><dt>输入</dt><dd>{DATASET.file}，{DATASET.obs.toLocaleString('en-US')} 条观测</dd><dt>数据编号</dt><dd style={{ overflowWrap: 'anywhere' }}>{statistics?.dataHash ?? '#a91f'}</dd><dt>运行方式</dt><dd>{statistics ? '本机计算，模拟数据' : '录制回放，示例数据'}</dd></dl>{s.utest !== 'none' && <button className="btn ghost sm" onClick={() => go(`node/utest/${e.title.startsWith('U') ? 't3' : 't2'}`)}>打开结果表</button>}</div>
   return <div className="st-x"><p className="f-n">{e.by ? `${MEMBERS[e.by].name}在${e.at.replace('，', ' ')}操作。` : '由代码自动执行。'}</p></div>
 }
 
 function Single({ id, onRejudge }: { id: string; onRejudge: () => void }) {
   const { s, role, act, job } = useStore()
   const d = id === 'interpret' ? currentDraft(s) : undefined
-  if (id === 'baseline' || id === 'utest') return <div className="card result"><Result id={id === 'baseline' ? 't2' : 't3'} /></div>
+  if (id === 'baseline' || (id === 'utest' && s.utest === 'done')) return <div className="card result"><Result id={id === 'baseline' ? 't2' : 't3'} /></div>
   if (!d) return <div className="blank"><h2>{id === 'interpret' ? '还没有段落' : '这一步没有分支'}</h2><p>{id === 'interpret' ? '生成段落后，可以在这里看正文和它引用的数字。' : '左侧点开任意一条记录，可以看它的输入和结果。'}</p></div>
   return (
     <>
@@ -118,7 +121,7 @@ function Compare() {
       <div className="diff-banner">
         <div className="diff-big">两版只差{diff.length === 1 ? '一' : diff.length}处</div>
         <div className="diff-txt">
-          {diff.map((x) => <div key={x.snippet}>「{SNIPPETS[x.snippet].name}」在 A 版<span className="toggle off">{STRENGTH_LABEL[x.strength]}</span>，在 B 版<span className="toggle on">{STRENGTH_LABEL[b.decisions.find((y) => y.snippet === x.snippet)!.strength]}</span>，由乙在周四 15:20 改判。</div>)}
+          {diff.map((x) => <div key={x.snippet}>「{SNIPPETS[x.snippet].name}」在 A 版<span className="toggle off">{STRENGTH_LABEL[x.strength]}</span>，在 B 版<span className="toggle on">{STRENGTH_LABEL[b.decisions.find((y) => y.snippet === x.snippet)!.strength]}</span>，由乙在 {b.at} 改判。</div>)}
           <div className="same"><Icon name="check" small />原话、数据、表 3 和其他规范完全相同</div>
         </div>
       </div>

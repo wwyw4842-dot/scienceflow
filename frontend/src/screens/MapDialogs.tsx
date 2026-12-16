@@ -11,10 +11,10 @@ export function AddStepDialog({ onClose }: { onClose: () => void }) {
   const [zone, setZone] = useState<Zone>('verify')
   return (
     <Dialog title="新增步骤" onClose={onClose}>
-      <form onSubmit={(e) => {
+      <form onSubmit={async (e) => {
         e.preventDefault()
         const id = `n${s.seq + 1}`
-        if (act({ type: 'addNode', as: role, title, zone })) { onClose(); go(`map/${id}`) }
+        if (await act({ type: 'addNode', as: role, title, zone })) { onClose(); go(`map/${id}`) }
       }}>
         <label className="f-l" htmlFor="st-name">步骤名称</label>
         <input id="st-name" autoFocus value={title} maxLength={24} onChange={(e) => setTitle(e.target.value)} placeholder="例如：异质性分析" />
@@ -41,9 +41,9 @@ export function RelayDialog({ nodeId, onClose }: { nodeId: string; onClose: () =
   const [text, setText] = useState('')
   return (
     <Dialog title="代录一句话" onClose={onClose}>
-      <form onSubmit={(e) => {
+      <form onSubmit={async (e) => {
         e.preventDefault()
-        if (act({ type: 'relay', as: role, by, text, nodeId: at })) { onClose(); notify(`已请${MEMBERS[by].name}确认，确认前不生效`) }
+        if (await act({ type: 'relay', as: role, by, text, nodeId: at })) { onClose(); notify(`已请${MEMBERS[by].name}确认，确认前不生效`) }
       }}>
         <p className="f-n">把组会或微信里听到的话记下来。要等说话的人自己确认，才会算作本人的原话。</p>
         <div className="f-l">谁说的</div>
@@ -75,9 +75,9 @@ export function AnchorDialog({ id, onClose }: { id: Anchor['id']; onClose: () =>
       ) : role === 'pi' ? (
         <p className="f-n">锚点由您确认。甲或乙提出修改时，会有卡片送到“导师裁决”，您在那里决定。</p>
       ) : (
-        <form onSubmit={(e) => {
+        <form onSubmit={async (e) => {
           e.preventDefault()
-          if (act({ type: 'proposeAnchor', as: role, anchor: id, value, reason })) { onClose(); notify('提议已发给张老师，锚点暂时不变') }
+          if (await act({ type: 'proposeAnchor', as: role, anchor: id, value, reason })) { onClose(); notify('提议已发给张老师，锚点暂时不变') }
         }}>
           <p className="f-n">锚点改动会影响下游步骤，所以需要张老师决定。你可以在这里提议。</p>
           <label className="f-l" htmlFor="an-v">改为</label>

@@ -25,6 +25,7 @@ htmlcov/
 # Node / Frontend
 node_modules/
 dist/
+dist-backend/
 build/
 .next/
 .vite/

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
+import { connected, inspect } from '../../api'
+import { statistics, ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
 import type { ArtifactId } from '../domain/types'
 import { useStore } from '../store'
 import { Icon } from '../ui/Icon'
@@ -16,7 +17,8 @@ const FIXED_FIELDS: [string, string, string?][] = [
 export function NodeScreen() {
   const { s, role, route, act, play, job, go, notify } = useStore()
   const [y, setY] = useState('green_pat')
-  const [data, setData] = useState<Loaded | null>(null)
+  const [selected, setData] = useState<Loaded | null>(null)
+  const data = s.utest === 'done' ? null : selected
   const table: ArtifactId | null = route.sub === 't2' ? 't2' : s.utest === 'done' ? 't3' : null
   const mine = role === 'yi'
   const handoff = s.cards.find((c) => c.kind === 'handoff' && c.status !== 'draft')
@@ -33,7 +35,7 @@ export function NodeScreen() {
     )
 
   const run = () => {
-    if (data?.own) return notify('这份数据没有录制结果。接上后端以后才能真的计算')
+    if (data?.own) return notify(connected ? '当前仅识别自选文件，演示计算请用示例数据' : '这份数据没有录制结果。接上后端以后才能真的计算')
     if (y !== 'green_pat') return notify('没有录制换变量后的结果。改回 green_pat 可以运行')
     play({ title: 'U 型检验与拐点置信区间', by: 'yi' }, 1200, { type: 'runUTest', as: 'yi' }, () => go('node/utest'))
   }
@@ -51,7 +53,7 @@ export function NodeScreen() {
               : closed ? <span className="chip ok"><Icon name="check" small />{handoff.result}</span>
               : handoff.status === 'open' ? <span className="chip ok"><Icon name="check" small />检验已完成，待回传</span>
               : <span className="chip warn">已回传，等{jia}重跑后闭环</span>}
-            {handoff.status === 'open' && s.utest === 'done' && <button className="btn pri" disabled={!mine} onClick={() => { if (act({ type: 'returnHandoff', as: 'yi' })) notify('已回传给甲') }}>回传给甲</button>}
+            {handoff.status === 'open' && s.utest === 'done' && <button className="btn pri" disabled={!mine} onClick={async () => { if (await act({ type: 'returnHandoff', as: 'yi' })) notify('已回传给甲') }}>回传给甲</button>}
           </div>
         </div>
       )}
@@ -62,6 +64,7 @@ export function NodeScreen() {
             {mine && s.utest !== 'done' && <button className="btn ghost sm" onClick={() => setData(null)}>换一份</button>}</div>
           <div>
             <div className="lab">字段已识别</div>
+            {connected && data?.own && <p>已识别 {data.cols?.join('、')}。自选文件仅供识别，演示使用模拟面板。</p>}
             <div className="roles">
               <div className="role-r">
                 <label className="k" htmlFor="y">被解释变量</label>
@@ -73,7 +76,7 @@ export function NodeScreen() {
             </div>
           </div>
           <div className="actions">
-            <div className="lab">可以直接运行</div>
+            <div className="lab">{connected && data?.own ? '请换回示例数据' : connected ? '复用同一次面板计算' : '可以直接运行'}</div>
             <div className={`act ${s.utest === 'done' ? 'done' : 'next'}`}>
               <div className="act-t"><Icon name={s.utest === 'done' ? 'check' : 'play'} />U 型检验与拐点置信区间</div>
               <div className="row"><p>Sasabuchi 检验，拐点区间用 Fieller 法</p>
@@ -82,7 +85,7 @@ export function NodeScreen() {
             </div>
             <div className="act">
               <div className="act-t"><Icon name="play" />双向固定效应回归，并用另一套算法复算</div>
-              <div className="row"><p>{mine ? '你' : '乙'}周二用相同设定跑过</p><button className="btn sec" onClick={() => go('node/utest/t2')}>复用表 2</button></div>
+              <div className="row"><p>{connected ? '同一份模拟面板' : (mine ? '你' : '乙') + '周二用相同设定跑过'}</p><button className="btn sec" onClick={() => go('node/utest/t2')}>复用表 2</button></div>
             </div>
           </div>
           </>}
@@ -100,9 +103,13 @@ export function NodeScreen() {
 interface Loaded { ok: boolean; name: string; own?: boolean; rows?: number; cols?: string[]; problem?: string }
 const NEEDED = ['firm_id', 'year', 'green_pat', 'dig_index', 'size', 'lev', 'roa', 'age']
 
-/** 只在浏览器里读表头和行数，文件不会上传 */
+/** API 版发给本机 Python 识别，独立原型只读表头与行数。 */
 async function readCsv(f: File): Promise<Loaded> {
   if (!/\.csv$/i.test(f.name)) return { ok: false, name: f.name, problem: '只认 CSV 文件' }
+  if (connected) {
+    try { return { ...await inspect(f), name: f.name, own: true } }
+    catch (error) { return { ok: false, name: f.name, problem: String(error) } }
+  }
   const lines = (await f.text()).replace(/^\uFEFF/, '').split(/\r?\n/).filter((x) => x.trim())
   const cols = (lines[0] ?? '').split(',').map((x) => x.trim().replace(/^"|"$/g, ''))
   const missing = NEEDED.filter((x) => !cols.includes(x))
@@ -118,7 +125,7 @@ function DropZone({ mine, data, onLoad }: { mine: boolean; data: Loaded | null; 
     <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files[0]) }}>
       <div className="file-ic">CSV</div>
       <b>把面板数据拖到这里</b>
-      <p>放进来就会识别字段，并按课题锚点填好变量。文件只在本机读取，不会上传。</p>
+      <p>放进来就会识别字段，并按课题锚点填好变量。{connected ? '由本机服务识别，不保存文件。' : '文件只在本机读取，不会上传。'}</p>
       {data?.problem && <p className="clash" role="alert">{data.name}：{data.problem}</p>}
       <div className="drop-a">
         <button className="btn pri" onClick={() => onLoad({ ok: true, name: DATASET.file })}>用示例数据</button>
@@ -130,40 +137,41 @@ function DropZone({ mine, data, onLoad }: { mine: boolean; data: Loaded | null; 
 
 export function Result({ id }: { id: ArtifactId }) {
   const a = ARTIFACTS[id]
+  const table = statistics?.[id]
   const rows = id === 't3' ? TABLE3 : TABLE2
   return (
     <>
       <div className="r-h">
         <h2>{a.name}　{a.title}</h2>
-        <div className="chips"><span className="chip ok"><Icon name="check" small />两套算法结果一致</span><span className="chip line">录制回放</span></div>
+        <div className="chips"><span className="chip ok"><Icon name="check" small />{table && !table.check.agree ? '复算不一致' : '两套算法结果一致'}</span><span className="chip line">{table ? '本机计算' : '录制回放'}</span></div>
       </div>
       <div className="r-body">
         <div className="tbl">
           <table className="tline">
             <thead><tr><th /><th>(1) 基准实现</th><th>(2) 独立复算</th></tr></thead>
             <tbody>
-              {rows.map((r) => [
-                <tr key={r.name}><td>{r.name}</td><td>{r.b}</td><td>{r.b}</td></tr>,
-                <tr key={r.name + 'se'}><td /><td className="se">{r.se}</td><td className="se">{r.se}</td></tr>,
+              {rows.map((r, i) => [
+                <tr key={r.name}><td>{r.name}</td><td>{r.b}</td><td>{table ? table.rows[i].b_check.toFixed(3) : r.b}</td></tr>,
+                <tr key={r.name + 'se'}><td /><td className="se">{r.se}</td><td className="se">{table ? "(" + table.rows[i].se_check.toFixed(3) + ")" : r.se}</td></tr>,
               ])}
               <tr className="gap"><td>企业固定效应</td><td>是</td><td>是</td></tr>
               <tr><td>年份固定效应</td><td>是</td><td>是</td></tr>
               <tr><td>观测值</td><td>{a.fields.n.value}</td><td>{a.fields.n.value}</td></tr>
             </tbody>
           </table>
-          <div className="tnote">括号内为企业层面聚类稳健标准误。*** p&lt;0.01，** p&lt;0.05。roa、age 已控制，未列出。(1) statsmodels，(2) linearmodels。表中数字是演示用的示例数据。</div>
+          <div className="tnote">括号内为企业层面聚类稳健标准误。*** p&lt;0.01，** p&lt;0.05。{table ? table.check.reason + (table.absorbed.length ? '。被固定效应吸收的变量为 ' + table.absorbed.join('、') : '') : 'roa、age 已控制，未列出。'}(1) statsmodels，(2) linearmodels。表中数字是演示用的示例数据。</div>
         </div>
-        {id === 't3' && <div className="chart"><div className="chart-h">倒 U 型拟合曲线</div><UChart /><div className="small muted">横轴为数字经济指数，纵轴为对绿色专利申请数的拟合影响，点为分箱均值。虚线超出样本范围，只作参考。</div></div>}
+        {id === 't3' && <div className="chart"><div className="chart-h">二次拟合曲线</div><UChart /><div className="small muted">横轴为数字经济指数，纵轴为对绿色专利申请数的拟合影响。</div></div>}
       </div>
       {id === 't3' && (
         <div className="stats">
-          <div className="stat hl"><div className="k">拐点</div><div className="v">{num('t3.turning')}</div><div className="s">在样本范围内</div></div>
+          <div className="stat hl"><div className="k">拐点</div><div className="v">{num('t3.turning')}</div><div className="s">{table && !table.fields.inRange ? '不在样本范围内' : '在样本范围内'}</div></div>
           <div className="stat"><div className="k">拐点 95% 置信区间</div><div className="v">{num('t3.ciLow')} – {num('t3.ciHigh')}</div><div className="s">Fieller 法</div></div>
-          <div className="stat"><div className="k">Sasabuchi 检验</div><div className="v">t = {num('t3.t')}</div><div className="s">p = {num('t3.p')}，拒绝单调</div></div>
+          <div className="stat"><div className="k">Sasabuchi 检验</div><div className="v">t = {num('t3.t')}</div><div className="s">p = {num('t3.p')}，{table ? table.fields.conclusion : '拒绝单调'}</div></div>
           <div className="stat"><div className="k">样本中的取值</div><div className="v">{num('t3.xMin')} – {num('t3.xMax')}</div><div className="s">数字经济指数</div></div>
         </div>
       )}
-      <div className="foot"><Icon name="file" small />结果存为{a.name}（{a.hash}）。正文直接引用这里的数字，结果更新后会提醒引用的人。</div>
+      <div className="foot"><Icon name="file" small />结果存为{a.name}（<span style={{ overflowWrap: 'anywhere' }}>{a.hash}</span>）。正文直接引用这里的数字，结果更新后会提醒引用的人。</div>
     </>
   )
 }

@@ -155,10 +155,10 @@ function Canvas() {
   const [edges, setEdges] = useState(builtEdges)
   useEffect(() => setEdges(builtEdges), [builtEdges])
 
-  const onConnect = (c: Connection) => {
+  const onConnect = async (c: Connection) => {
     if (c.source === 'ghost' || c.target === 'ghost') return
     if (s.edges.some((e) => e.source === c.source && e.target === c.target)) return notify('这两步已经连上了')
-    if (act({ type: 'addEdge', source: c.source, target: c.target })) notify('已连线。选中连线后按 Delete 可以删掉')
+    if (await act({ type: 'addEdge', source: c.source, target: c.target })) notify('已连线。选中连线后按 Delete 可以删掉')
   }
 
   return (
@@ -170,9 +170,9 @@ function Canvas() {
         onNodesChange={(c) => setNodes((ns) => c.applyTo(ns))}
         onEdgesChange={(c) => setEdges((es) => c.applyTo(es))}
         onNodeDragStop={(_, n) => act({ type: 'moveNode', id: n.id, x: n.position.x, y: n.position.y })}
-        onNodeClick={(_, n) => {
+        onNodeClick={async (_, n) => {
           if (n.id === 'ghost') {
-            if (role === 'yi') { if (act({ type: 'addUTest', as: 'yi' })) go('node/utest') }
+            if (role === 'yi') { if (await act({ type: 'addUTest', as: 'yi' })) go('node/utest') }
             else notify('这一步由乙来补。甲可以在右侧发交接卡')
           } else if (s.nodes.some((x) => x.id === n.id)) go(`map/${n.id}`)
         }}

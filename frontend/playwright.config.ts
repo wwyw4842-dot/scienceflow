@@ -6,7 +6,7 @@ export default defineConfig({
   timeout: 60_000,
   fullyParallel: true,
   reporter: 'list',
-  use: { baseURL: 'http://127.0.0.1:5188', channel: 'chrome', viewport: { width: 1440, height: 900 }, trace: 'off' },
+  use: { baseURL: 'http://127.0.0.1:5188', channel: process.env.SF_BROWSER ?? 'chrome', viewport: { width: 1440, height: 900 }, trace: 'off' },
   projects: [
     { name: 'story', testMatch: 'story.spec.ts' },
     { name: 'screens', testMatch: 'screens.spec.ts', use: { deviceScaleFactor: 2 } },

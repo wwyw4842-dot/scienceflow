@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CARD_LABEL, MEMBERS, SNIPPETS } from '../domain/copy'
 import { comparePair, currentDraft, handled, inbox, jiaWords, type AnchorChoice } from '../domain/state'
-import { num } from '../domain/stats'
+import { num, statistics } from '../domain/stats'
 import type { Card, Draft } from '../domain/types'
 import { PI_NOTE, canReplayNote } from '../replay/fakeAi'
 import { useStore } from '../store'
@@ -30,17 +30,17 @@ function Week() {
   const { s } = useStore()
   const a = s.drafts.find((d) => d.id === 'v2')
   const items: { who: 'jia' | 'yi'; text: string; at: string; need?: boolean }[] = [
-    { who: 'yi', text: '「基准面板回归」完成，两套算法结果一致', at: '周二，表 2' },
-    ...(s.utest === 'done' ? [{ who: 'yi' as const, text: '新增「非线性 U 型检验」，两套算法结果一致', at: '周三，表 3' }] : []),
-    ...(a ? [{ who: 'jia' as const, text: '「结果解读与成文」三条红线全部通过', at: '周三，段落 v2' }] : []),
-    ...(s.phase === 'blocked' ? [{ who: 'jia' as const, text: s.utest === 'done' ? '「结果解读与成文」等甲用表 3 重跑' : '「结果解读与成文」缺 U 型检验，甲和乙在补', at: '周三，不需要您处理' }] : []),
+    { who: 'yi', text: '「基准面板回归」完成，两套算法结果一致', at: s.trace.find((e) => e.node === 'baseline' && e.kind === 'code')?.at ?? '表 2' },
+    ...(s.utest === 'done' ? [{ who: 'yi' as const, text: String(statistics?.t3.fields.conclusion ?? '新增「非线性 U 型检验」，两套算法结果一致'), at: s.trace.find((e) => e.node === 'utest' && e.kind === 'code')?.at ?? '表 3' }] : []),
+    ...(a && a.checks.every((c) => c.ok) ? [{ who: 'jia' as const, text: '「结果解读与成文」三条红线全部通过', at: a.at }] : []),
+    ...(s.phase === 'blocked' ? [{ who: 'jia' as const, text: a ? '「结果解读与成文」未通过红线检查' : s.utest === 'done' ? '「结果解读与成文」等甲用表 3 重跑' : '「结果解读与成文」缺 U 型检验，甲和乙在补', at: s.now }] : []),
     ...inbox(s, 'pi').map((c) => ({ who: c.from as 'jia' | 'yi', text: c.kind === 'abConflict' ? '结果解读有 A、B 两版，等您选' : c.title, at: `${c.at}，见右侧`, need: true })),
   ]
   const stale = s.cards.filter((c) => c.kind === 'stale' && c.status === 'open').length
   return (
     <div className="week">
       <h2>这周有什么变化</h2>
-      <div className="sub">12 月 14 日至今，只列需要您知道的事</div>
+      <div className="sub">本次演示的进展与待办</div>
       <div className="chg">{items.map((x, i) => <div key={i} className={x.need ? 'c need' : 'c'}><Avatar who={x.who} size="sm" /><div><div className="c-t">{x.text}</div><div className="c-d">{x.at}</div></div></div>)}</div>
       <div className="quiet-l"><Icon name={stale ? 'clock' : 'check'} small />{stale ? `${stale} 项产物可能过期，已提醒主责人核对` : '没有等待核对的过期产物'}</div>
     </div>
@@ -80,7 +80,7 @@ function Conflict({ c }: { c: Card }) {
         {note.trim() && !canReplayNote(note, choice) && <p className="clash">这条批注会保存，但没有录制对应的重写，正文不会变。</p>}
       </div>
       <div className="dact">
-        <button className="btn pri lg" onClick={() => { if (act({ type: 'decide', as: 'pi', choice, note })) notify(`已采用 ${choice} 版，另一版保留为分支`) }}>采用 {choice} 版{note.trim() && '并保存批注'}</button>
+        <button className="btn pri lg" onClick={async () => { if (await act({ type: 'decide', as: 'pi', choice, note })) notify(`已采用 ${choice} 版，另一版保留为分支`) }}>采用 {choice} 版{note.trim() && '并保存批注'}</button>
         <button className="btn sec lg" onClick={() => go('trace/interpret')}>查看完整对比</button>
         <span className="muted">另一版会保留为分支，不会删除</span>
       </div>
@@ -92,7 +92,7 @@ function AnchorCard({ c }: { c: Card }) {
   const { s, act, notify } = useStore()
   const origin = c.change!.anchor === 'sample' ? s.utterances.find((u) => u.by === 'pi' && u.where === '锚点确认') : undefined
   const affected = s.nodes.filter((n) => n.zone === 'verify' && !n.custom).length
-  const pick = (choice: AnchorChoice, text: string) => { if (act({ type: 'decideAnchor', as: 'pi', card: c.id, choice })) notify(text) }
+  const pick = async (choice: AnchorChoice, text: string) => { if (await act({ type: 'decideAnchor', as: 'pi', card: c.id, choice })) notify(text) }
   return (
     <article className="mini">
       <div className="dh"><span className="chip bot">{c.type === 'conflict' ? CARD_LABEL.conflict : '锚点变更'}</span><b className="mini-t">{c.title}</b><span className="tm">{c.at}</span></div>
@@ -131,7 +131,7 @@ function Signoff({ c }: { c: Card }) {
       <div className="dh"><span className="chip bot">{CARD_LABEL[c.type]}</span><span className="muted small">{c.body}</span><span className="tm">{c.at}</span></div>
       <h3>{c.title}</h3>
       <Paragraph segs={d.segs} />
-      <div className="dact"><button className="btn pri lg" onClick={() => { if (act({ type: 'signoff', as: 'pi' })) notify('已定稿') }}>定稿</button><button className="btn sec lg" onClick={() => go('trace/interpret')}>查看过程</button></div>
+      <div className="dact"><button className="btn pri lg" onClick={async () => { if (await act({ type: 'signoff', as: 'pi' })) notify('已定稿') }}>定稿</button><button className="btn sec lg" onClick={() => go('trace/interpret')}>查看过程</button></div>
     </article>
   )
 }

@@ -119,6 +119,8 @@ export type TraceKind = 'say' | 'gate' | 'write' | 'check' | 'code' | 'recheck' 
 export interface TraceEvent {
   id: string
   node: string
+  decisions?: Decision[]
+  durationMs?: number
   kind: TraceKind
   branch: 'A' | 'B'
   by?: Role

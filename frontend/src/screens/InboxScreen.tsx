@@ -79,7 +79,7 @@ function Letter({ c }: { c: Card }) {
 function Body({ c }: { c: Card }) {
   const { s, role, act, go, play, job, notify } = useStore()
   const words = jiaWords(s)
-  const done = (result: string) => { if (act({ type: 'resolveCard', as: role, card: c.id, result })) go('inbox') }
+  const done = async (result: string) => { if (await act({ type: 'resolveCard', as: role, card: c.id, result })) go('inbox') }
   switch (c.kind) {
     case 'handoff':
       return <Handoff c={c} />
@@ -166,11 +166,11 @@ function Handoff({ c }: { c: Card }) {
       <div className="acts">
         {draft ? (
           edit ? (
-            <><button className="btn pri lg" onClick={() => { if (act({ type: 'editHandoff', as: 'jia', note: note.trim() })) setEdit(false) }}>保存</button><button className="btn sec lg" onClick={() => { setNote(c.note ?? ''); setEdit(false) }}>取消</button></>
+            <><button className="btn pri lg" onClick={async () => { if (await act({ type: 'editHandoff', as: 'jia', note: note.trim() })) setEdit(false) }}>保存</button><button className="btn sec lg" onClick={() => { setNote(c.note ?? ''); setEdit(false) }}>取消</button></>
           ) : (
-            <><button className="btn pri lg" onClick={() => { if (act({ type: 'sendHandoff', as: 'jia' })) { notify('已发给乙。切到乙可以接着做'); go('map/interpret') } }}><Icon name="send" />发送给乙</button><button className="btn sec lg" onClick={() => setEdit(true)}>补充说明</button><span className="note">Bot 只负责起草，发不发由你决定</span></>
+            <><button className="btn pri lg" onClick={async () => { if (await act({ type: 'sendHandoff', as: 'jia' })) { notify('已发给乙。切到乙可以接着做'); go('map/interpret') } }}><Icon name="send" />发送给乙</button><button className="btn sec lg" onClick={() => setEdit(true)}>补充说明</button><span className="note">Bot 只负责起草，发不发由你决定</span></>
           )
-        ) : <button className="btn pri lg" onClick={() => { if (s.utest !== 'none' || act({ type: 'addUTest', as: 'yi' })) go('node/utest') }}>{ran ? '查看结果并回传' : '接手，去运行'}</button>}
+        ) : <button className="btn pri lg" onClick={async () => { if (s.utest !== 'none' || await act({ type: 'addUTest', as: 'yi' })) go('node/utest') }}>{ran ? '查看结果并回传' : '接手，去运行'}</button>}
       </div>
     </>
   )

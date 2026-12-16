@@ -9,6 +9,7 @@
 ### 1. 基础仓库卫生与单测
 
 ```bash
+python3 -m pip install -r backend/stats/requirements.txt
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
@@ -19,6 +20,8 @@ cd frontend
 npm ci
 npm test          # 状态机、红线检查、统计自洽、离线回放
 npm run build     # 类型检查与构建
+npm run build:backend  # 本机 API 版
+npm run e2e:backend  # 激活 Python 环境，独立临时库，三窗只许访问本机 8766
 npm run e2e       # 用本机 Chrome 点完整条故事线，并检查没有请求离开本机
 ```
 
@@ -30,7 +33,7 @@ npm run e2e       # 用本机 Chrome 点完整条故事线，并检查没有请�
 - 仓库唯一总入口与 `INTENT.md` 作用域校验
 - 敏感文件 / `.env` / 密钥防入库索引检查
 - `tests/` 自动单测
-- `frontend/` 单测、类型检查与构建（`npm run e2e` 只在本机跑，CI 不跑）
+- `frontend/` 单测、类型检查与构建（两套浏览器端到端测试仅在本机运行）
 
 ---
 

@@ -87,10 +87,55 @@ export function lookup(ref: NumRef) {
 export const num = (ref: NumRef) => lookup(ref)?.field.value ?? '缺失'
 
 const row = (name: string, b: number, se: number) => ({ name, b: f(b, 3) + stars(b, se), se: `(${f(se, 3)})` })
-export const TABLE2 = [row('dig_index', 0.118, 0.021), row('size', 0.219, 0.032), row('lev', -0.095, 0.044)]
-export const TABLE3 = [
+export let TABLE2 = [row('dig_index', 0.118, 0.021), row('size', 0.219, 0.032), row('lev', -0.095, 0.044)]
+export let TABLE3 = [
   row('dig_index', U_ESTIMATE.b1, U_ESTIMATE.se1),
   row('dig_index²', U_ESTIMATE.b2, U_ESTIMATE.se2),
   row('size', 0.214, 0.032),
   row('lev', -0.097, 0.044),
 ]
+
+interface Table {
+  hash: string
+  n: number
+  firms: number
+  absorbed: string[]
+  check: { agree: boolean; reason: string }
+  fields: Record<string, number | boolean | string | null>
+  rows: { name: string; b: number; se: number; stars: string; b_check: number; se_check: number }[]
+}
+export interface Statistics {
+  t2: Table
+  t3: Table & { curve: [number, number][] }
+  dataset: { years: [number, number] }
+  dataHash: string
+}
+
+export let statistics: Statistics | undefined
+
+/** One project per window. Replace every displayed estimate before rendering a revision. */
+export function installStats(result: Statistics) {
+  statistics = result
+  DATASET.years = result.dataset.years.join('–')
+  DATASET.obs = result.t2.n
+  DATASET.firms = result.t2.firms
+  for (const id of ['t2', 't3'] as const) {
+    const table = result[id]
+    const artifact = ARTIFACTS[id]
+    artifact.hash = '#' + table.hash
+    artifact.by = '本机计算，模拟面板'
+    for (const [key, field] of Object.entries(artifact.fields)) {
+      const v = table.fields[key]
+      const digits = ['turning', 'ciLow', 'ciHigh', 't', 'xMin', 'xMax'].includes(key) ? 2 : 3
+      if (typeof v !== 'number') field.value = '无有限值'
+      else if (key === 'n') field.value = v.toLocaleString('en-US')
+      else if (key === 'p' && v > 0 && v < 0.001) field.value = v.toExponential(3)
+      else field.value = f(v, digits)
+    }
+  }
+  const format = (table: Table) => table.rows.map((r) => ({
+    name: r.name, b: f(r.b, 3) + r.stars, se: '(' + f(r.se, 3) + ')',
+  }))
+  TABLE2 = format(result.t2)
+  TABLE3 = format(result.t3)
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { MEMBERS, PROJECT, ROLES } from '../domain/copy'
 import { STAGES, changedAnchor, inbox, nextStep, nodeStatus, stageOf } from '../domain/state'
+import { connected } from '../../api'
 import { lookup } from '../domain/stats'
 import type { Role } from '../domain/types'
 import { useStore } from '../store'
@@ -88,7 +89,7 @@ function Island() {
 const MODES = [
   { name: '实时在线推理', note: '模型当场生成' },
   { name: '本地真实计算', note: '统计代码当场运行' },
-  { name: '彩排录制回放', note: '原型现在用的就是这种' },
+  { name: '彩排录制回放', note: '模型回复使用录制内容' },
   { name: '离线规则兜底', note: '没有录制时，只给规则结果' },
 ]
 function Truth() {
@@ -103,8 +104,8 @@ function Truth() {
       {open && (
         <div className="pop truth-pop">
           <b>结果是怎么来的</b>
-          {MODES.map((m, i) => <div key={m.name} className={i === now ? 'mode on' : 'mode'}><i className={i === now ? 'dot a' : 'dot x'} />{m.name}<span>{m.note}</span></div>)}
-          <p>这个原型不连真模型，也不跑真统计。课题、人名和数字都是示例。</p>
+          {MODES.map((m, i) => <div key={m.name} className={(i === now || (connected && i === 1)) ? 'mode on' : 'mode'}><i className={(i === now || (connected && i === 1)) ? 'dot a' : 'dot x'} />{m.name}<span>{m.note}</span></div>)}
+          <p>{connected ? '统计结果由本机对模拟面板计算，两套算法交叉复算。模型离线回放。' : '这个原型不连真模型，也不跑真统计。课题、人名和数字都是示例。'}</p>
         </div>
       )}
     </div>
@@ -121,7 +122,7 @@ function SourcePop() {
     <div className="pop source" role="dialog" aria-label="数字来源" style={{ left, top: below ? source.y + 8 : source.y - 190 }}>
       <div className="source-h"><b>{hit.field.value}</b><button className="icon-btn" aria-label="关闭" onClick={() => showSource(null)}><Icon name="close" small /></button></div>
       <div className="source-l">{hit.field.label}</div>
-      <dl><dt>来自</dt><dd>{hit.artifact.name}，{hit.artifact.title}</dd><dt>编号</dt><dd>{hit.artifact.hash}</dd><dt>运行</dt><dd>{hit.artifact.by}</dd></dl>
+      <dl><dt>来自</dt><dd>{hit.artifact.name}，{hit.artifact.title}</dd><dt>编号</dt><dd style={{ overflowWrap: 'anywhere' }}>{hit.artifact.hash}</dd><dt>运行</dt><dd>{hit.artifact.by}</dd></dl>
       {s.utest !== 'none' && <button className="btn ghost sm" onClick={() => go(`node/utest/${hit.id}`)}>打开{hit.artifact.name}</button>}
     </div>
   )

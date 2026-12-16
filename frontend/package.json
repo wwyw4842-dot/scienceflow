@@ -4,12 +4,14 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "build:backend": "tsc --noEmit && vite build --mode backend --outDir dist-backend",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test --project=story",
+    "e2e:backend": "npm run build:backend && playwright test --config backend.config.ts",
     "screens": "playwright test --project=screens"
   },
   "dependencies": {

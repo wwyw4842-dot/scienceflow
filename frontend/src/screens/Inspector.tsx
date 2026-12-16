@@ -29,7 +29,7 @@ function Head({ n }: { n: StepNode }) {
         {edit === null ? (
           <h2>{n.title}{canEdit && <button className="icon-btn" aria-label="改名" onClick={() => setEdit(n.title)}><Icon name="pen" small /></button>}</h2>
         ) : (
-          <form onSubmit={(e) => { e.preventDefault(); if (edit.trim() === n.title || act({ type: 'renameNode', as: role, id: n.id, title: edit })) setEdit(null) }}>
+          <form onSubmit={async (e) => { e.preventDefault(); if (edit.trim() === n.title || await act({ type: 'renameNode', as: role, id: n.id, title: edit })) setEdit(null) }}>
             <input aria-label="步骤名称" autoFocus value={edit} maxLength={24} onChange={(e) => setEdit(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setEdit(null)} />
             <button className="btn pri sm" disabled={!edit.trim()}>保存</button>
           </form>
@@ -121,7 +121,7 @@ function Interpret() {
               {handoff ? (
                 <button className="btn pri" disabled={handoff.status !== 'draft'} onClick={() => go(`inbox/${handoff.id}`)}>{handoff.status === 'draft' ? '查看交接卡草稿' : '已交给乙，等结果'}</button>
               ) : (
-                <button className="btn pri" onClick={() => { const id = `c${s.seq + 1}`; if (act({ type: 'draftHandoff', as: 'jia' })) go(`inbox/${id}`) }}>请乙补跑 U 型检验</button>
+                <button className="btn pri" onClick={async () => { const id = `c${s.seq + 1}`; if (await act({ type: 'draftHandoff', as: 'jia' })) go(`inbox/${id}`) }}>请乙补跑 U 型检验</button>
               )}
               {!s.hypothesis && <button className="btn sec" onClick={() => act({ type: 'markHypothesis', as: 'jia' })}>先标为待检验假说</button>}
             </div>
@@ -133,8 +133,8 @@ function Interpret() {
       {s.phase === 'blocked' && s.utest === 'done' && (
         <div className="okline">
           <div className="okline-t"><Icon name="check" />表 3 已经有了</div>
-          <p>重跑后，正文会直接引用表 3 的数字，再查一遍三条红线。</p>
-          <button className="btn pri" disabled={role !== 'jia' || !!job} onClick={() => play({ title: '重写并复查', by: 'jia' }, 1400, { type: 'rewrite', as: 'jia' })}>{role === 'jia' ? '重跑结果解读' : '由甲重跑'}</button>
+          <p>{handoff?.status === 'open' ? '等乙回传表 3。' : draft?.id === 'v2' ? '当前检验不支持结论，不能定稿。' : '重跑后，正文会直接引用表 3 的数字，再查一遍三条红线。'}</p>
+          <button className="btn pri" disabled={role !== 'jia' || !!job || handoff?.status === 'open' || draft?.id === 'v2'} onClick={() => play({ title: '重写并复查', by: 'jia' }, 1400, { type: 'rewrite', as: 'jia' })}>{role === 'jia' ? '重跑结果解读' : '由甲重跑'}</button>
         </div>
       )}
       {s.phase === 'forked' && <div className="okline"><div className="okline-t"><Icon name="branch" />有 A、B 两版</div><p>两版只差一条规范，等张老师裁决。</p><button className="btn sec" onClick={() => go('trace/interpret')}>并排对比</button></div>}
@@ -197,7 +197,7 @@ function Plain({ n }: { n: StepNode }) {
         {n.id === 'utest' && <button className="btn pri" onClick={() => go('node/utest')}>{s.utest === 'done' ? '查看表 3' : '打开这一步'}</button>}
         {n.id === 'baseline' && s.utest !== 'none' && <button className="btn sec" onClick={() => go('node/utest/t2')}>查看表 2</button>}
         {traced && <button className="btn sec" onClick={() => go(`trace/${n.id}`)}>看它怎么来的</button>}
-        {n.custom && (n.owner === role || role === 'pi') && <button className="btn sec danger" onClick={() => { if (act({ type: 'removeNode', as: role, id: n.id })) go('map/interpret') }}><Icon name="trash" small />删除步骤</button>}
+        {n.custom && (n.owner === role || role === 'pi') && <button className="btn sec danger" onClick={async () => { if (await act({ type: 'removeNode', as: role, id: n.id })) go('map/interpret') }}><Icon name="trash" small />删除步骤</button>}
       </div>
     </>
   )
