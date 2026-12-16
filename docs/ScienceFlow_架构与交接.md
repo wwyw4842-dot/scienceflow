@@ -169,6 +169,8 @@ PR #11 里的 `clusterSE`（标准误口径）前端没有单独列，并进 `fi
 
 ## 6. PR #11 怎么接上来
 
+**后端只留 Python 一套，就是 PR #11。** 统计要用 Python 的库算，Codex 的官方 SDK 也是 Python 的。12 月 16 日推到 `main` 的 PHP（Laravel）版已经移出，[代码还能在历史里看到](https://github.com/wwyw4842-dot/scienceflow/tree/52d5452)，要参考表结构可以去那里看。
+
 PR #11 是照旧前端写的，前端这次整个重做了，直接合并会有一堆冲突。建议从最新的 `main` 另开分支，只搬后端。
 
 **直接搬**：`backend/` 和它的测试 `tests/test_project.py`、`test_stats.py`、`test_workflow.py`。
