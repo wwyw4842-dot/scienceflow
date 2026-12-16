@@ -40,11 +40,13 @@ export type Action =
   | { type: 'hold'; as: Role; note: string }
   | { type: 'proposeAnchor'; as: Role; anchor: Anchor['id']; value: string; reason: string }
   | { type: 'decideAnchor'; as: Role; card: string; choice: AnchorChoice }
+  | { type: 'changeAnchor'; as: Role; anchor: Anchor['id']; value: string; reason: string }
   | { type: 'restoreAnchors'; as: Role }
   | { type: 'settleStale'; as: Role; id: string }
   | { type: 'resolveCard'; as: Role; card: string; result: string }
   | { type: 'message'; as: Role; to: Role; text: string }
   | { type: 'assign'; as: Role; to: Role; text: string }
+  | { type: 'startTask'; as: Role; id: string }
   | { type: 'finishTask'; as: Role; id: string }
   | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string }
   | { type: 'see'; as: Role; thread: string; upto: number }
@@ -183,9 +185,12 @@ export function nodeStatus(s: AppState, n: StepNode): { tone: Tone; label: strin
         : { tone: 'idle', label: '未开始', desc: '数据和变量已就绪', when: '' }
     case 'interpret':
       return interpretStatus(s)
-    default:
-      // 张老师另开的支线：统计 Bot 排着，但没有录制，不能假装会跑完
+    default: {
+      const m = n.task && s.messages.find((x) => x.id === n.task)
+      if (m && m.task === 'done') return { tone: 'ok', label: '已完成', desc: `${MEMBERS[n.owner].name}说做完了`, when: '' }
+      // 张老师另开的支线、派的任务：统计 Bot 排着，但没有录制，不能假装会跑完
       return { tone: 'idle', label: '排队中', desc: '演示版没有录制，跑不出结果', when: '' }
+    }
   }
 }
 
@@ -536,7 +541,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.choice === 'keep') close(c, '不改')
       if (a.choice === 'parallel') {
         close(c, '另开一条支线')
-        s.nodes.push({ id: `n${++s.seq}`, title: `稳健性支线：${c.change.after}`, zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320 + s.nodes.filter((n) => n.side).length * 224, y: 776, side: true })
+        s.nodes.push({ id: `n${++s.seq}`, title: `稳健性支线：${c.change.after}`, zone: 'verify', owner: 'yi', reviewer: 'jia', ...freeSpot(s), side: true })
         s.edges.push({ id: `e${++s.seq}`, source: 'robust', target: s.nodes.at(-1)!.id })
       }
       if (a.choice === 'approve') {
@@ -546,6 +551,18 @@ export function reduce(prev: AppState, a: Action): AppState {
         setAnchor(c.change.anchor, c.change.after)
       }
       log({ node: 'anchors', kind: 'decide', by: 'pi', title: anchorTitle(a.choice, s.anchors.find((x) => x.id === c.change!.anchor)!.label, c.change), detail: '', at: s.now })
+      return s
+    }
+    case 'changeAnchor': {
+      // 张老师自己改：界面先列出哪些结果会作废，确认后才走到这里
+      const x = s.anchors.find((k) => k.id === a.anchor)!
+      const value = a.value.trim()
+      if (a.as !== 'pi' || !value || value === x.value) return prev
+      const reason = a.reason.trim() ? a.reason : ''
+      const c = push({ type: 'signoff', kind: 'anchor', from: 'pi', to: 'pi', at: s.now, title: `${x.label}：${x.value} 改为 ${value}`, body: '', change: { anchor: x.id, before: x.value, after: value, reason, beforeAt: x.confirmedAt, approvedAt: s.now } })
+      close(c, '张老师自己改的')
+      log({ node: 'anchors', kind: 'decide', by: 'pi', title: `张老师把${x.label}改成 ${value}`, detail: '', quote: reason || undefined, at: s.now })
+      setAnchor(x.id, value)
       return s
     }
     case 'restoreAnchors':
@@ -575,6 +592,16 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (!a.text.trim() || a.to === a.as || (a.type === 'assign' && a.as !== 'pi')) return prev
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.to, text: a.text, at: s.now, ...(a.type === 'assign' ? { task: 'open' as const } : {}) })
       return s
+    case 'startTask': {
+      // 张老师派的任务，同学让 Bot 开工，地图上就自动多一步
+      const m = s.messages.find((x) => x.id === a.id)
+      if (m?.task !== 'open' || m.to !== a.as || m.nodeId) return prev
+      const id = `n${++s.seq}`
+      s.nodes.push({ id, title: taskTitle(m.text), zone: 'verify', owner: a.as, reviewer: a.as === 'jia' ? 'yi' : 'jia', ...freeSpot(s), task: m.id })
+      m.nodeId = id
+      log({ node: id, kind: 'decide', by: a.as, title: '让 Bot 开工', detail: '', quote: m.text, at: s.now })
+      return s
+    }
     case 'finishTask': {
       const m = s.messages.find((x) => x.id === a.id)
       if (m?.task !== 'open' || m.to !== a.as) return prev
@@ -632,10 +659,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       for (const c of s.cards) if (c.kind === 'stale' && c.change) close(c, '锚点改回来了，不用重做')
       return
     }
-    const ran = s.nodes.filter(
-      (n) => n.zone === 'verify' && !n.side && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'),
-    )
-    for (const n of ran) {
+    for (const n of usesAnchors(s)) {
       s.anchorStale[n.id] = 'check'
       if (s.cards.some((c) => c.kind === 'stale' && c.status === 'open' && c.nodeId === n.id && c.change)) continue
       push({
@@ -647,6 +671,19 @@ export function reduce(prev: AppState, a: Action): AppState {
   }
 }
 
+/** 已经按现在的锚点做出结果的步骤。锚点一改，这些都要重算 */
+export const usesAnchors = (s: AppState) =>
+  s.nodes.filter((n) => n.zone === 'verify' && !n.side && !n.task && (n.id !== 'interpret' || s.drafts.length > 0) && (n.id !== 'utest' || s.utest === 'done'))
+/** 自动多出来的步骤排在最下面，一行三个，不叠在一起 */
+const freeSpot = (s: AppState) => {
+  const k = s.nodes.filter((n) => n.side || n.task).length
+  return { x: 320 + (k % 3) * 224, y: 776 + Math.floor(k / 3) * 140 }
+}
+/** 任务的第一小句当步骤名；老师的原话在详情里，一字不改 */
+const taskTitle = (text: string) => {
+  const t = text.trim().split(/[，。,.；;！!？?\n]/)[0]
+  return t.length > 16 ? `${t.slice(0, 15)}…` : t
+}
 const anchorTitle = (choice: AnchorChoice, label: string, c: NonNullable<Card['change']>) =>
   choice === 'approve' ? `张老师批准把${label}改成 ${c.after}` : choice === 'keep' ? `张老师没批准改${label}，还是 ${c.before}` : `张老师没改${label}，另开一条支线试 ${c.after}`
 

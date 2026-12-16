@@ -19,6 +19,7 @@
 ## 3. 设计意图卡与极简留痕
 
 - 修改模块前，先阅读同目录及向上沿途的 `*INTENT.md`，并检查 `.claude/rules/intent/` 中按路径命中的规则；严守 `[红线]` 与仍成立的 `[条件]`，冲突时先停下确认。
+  - `frontend/src/screens/MAP_INTENT.md`：研究地图只看不改，要改的去消息和总管那里说。
 - 日常留痕直接写入结构化 Git Commit Message 或 PR 描述（根因、一句话关键取舍、已跑/未跑测试诚实申报），不强制维护独立 `change_logs/` 或 `sessions/`。
 - 淘汰草稿统一移入系统废纸篓（如 `/usr/bin/trash`），严禁在仓库内新建 `backups/` 目录。
 

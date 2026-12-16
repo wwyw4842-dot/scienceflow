@@ -21,6 +21,8 @@ export interface Post {
   quote?: { by: Role; text: string }
   kind: 'msg' | 'task' | 'suggest' | 'work'
   task?: Message['task']
+  /** 任务在地图上的哪一步 */
+  nodeId?: string
   /** 还没回的问题，直接在消息里回 */
   ask?: Ask
   /** 已经处理的结果 */
@@ -58,9 +60,10 @@ const cardText = (s: AppState, c: Card): { from: Party; text: string; quote?: Po
 
 export function posts(s: AppState): Post[] {
   const open = new Map((['pi', 'jia', 'yi'] as Role[]).flatMap((r) => asks(s, r).filter((a) => a.card).map((a) => [a.card!, a] as const)))
-  const out: Post[] = s.messages.map((m) => ({ id: m.id, order: orderOf(m.id), from: m.from, to: m.to, at: m.at, text: m.text, kind: m.task ? 'task' : 'msg', task: m.task }))
+  const out: Post[] = s.messages.map((m) => ({ id: m.id, order: orderOf(m.id), from: m.from, to: m.to, at: m.at, text: m.text, kind: m.task ? 'task' : 'msg', task: m.task, nodeId: m.nodeId }))
   for (const c of s.cards) {
-    if (c.status === 'draft') continue
+    // 张老师自己改锚点也留一张记录，但不用发给自己
+    if (c.status === 'draft' || c.from === c.to) continue
     const t = cardText(s, c)
     if (t) out.push({ id: c.id, order: orderOf(c.id) + 0.5, to: c.to, at: c.at, kind: isBot(t.from) ? 'work' : 'msg', ...t, ask: open.get(c.id), ghost: !isBot(t.from), result: c.status === 'done' ? c.result : undefined })
   }

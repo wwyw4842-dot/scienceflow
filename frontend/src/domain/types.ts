@@ -77,6 +77,8 @@ export interface StepNode {
   y: number
   /** 张老师没改锚点，另开的支线 */
   side?: boolean
+  /** 张老师派的任务开工后自动出现的一步，对应哪条消息 */
+  task?: string
 }
 export interface StepEdge {
   id: string

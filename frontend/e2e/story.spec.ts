@@ -327,6 +327,36 @@ test('改锚点：跟总管提议，老师批准；改了以后停下，能改�
   await expect(page.locator('.paused')).toHaveCount(0)
 })
 
+test('张老师自己改锚点：先看到哪些结果会作废，确认后才生效', async ({ page }) => {
+  await page.goto('/?as=pi')
+  await stage(page, 5)
+  await page.locator('.composer textarea').fill('主样本改成 2015–2022 年')
+  await page.keyboard.press('Enter')
+  const dlg = page.getByRole('dialog', { name: '改锚点' })
+  await expect(dlg.locator('.hit')).toContainText('这 4 步的结果作废')
+  await expect(dlg.locator('.hit li')).toHaveText([/基准面板回归/, /稳健性检验/, /结果解读与成文/, /倒 U 型检验/])
+  await dlg.getByRole('button', { name: '取消' }).click()
+  await expect(page.locator('.paused')).toHaveCount(0)
+  // 取消以后，刚才写的话还在，可以接着发
+  await page.locator('.composer textarea').press('Enter')
+  await dlg.getByRole('button', { name: '确认修改' }).click()
+  await expect(page.locator('.paused')).toContainText('2015–2022')
+})
+
+test('张老师派的任务，同学让 Bot 开工后，地图上自动多一步，点开是老师的原话', async ({ page }) => {
+  await page.goto('/?as=pi#/msg/yi')
+  await page.getByLabel('作为任务派给乙').check()
+  await page.getByLabel('写消息').fill('补一张描述统计表，周四要。')
+  await page.keyboard.press('Enter')
+  await as(page, '乙')
+  await page.locator('.th', { hasText: '张老师' }).click()
+  await pick(page, '让 Bot 开工')
+  await page.getByRole('link', { name: '在地图上看这一步' }).last().click()
+  await expect(page.locator('.insp h2')).toHaveText('补一张描述统计表')
+  await expect(page.locator('.insp .quote')).toContainText('“补一张描述统计表，周四要。”')
+  await expect(page.locator('a.node', { hasText: '补一张描述统计表' })).toContainText('排队中')
+})
+
 test('研究地图只看不改：拖不动、没有编辑按钮，进度变了自己更新', async ({ page, context }) => {
   await page.goto('/?as=jia#/map')
   const lit = page.locator('.react-flow__node', { hasText: '基准面板回归' })

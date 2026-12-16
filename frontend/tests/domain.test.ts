@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { checkAdherence, plainText, runRedlines } from '../src/domain/checks'
 import { ARTIFACTS, U, U_ESTIMATE, uTest } from '../src/domain/stats'
 import {
-  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, snippetStats, stageOf, stateAt,
+  RERUN, STAGES, comparePair, currentDraft, draftOf, humanCell, inbox, initialState, jiaWords, nextStep, nodeStatus, piNote, reduce, snippetStats, stageOf, stateAt, usesAnchors,
 } from '../src/domain/state'
 import { asks } from '../src/domain/asks'
 import { threads } from '../src/domain/feed'
@@ -307,6 +307,41 @@ describe('研究地图只看不改', () => {
     const n = reduce(s, q.options[0].run('')[0])
     expect(nodeStatus(n, n.nodes.find((x) => x.id === 'lit')!).label).toBe('已完成')
     expect(asks(n, 'jia').some((a) => a.id === 'redo-lit')).toBe(false)
+  })
+  it('张老师派的任务，同学让 Bot 开工后自动多一步；老师的原话一字不改；说做完了就标完成', () => {
+    const text = '补一张描述统计表，周四要。'
+    let s = reduce(initialState(), { type: 'assign', as: 'pi', to: 'yi', text })
+    const id = s.messages.at(-1)!.id
+    expect(s.nodes).toHaveLength(5)
+    expect(reduce(s, { type: 'startTask', as: 'jia', id })).toBe(s)
+    s = reduce(s, { type: 'startTask', as: 'yi', id })
+    const n = s.nodes.at(-1)!
+    expect(n).toMatchObject({ title: '补一张描述统计表', owner: 'yi', task: id })
+    expect(s.messages.find((m) => m.nodeId === n.id)!.text).toBe(text)
+    expect(nodeStatus(s, n).label).toBe('排队中')
+    expect(queueOf(s, 'stat').some((x) => x.what === n.title)).toBe(true)
+    expect(reduce(s, { type: 'startTask', as: 'yi', id })).toBe(s)
+    s = reduce(s, { type: 'finishTask', as: 'yi', id })
+    expect(nodeStatus(s, n)).toMatchObject({ label: '已完成', desc: '乙说做完了' })
+    expect(queueOf(s, 'stat').some((x) => x.what === n.title)).toBe(false)
+  })
+  it('本来就在地图上的任务，不会再多出一步', () => {
+    const s = initialState()
+    expect(reduce(s, { type: 'startTask', as: 'jia', id: 'm1' })).toBe(s)
+  })
+  it('张老师自己改锚点：立即生效，用到它的步骤作废并通知负责人，别人的旧提议作废；能改回来', () => {
+    const before = reduce(stateAt(6), { type: 'proposeAnchor', as: 'yi', anchor: 'sample', value: '2016–2022 制造业', reason: 'x' })
+    const change: Action = { type: 'changeAnchor', as: 'pi', anchor: 'sample', value: '2015–2022 制造业', reason: '' }
+    expect(reduce(before, { ...change, as: 'yi' })).toBe(before)
+    const s = reduce(before, change)
+    expect(s.anchors.find((a) => a.id === 'sample')!.value).toBe('2015–2022 制造业')
+    // 界面上列出的，和真正作废的是同一批
+    expect(Object.keys(s.anchorStale).sort()).toEqual(usesAnchors(before).map((n) => n.id).sort())
+    expect(inbox(s, 'pi').some((c) => c.kind === 'anchor')).toBe(false)
+    expect(threads(s, 'pi').some((t) => t.key === 'pi')).toBe(false)
+    expect(threads(s, 'yi').find((t) => t.key === 'pi')!.posts.some((p) => p.text.includes('旧结果先别用'))).toBe(true)
+    expect(nextStep(s)).toBeNull()
+    expect(nextStep(reduce(s, { ...change, value: '2011–2022 制造业' }))).not.toBeNull()
   })
   it('跟总管说想改哪个锚点，听得出来；问问题和普通要求不算', () => {
     const { anchors } = initialState()

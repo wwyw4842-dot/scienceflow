@@ -2,8 +2,9 @@ import { BOTS, spaced } from '../domain/bots'
 import { MEMBERS } from '../domain/copy'
 import { runsFor } from '../domain/runs'
 import { nodeStatus } from '../domain/state'
+import type { Role } from '../domain/types'
 import { useStore } from '../store'
-import { Avatar } from '../ui/bits'
+import { Avatar, Quote } from '../ui/bits'
 import { RunView } from '../ui/blocks'
 import { botOf } from './MapScreen'
 
@@ -29,7 +30,8 @@ export function StepPanel() {
     <aside className="insp" aria-label={n.title}>
       <h2>{n.title}</h2>
       <p className={st.tone === 'warn' ? 'warn-t' : 'mut'}>{st.label}，{st.desc}</p>
-      <p>{ABOUT[n.id] ?? '张老师没有改锚点，另开了这条支线，换个样本再试一次。'}</p>
+      {!n.task && <p>{ABOUT[n.id] ?? '张老师没有改锚点，另开了这条支线，换个样本再试一次。'}</p>}
+      {s.messages.filter((m) => m.task && m.nodeId === n.id).map((m) => <Quote key={m.id} by={m.from as Role} text={m.text} meta={`${m.at} 派的任务`} />)}
       <div className="who-row"><Avatar who={n.owner} size="sm" />{n.owner === role ? '你' : MEMBERS[n.owner].name}负责<Avatar who={botOf(n)} size="sm" />{spaced(BOTS[botOf(n)].name)}干活</div>
       {done.length > 0 && <><h3>Bot 做过的事</h3>{done.map((r) => <RunView key={r.id} r={r} full />)}</>}
       {n.id === 'interpret' && <button className="btn pri" onClick={() => go('bot/main')}>去和总管聊这一步</button>}

@@ -90,7 +90,7 @@ function Conversation({ who, posts }: { who: Party; posts: Post[] }) {
 }
 
 function Bubble({ p, me }: { p: Post; me: Role }) {
-  const { act } = useStore()
+  const { act, notify } = useStore()
   const out = p.from === me
   const tag = TAG[p.kind]
   return (
@@ -99,7 +99,8 @@ function Bubble({ p, me }: { p: Post; me: Role }) {
       <div className="words">{p.text}</div>
       {p.quote && <Quote by={p.quote.by} text={p.quote.text} />}
       {p.ask && !out && <AskCard key={p.ask.id} ask={p.ask} inBubble skip={p.quote?.text} />}
-      {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops"><button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
+      {p.kind === 'task' && (p.task === 'done' ? <div className="res">✓ {out ? '对方' : '你'}已做完</div> : out ? <div className="res">还在做</div> : <div className="ops">{!p.nodeId && <button className="op rec" onClick={() => act({ type: 'startTask', as: me, id: p.id }) && notify('开工了，地图上多了一步')}>让 Bot 开工</button>}<button className="op" onClick={() => act({ type: 'finishTask', as: me, id: p.id })}>做完了</button></div>)}
+      {p.kind === 'task' && p.nodeId && <a className="link" href={`#/map/${p.nodeId}`}>在地图上看这一步</a>}
       {p.result && <div className="res">✓ {p.result}</div>}
       <time>{p.ghost && '总管代写，'}{p.at.split(' ')[1] ?? p.at}</time>
     </div>

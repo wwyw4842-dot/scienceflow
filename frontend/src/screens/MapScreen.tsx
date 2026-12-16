@@ -17,7 +17,7 @@ import { StepPanel } from './StepPanel'
  */
 
 /** 这一步由哪个 Bot 干活 */
-export const botOf = (n: StepNode): BotId => (n.side || ['baseline', 'robust', 'utest'].includes(n.id) ? 'stat' : 'write')
+export const botOf = (n: StepNode): BotId => (n.owner === 'yi' ? 'stat' : 'write')
 
 const W = 200
 // 只按主要节点取景，背景色块不参与；底部给图例留位
@@ -200,8 +200,8 @@ function AnchorInfo({ id, onClose }: { id: Anchor['id']; onClose: () => void }) 
     <Dialog title={`锚点：${a.label}`} onClose={onClose}>
       <div className="anchor-now"><b>{a.value}</b><span>张老师，{a.confirmedAt} 确认</span></div>
       {origin && <Quote by="pi" text={origin.text} meta={`${origin.at}，${origin.where}`} />}
-      <p className="mut">{pending ? `${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。` : role === 'pi' ? '锚点由你批准。甲或乙想改，总管会来问你。' : '想改的话，跟总管提议，由张老师批准。'}</p>
-      {role !== 'pi' && !pending && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>去总管那里提议</button></div>}
+      <p className="mut">{pending ? `${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。` : role === 'pi' ? '想改的话，跟总管说。确认之前会先列出哪些结果要作废。' : '想改的话，跟总管提议，由张老师批准。'}</p>
+      {(role === 'pi' || !pending) && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>{role === 'pi' ? '去总管那里改' : '去总管那里提议'}</button></div>}
     </Dialog>
   )
 }

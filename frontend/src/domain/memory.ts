@@ -102,7 +102,7 @@ export function whyNot(s: AppState, as: Role, bot: BotId, text: string, except?:
   if (!/[\p{L}\p{N}]/u.test(text)) return '要记住什么？在“记住：”后面写一句。'
   if (!mayTeach(as, bot)) return `我归${MEMBERS[BOTS[bot].owner!].name}管，要${MEMBERS[BOTS[bot].owner!].name}来教才行。你可以发消息说一声。`
   const clash = detectAnchorConflict(text, s.anchors)
-  if (clash) return `这和主样本（${clash.before}）对不上，所以没有记。锚点只有张老师能改，可以在总管那里点“提议改锚点”。`
+  if (clash) return `这和主样本（${clash.before}）对不上，所以没有记。锚点只有张老师能改，可以在总管那里点“${as === 'pi' ? '' : '提议'}改锚点”。`
   if (memosOf(s, bot).some((m) => m.id !== except && same(m.text, text))) return '这一条已经记着了。'
   return null
 }

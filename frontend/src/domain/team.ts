@@ -40,7 +40,6 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
   if (bot === 'stat') {
     if (!tested) out.push({ what: '稳健性检验', from: 'yi', state: 'doing', note: '跑完 1 组，还有 2 组' })
     if (open && !tested) out.push({ what: '倒 U 型检验', from: 'main', state: 'hold', note: s.declined ? '乙没批准，先放着，不挡别的活' : '等乙批准。甲在等，批准后下一个就做它' })
-    for (const n of s.nodes) if (n.side) out.push({ what: n.title, from: 'pi', state: 'wait', note: '张老师另开的支线。演示版没有录制，先排着' })
     if (open && tested) out.push({ what: '把表 3 发给甲', from: 'main', state: 'hold', note: '等乙批准' })
   }
   if (bot === 'write') {
@@ -55,6 +54,9 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
     if (s.phase === 'decided') out.push({ what: '送老师定稿', from: 'main', state: 'wait', note: '等批注改完' })
     if (s.phase === 'signoff') out.push({ what: '送老师定稿', from: 'main', state: 'hold', note: s.held ? '张老师说先不定稿' : '等张老师批准' })
   }
+  // 支线和张老师派的任务：乙的归统计 Bot，甲的归写作 Bot
+  const mine = { stat: 'yi', write: 'jia' }[bot as 'stat' | 'write']
+  for (const n of s.nodes) if ((n.side || (n.task && s.messages.find((m) => m.id === n.task)?.task === 'open')) && n.owner === mine) out.push({ what: n.title, from: 'pi', state: 'wait', note: `${n.side ? '张老师另开的支线' : '张老师派的任务'}。演示版没有录制，先排着` })
   const bad = changedAnchor(s)
   return bad ? out.map((x) => ({ ...x, state: 'hold' as const, note: `${bad.label}改了，先停下` })) : out
 }
