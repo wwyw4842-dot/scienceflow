@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
-const as = (p: Page, name: string) => p.getByRole('group', { name: '切换角色' }).getByRole('button', { name }).click()
+const account = (p: Page) => p.getByRole('button', { name: /^账号：/ })
+const as = async (p: Page, name: string) => { await account(p).click(); await p.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click() }
 const page_ = (p: Page, name: string | RegExp) => p.getByRole('navigation', { name: '页面' }).getByRole('link', { name }).click()
 const bot = (p: Page, name: string) => p.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name }).click()
 const pick = (p: Page, name: string | RegExp) => p.getByRole('main').getByRole('button', { name }).click()
@@ -602,9 +603,9 @@ test('另一窗口还没收到同步时，也不会覆盖已做的决定', async
 for (const [w, h] of [[1360, 860], [1024, 768], [820, 1100], [390, 844]])
   test(`宽 ${w}：每个页面都不横向溢出，老师能选版本`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h })
-    await page.goto('/')
+    await page.goto('/?as=jia')
     await stage(page, 6)
-    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['yi', 'bot/stat/sub-r-robust-3'], ['jia', 'map']]) {
+    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['yi', 'bot/stat/sub-r-robust-3'], ['jia', 'map'], ['pi', 'me'], ['yi', 'me']]) {
       await page.goto(`/?as=${r}#/${to}`)
       await page.reload()
       await page.locator('.stage > *:visible').first().waitFor()
@@ -641,4 +642,78 @@ test('弹出的窗口按 Esc 能关，焦点回到原来的按钮', async ({ pag
   await expect(page.locator('.pop')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('.pop')).toHaveCount(0)
+})
+
+test('右上角账号：下拉框里切换身份，键盘也能用；开着的时候数字键不会误批准', async ({ page }) => {
+  await page.goto('/?as=jia')
+  await stage(page, 1)
+  const btn = account(page)
+  await expect(btn).toHaveAccessibleName('账号：甲')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  // 点外面、按 Esc 都能关；Esc 以后焦点回到按钮
+  await btn.click()
+  await expect(page.getByRole('menuitemradio', { name: /^甲/ })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('heading', { level: 1 }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await btn.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: /账号和成员/ })).toBeFocused()
+  // 这时按 1，不能把后面那张批准卡片点了
+  await page.waitForTimeout(500)
+  await page.keyboard.press('1')
+  await expect(page.getByRole('button', { name: /批准，发给乙/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(btn).toBeFocused()
+  // 键盘选到乙
+  await page.keyboard.press('ArrowDown')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(btn).toHaveAccessibleName('账号：乙')
+  await expect(page).toHaveURL(/as=yi/)
+  await expect(page).toHaveTitle('乙 · ScienceFlow')
+})
+
+test('退出以后先选你是谁；后退也回不到上一个人', async ({ page }) => {
+  await page.goto('/?as=jia#/bot/write/ideas')
+  await page.goto('/?as=jia#/msg/pi')
+  await account(page).click()
+  await page.getByRole('menuitem', { name: '退出' }).click()
+  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeFocused()
+  await expect(page.locator('.app')).toHaveCount(0)
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeVisible()
+  expect(new URL(page.url()).search + new URL(page.url()).hash).toBe('')
+  await page.reload()
+  await page.getByRole('button', { name: /^乙/ }).click()
+  await expect(account(page)).toHaveAccessibleName('账号：乙')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('总管')
+  // 换人以后按后退，页面可以退，人不能变回去
+  await page.getByRole('navigation', { name: '页面' }).getByRole('link', { name: '研究地图' }).click()
+  await as(page, '张老师')
+  await page.goBack()
+  await expect(page).toHaveURL(/as=pi/)
+  await expect(account(page)).toHaveAccessibleName('账号：张老师')
+  // 地址写错，也是先选
+  await page.goto('/?as=nobody#/map')
+  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeVisible()
+  await page.getByRole('button', { name: /^张老师/ }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('研究地图')
+})
+
+test('账号和成员：能复制自己的链接；只有张老师能复制别人的', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/?as=jia')
+  await account(page).click()
+  await page.getByRole('menuitem', { name: /账号和成员/ }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('账号和成员')
+  await expect(page.getByLabel('我的链接', { exact: true }).last()).toHaveValue(/\/\?as=jia$/)
+  await page.getByRole('button', { name: '复制', exact: true }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/\?as=jia$/)
+  await expect(page.getByRole('button', { name: /的链接$/ })).toHaveCount(0)
+  await as(page, '张老师')
+  await page.getByRole('button', { name: '复制乙的链接' }).click()
+  const link = await page.evaluate(() => navigator.clipboard.readText())
+  const yi = await context.newPage()
+  await yi.goto(link)
+  await expect(account(yi)).toHaveAccessibleName('账号：乙')
 })

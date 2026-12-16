@@ -37,7 +37,7 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
     const on = (e: KeyboardEvent) => {
       const el = document.activeElement
       // 按住不放只算一次
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open], [role=menu]') || (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
       box.current?.querySelectorAll<HTMLButtonElement>('.ops .op')[Number(e.key) - 1]?.click()
     }
     addEventListener('keydown', on)

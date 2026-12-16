@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BOTS, BOT_IDS, spaced } from '../domain/bots'
-import { MEMBERS, PROJECT, ROLES } from '../domain/copy'
+import { MEMBERS, PROJECT } from '../domain/copy'
 import { unreadTotal } from '../domain/feed'
 import { botLine } from '../domain/runs'
 import { PROGRESS, STAGES, changedAnchor, nextStep, stageOf } from '../domain/state'
@@ -13,7 +13,8 @@ import { Icon, type IconName } from './Icon'
 import { BotFace } from './Face'
 import { LiveBar } from './Live'
 import { subHref, useSubs } from './Subs'
-import { Avatar, useModal } from './bits'
+import { AccountMenu } from './AccountMenu'
+import { useModal } from './bits'
 
 /** 一个 Bot：点名字进主聊天。下面能展开当前这趟活的副聊天；一开新的活，旧的就收走，在过程追溯里看 */
 function BotRow({ b }: { b: BotId }) {
@@ -148,7 +149,7 @@ function Paused() {
 }
 
 export function Shell({ title, sub, icon, extra, children }: { title: string; sub?: string; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
-  const { s, role, setRole, toast, panel } = useStore()
+  const { s, role, toast, panel } = useStore()
   const [menu, setMenu] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const close = () => { setMenu(false); btn.current?.focus() }
@@ -169,9 +170,7 @@ export function Shell({ title, sub, icon, extra, children }: { title: string; su
           {icon}
           <div className="top-t"><h1>{title}</h1>{sub && <span>{sub}</span>}</div>
           {extra}
-          <div className="seg who" role="group" aria-label="切换角色">
-            {ROLES.map((r) => <button key={r} className={r === role ? 'on' : ''} aria-pressed={r === role} onClick={() => setRole(r)}><Avatar who={r} size="sm" /><span>{MEMBERS[r].name}</span></button>)}
-          </div>
+          <AccountMenu />
         </header>
         <Paused />
         <section className="stage">{children}</section>

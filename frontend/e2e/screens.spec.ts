@@ -1,7 +1,7 @@
 import { test } from '@playwright/test'
 
 const DIR = '../docs/ui-prototype-v4/screens'
-// [文件名, 演示进度, 角色, 地址, 再点开哪个文件]
+// [文件名, 演示进度, 角色, 地址, 再点哪个按钮]
 const SHOTS: [string, number, string, string, string?][] = [
   ['01-chat', 1, 'jia', 'bot/main'],
   ['02-mentor-choose', 6, 'pi', 'bot/main'],
@@ -17,10 +17,12 @@ const SHOTS: [string, number, string, string, string?][] = [
   ['12-team', 3, 'yi', 'bot/main/team'],
   ['13-ideas', 3, 'jia', 'bot/write/ideas'],
   ['14-sub-chat', 4, 'yi', 'bot/stat/sub-r-robust-3'],
+  ['15-account-menu', 1, 'jia', 'bot/main', '账号：甲'],
+  ['16-account', 1, 'pi', 'me'],
 ]
 for (const [name, stage, role, to, file] of SHOTS)
   test(name, async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?as=jia')
     await page.locator('.demo summary').click()
     await page.getByLabel('跳到哪一步').selectOption(String(stage))
     await page.goto(`/?as=${role}#/${to}`)
