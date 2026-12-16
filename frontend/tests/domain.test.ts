@@ -164,8 +164,14 @@ describe('离线回放不编造', () => {
   })
   it('源码里没有网络调用', () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
-    for (const f of walk(join(import.meta.dirname, '../src')))
+    // 唯一放行：askRemote.ts 是在线问答桥接（只走同源相对路径，后端没起就静默退回离线演示）
+    const BRIDGE = join(import.meta.dirname, '../src/askRemote.ts')
+    for (const f of walk(join(import.meta.dirname, '../src'))) {
+      if (f === BRIDGE) continue
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org)/)
+    }
+    // 桥接文件本身也不许出现绝对地址，只能走同源 /api 相对路径
+    expect(readFileSync(BRIDGE, 'utf8')).not.toMatch(/XMLHttpRequest|WebSocket|EventSource|https?:\/\/(?!www\.w3\.org)/)
   })
 })
 

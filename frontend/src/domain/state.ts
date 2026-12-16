@@ -55,6 +55,7 @@ export type Action =
   | { type: 'startTask'; as: Role; id: string }
   | { type: 'finishTask'; as: Role; id: string }
   | { type: 'chat'; as: Role; bot: BotId; text: string; reply: string }
+  | { type: 'chatAppend'; as: Role; bot: BotId; text: string }
   | { type: 'see'; as: Role; thread: string; upto: number }
 
 export const RERUN = '要改，先记下'
@@ -668,6 +669,12 @@ export function reduce(prev: AppState, a: Action): AppState {
       const idea = toIdea(a.text)
       if (idea && (a.bot === 'main' || a.bot === homeOf(a.as)) && !ideaWhyNot(s, a.as, idea)) applyIdea(s, { type: 'ideaAdd', as: a.as, text: idea })
       s.messages.push({ id: `m${++s.seq}`, from: a.as, to: a.bot, text: a.text, at: s.now }, { id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.reply, at: s.now })
+      return s
+    }
+    case 'chatAppend': {
+      // 模型答完后的补语，直接追加一条 Bot 消息，不再走记忆/想法识别
+      if (!a.text.trim()) return prev
+      s.messages.push({ id: `m${++s.seq}`, from: a.bot, to: a.as, text: a.text, at: s.now })
       return s
     }
     case 'see':

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { UNKNOWN, answer, isQuestion } from '../domain/answer'
+import { askAgent } from '../askRemote'
 import { asks } from '../domain/asks'
 import { BOTS, jobOf, spaced } from '../domain/bots'
 import { plainText } from '../domain/checks'
@@ -218,7 +219,15 @@ function Composer({ id, ask }: { id: BotId; ask?: ReturnType<typeof asks>[number
   const clear = () => { setText(''); setDropped([]); setWeak(false); setUnsure(null) }
   // 发出去就清空，放过程的时候可以接着写别的
   const say = () => { const words = toIdea(text) || text; run(submit!(words, slots), words); clear() }
-  const chat = () => { if (act({ type: 'chat', as: role, bot: id, text, reply: answer(id, text, s, role) })) clear() }
+  const chat = () => {
+    // 每个 Bot 的每一句都走真 Agent：先占位一句，查完库再追加真回答
+    if (act({ type: 'chat', as: role, bot: id, text, reply: '收到，我查一下系统里的真实数据，稍等。' })) {
+      askAgent(id, role, text,
+        (r) => act({ type: 'chatAppend', as: role, bot: id, text: r }),
+        () => act({ type: 'chatAppend', as: role, bot: id, text: '连不上后端，我查不了库。把 php artisan serve 起起来再问我一次。' }))
+      clear()
+    }
+  }
   const send = () => {
     if (!text.trim() || job) return
     // 提到“想法”又听不准的，先问清楚，不能直接发给大家

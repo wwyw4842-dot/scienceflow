@@ -156,3 +156,12 @@ Route::get('/api/v1/health', function () {
 // 换取 Bearer 令牌后，再访问上方需要 auth:sanctum 的业务接口。
 Route::post('/api/v1/auth/login', [UserController::class, 'login'])
     ->middleware('throttle:20,1');
+
+// ========== Bot 聊天问答（DeepSeek，公开端点但限流）==========
+// 前端脚本答不上的问题转给这里；未配置 DEEPSEEK_API_KEY 时返回 NO_KEY，前端自动退回演示脚本。
+Route::post('/api/v1/bots/ask', [\App\Http\Controllers\BotAskController::class, 'ask'])
+    ->middleware(['validate.role', 'throttle:10,1']);
+
+// ========== Bot 真 Agent（带只读工具循环，可查真实数据库）==========
+Route::post('/api/v1/bots/agent', [\App\Http\Controllers\BotAskController::class, 'agent'])
+    ->middleware(['validate.role', 'throttle:8,1']);
