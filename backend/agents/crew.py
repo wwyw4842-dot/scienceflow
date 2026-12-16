@@ -215,7 +215,12 @@ class Crew:
                 except BaseException:
                     self.tools.drop(token)
                     raise
-            turn = await self._turn(self._open_chats[who, bot][0], words)
+            try:
+                turn = await self._turn(self._open_chats[who, bot][0], words)
+            except BaseException:
+                # 上一句可能还没停干净，这个会话先放下，下一句重新接
+                self.tools.drop(self._open_chats.pop((who, bot))[1])
+                raise
             if turn.stop != "end_turn" or not turn.text:
                 raise Failed(_why(turn))
             return turn.text
@@ -315,7 +320,8 @@ class Crew:
             if not asking.done():
                 with contextlib.suppress(Exception):
                     await self.agent.stop(session)
-                    await asyncio.wait_for(asking, 10)
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await asyncio.wait_for(asking, 10)     # 打断没成功也要收掉，到时间会直接取消
             if slow:
                 raise _TooSlow(f"超过 {limit:g} 秒没做完，停了") from e
             raise

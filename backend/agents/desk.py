@@ -116,6 +116,7 @@ class Desk:
         """做一趟活，做完返回 crew.ended 里那几项"""
         if o.run in self._where:
             raise ValueError(f"{o.run} 正在做，每趟活要用新编号")
+        self._where[o.run] = self.replay             # 先占住编号，再去等 Codex 起来
         started = False
         try:
             if self.mode == "codex" and (e := await self._engine()):

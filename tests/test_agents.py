@@ -363,6 +363,24 @@ class CrewTest(Base):
         out = await asyncio.wait_for(task, 1)
         self.assertEqual((out["ok"], self.kinds()[-1]), (False, "end"))
 
+    async def test_nothing_is_left_running_when_stopping_fails(self):
+        crew = self.crew(plan=jobs("规范"), subs={1: ["wait"]}, limit=0.05)
+        self.agent.stop = mock.AsyncMock(side_effect=NotReady("断了"))
+        real, left = asyncio.wait_for, []
+
+        async def short(x, t):
+            return await real(x, 0.05 if t == 10 else t)
+        ask = self.agent.ask
+
+        async def watched(sid, words):
+            left.append(asyncio.current_task())
+            return await ask(sid, words)
+        self.agent.ask = watched
+        with mock.patch("backend.agents.crew.asyncio.wait_for", short):
+            await crew.run(order())
+        await asyncio.sleep(0)
+        self.assertTrue(all(t.done() for t in left))
+
     async def test_slow_first_turn_means_not_ready(self):
         crew = self.crew(first=0.05)
         self.agent.lead = lambda p, words: asyncio.sleep(5, Turn("end_turn", ""))
@@ -678,6 +696,13 @@ class DeskTest(Base):
                 self.assertEqual((a, b), ("收到：甲", "收到：乙"))
                 pids = {self.chats_of(d, *x)[0].split("-")[0] for x in (("jia", "write"), ("yi", "stat"))}
                 self.assertEqual(len(pids), 1)
+
+    async def test_same_number_twice_is_refused_even_while_starting(self):
+        async with self.desk("codex") as d:
+            d._now.bad = True                                # 逼它重新起一套，这时两个请求一起来
+            got = await asyncio.gather(*(d.run(order(bot=b)) for b in ("write", "stat")), return_exceptions=True)
+        self.assertEqual(sum(isinstance(x, ValueError) for x in got), 1, got)
+        self.assertEqual(self.kinds().count("start"), 1)
 
     def chats_of(self, d, who, bot):
         return d._crew_args["chats"].of(who, bot)
