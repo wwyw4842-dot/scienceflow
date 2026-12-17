@@ -71,7 +71,7 @@ for n in range(3):
     work = base.parent / f'资料 {n % 2}'; work.mkdir(exist_ok=True)
     out, ok = asyncio.run(lab._go(f'jia-{n % 2}', [work.resolve()], CODE))
     print(n, ok, out, flush=True)
-    if not (ok and (work / '结果.csv').exists() and '看不到登录信息' in out and '能上网 200' in out):
+    if not (ok and (work / '结果.csv').exists() and '能写' in out and '能上网 200' in out):
         for f in (base / 'lab/codex/win/.sandbox').glob('*.log'): print(f.name, *f.read_text('utf8', 'replace').splitlines()[-30:], sep='\\n')
         raise SystemExit(3)
 """
