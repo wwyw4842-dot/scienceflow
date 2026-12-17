@@ -136,8 +136,8 @@ function Talk({ id, thread }: { id: BotId; thread: string }) {
     const el = log.current
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 900) return follow(el)
   }, [size])
-  const hero = isCore(id) ? (id === 'main' ? HELLO[role] : `${jobOf(id, role)}。`) : `我是${botOf(id).name}，${jobOf(id, role).replace(/[。.]$/, '')}。`
-  const starts = isCore(id) ? (id === 'main' ? STARTS[role] : [EG[id]]) : triesOf(botOf(id))
+  const hero = isCore(id) ? (id === 'main' ? HELLO[role] ?? '今天想研究什么？' : `${jobOf(id, role)}。`) : `我是${botOf(id).name}，${jobOf(id, role).replace(/[。.]$/, '')}。`
+  const starts = isCore(id) ? (id === 'main' ? STARTS[role] ?? ['现在到哪一步了？', '帮我建一个 Bot'] : [EG[id]]) : triesOf(botOf(id))
   const box = useRef<HTMLDivElement>(null)
   useSettle(box, blank)
   return (

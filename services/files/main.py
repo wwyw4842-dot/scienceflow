@@ -19,6 +19,8 @@ from ..common import config
 from ..common.identity import Identity
 from ..common.web import HANDLERS, No, health
 
+from .research import research
+
 who = Identity()
 LIMIT = int(os.environ.get("SF_MAX_FILE_MB", "200")) * 1024 * 1024
 
@@ -106,4 +108,4 @@ async def files(r):
 
 
 app = Starlette(lifespan=lifespan, exception_handlers=HANDLERS, routes=[
-    Route("/health", health("files")), Route("/files/{id}", files, methods=["GET", "PUT", "DELETE"])])
+    Route("/health", health("files")), Route("/files/research/data", research, methods=["POST"]), Route("/files/{id}", files, methods=["GET", "PUT", "DELETE"])])

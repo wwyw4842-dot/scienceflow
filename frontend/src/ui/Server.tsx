@@ -1,29 +1,55 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { MEMBERS, ROLES } from '../domain/copy'
+import { MEMBERS } from '../domain/copy'
 import type { KeyRow, Role } from '../domain/types'
 import { useStore } from '../store'
 import { Avatar } from './bits'
 
 /** 登录课题组服务器。密码只送给本机后端，不存 */
 export function TeamLogin({ who }: { who?: Role }) {
-  const { team, teamIn } = useStore()
-  const [url, setUrl] = useState(team?.url ?? '')
-  const [person, setPerson] = useState<Role>(who ?? 'jia')
+  const { team, checkGroup, teamIn } = useStore()
+  const [group, setGroup] = useState(team?.group ?? '')
+  const [ready, setReady] = useState(!!team?.group)
+  const [register, setRegister] = useState(false)
+  const [person, setPerson] = useState<string>(who ?? '')
+  const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const [invite, setInvite] = useState('')
   const [bad, setBad] = useState('')
   const [busy, setBusy] = useState(false)
+  const reset = () => {
+    setBad('')
+    setName('')
+    setPassword('')
+    setInvite('')
+  }
   const send = async (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
     setBusy(true)
-    setBad(await teamIn(url, person, password))
+    setBad('')
+    if (!ready) {
+      const result = await checkGroup(group.trim())
+      if ('error' in result) setBad(result.error)
+      else { setGroup(result.group); setReady(true) }
+    } else {
+      setBad(await teamIn(group, person.trim(), password, register ? invite.trim() : undefined, register && name.trim() ? name.trim() : undefined))
+    }
     setBusy(false)
   }
   return (
     <form className="team-in" onSubmit={send}>
-      <input aria-label="服务器地址" placeholder="服务器地址" autoComplete="url" spellCheck={false} required value={url} onChange={(e) => setUrl(e.target.value)} />
-      <div role="radiogroup" aria-label="你是谁">{ROLES.map((r) => <button type="button" key={r} role="radio" aria-checked={r === person} onClick={() => setPerson(r)}><Avatar who={r} /><span>{MEMBERS[r].name}</span></button>)}</div>
-      <input type="password" aria-label="密码" placeholder="密码" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-      <button className="btn pri" disabled={busy}>{busy ? '正在登录' : '登录'}</button>
+      {!ready ? <>
+        <label>课题组 ID<input placeholder="输入管理员提供的 ID" autoComplete="off" spellCheck={false} required value={group} onChange={(e) => setGroup(e.target.value)} /></label>
+        <button className="btn pri" disabled={busy}>{busy ? '正在核对' : '下一步'}</button>
+      </> : <>
+        <div className="team-choice"><span>课题组 · {group}</span><button className="link" type="button" disabled={busy} onClick={() => { reset(); setReady(false); setPerson(''); setRegister(false) }}>切换课题组</button></div>
+        {register && <label>邀请码<input type="password" autoComplete="off" placeholder="一次性邀请码" required value={invite} onChange={(e) => setInvite(e.target.value)} /></label>}
+        <label>学号<input autoComplete="username" placeholder={register ? '数字学号，保留前导零' : '学号或原有账号'} required value={person} onChange={(e) => setPerson(e.target.value)} /></label>
+        {register && <label>姓名（同组可见）<input autoComplete="name" placeholder="选填，也可登录后补充" value={name} onChange={e => setName(e.target.value)} /></label>}
+        <label>密码<input type="password" placeholder={register ? '设置至少 8 位密码' : '输入密码'} autoComplete={register ? 'new-password' : 'current-password'} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <button className="btn pri" disabled={busy}>{busy ? '请稍候' : register ? '注册并登录' : '登录'}</button>
+        <button className="link" type="button" disabled={busy} onClick={() => { reset(); setRegister(!register); setPerson('') }}>{register ? '已有账号？去登录' : '有邀请码？注册新账号'}</button>
+      </>}
       {bad && <p className="warn-t" role="alert">{bad}</p>}
     </form>
   )

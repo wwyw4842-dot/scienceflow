@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def dependencies():
-    if all(importlib.util.find_spec(p) for p in ("cryptography", "httpx", "jwt", "starlette", "uvicorn")):
+    if all(importlib.util.find_spec(p) for p in ("cryptography", "httpx", "jwt", "starlette", "uvicorn", "argon2")):
         return
     folder = ROOT / ".venv"
     python = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

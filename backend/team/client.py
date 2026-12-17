@@ -99,9 +99,20 @@ class Client:
         self._saved(self.refresh)
         return got
 
-    def login(self, person: str, password: str) -> dict:
+    def verify_group(self, group: str) -> None:
+        result = self._json("GET", "/auth/group", wait=5)
+        if not isinstance(result, dict) or result.get("group") != group:
+            raise Said(403, "服务器与课题组 ID 不匹配")
+
+    def login(self, person: str, password: str, group: str, invite: str | None = None, name: str | None = None) -> dict:
         with self._lock:
-            return self._take(self._json("POST", "/auth/login", {"person": person, "password": password}))
+            self.verify_group(group)
+            data = {"group": group, "person": person, "password": password}
+            if invite is not None:
+                if name is not None:
+                    data["name"] = name
+                return self._take(self._json("POST", "/auth/register", {**data, "invite": invite}))
+            return self._take(self._json("POST", "/auth/login", data))
 
     def logout(self) -> None:
         with self._lock:

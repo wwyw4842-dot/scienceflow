@@ -92,8 +92,13 @@ interface Store {
   go: (to: string) => void
   /** 课题组服务器。空着是还没问到本机后端 */
   team: api.Team | null
-  teamIn: (url: string, person: Role, password: string) => Promise<string>
+  checkGroup: typeof api.checkGroup
+  teamIn: (group: string, person: string, password: string, invite?: string, name?: string) => Promise<string>
+  profile: api.Profile | null
+  saveName: (name: string) => Promise<string>
   teamOut: () => void
+  research: typeof api.research
+  teamMembers: typeof api.teamMembers
   teamKeys: (person?: Role, key?: string) => Promise<api.Got<{ keys: KeyRow[] }>>
   /** 地址里写了是谁。没写就先选身份，这时 role 不算数 */
   signedIn: boolean
@@ -269,8 +274,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const ask = useCallback(async () => {
     const now = await api.team()
     const was = joined.current
-    if (was?.on && now.on && was.person?.id === now.person?.id) joined.current = { ...now, waiting: undefined }
-    else if (was && was.on !== now.on) return location.reload()          // 在别的窗口登录、退出了，或者过期了
+    if (was?.on && now.on && was.person?.id === now.person?.id && was.group === now.group) joined.current = { ...now, waiting: undefined }
+    else if (was && (was.on || now.on)) return location.reload()          // 在别的窗口登录、退出了，或者过期了
     else {
       joined.current = now
       if (now.on && now.person) {
@@ -290,11 +295,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const id = setInterval(() => { if (joined.current?.on && document.visibilityState === 'visible') void ask() }, 8000)
     return () => clearInterval(id)
   }, [ask])
-  const teamIn = useCallback<Store['teamIn']>(async (url, person, password) => {
-    const r = await api.teamIn(url, person, password)
+  // 只用当前组的资料响应。轮询的本机登录快照可能仍带旧姓名。
+  const [profile, setProfile] = useState<api.Profile | null>(null)
+  const profileRequest = useRef(0)
+  const group = team?.on && team.person?.id === role ? team.group : undefined
+  const saveName = useCallback(async (name?: string) => {
+    if (!group) return '请先登录课题组'
+    const request = ++profileRequest.current
+    const result = await api.profile(role, group, name)
+    if (request !== profileRequest.current) return '登录状态已变化'
+    if ('error' in result) return result.error
+    if (!result.display) return '请更新课题组服务器'
+    setProfile(result)
+    return ''
+  }, [group, role])
+  useEffect(() => {
+    setProfile(null)
+    if (group) void saveName()
+    return () => { profileRequest.current++ }
+  }, [group, saveName])
+  const teamIn = useCallback<Store['teamIn']>(async (group, person, password, invite, name) => {
+    const r = await api.teamIn(group, person, password, invite, name)
     if ('error' in r && r.error) return String(r.error)
     const to = new URL(location.href)
-    to.searchParams.set('as', person)
+    if (!('person' in r) || !r.person) return '登录未完成，请重试'
+    to.searchParams.set('as', r.person.id)
     to.hash = '/bot/main'
     history.replaceState(null, '', to)
     location.reload()
@@ -691,7 +716,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setPanel(null)
   }, [])
   // 开三个窗口时，标签页上认得出哪个是谁
-  useEffect(() => { document.title = who ? `${MEMBERS[who].name} · ScienceFlow` : 'ScienceFlow' }, [who])
+  useEffect(() => { document.title = who ? `${team?.on ? profile?.display ?? '我' : MEMBERS[who].name} · ScienceFlow` : 'ScienceFlow' }, [who, team?.on, profile])
 
   const jump = useCallback((stage: number) => {
     clearInterval(timer.current)
@@ -704,8 +729,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, signedIn: !!who, team, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', engine, canPackage, checkAgent, events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
-    [s, role, who, team, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, engine, canPackage, checkAgent, events, reels, tape, playReel, paper, view, look, bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
+    () => ({ s, role, signedIn: !!who, team, profile, saveName, research: api.research, teamMembers: api.teamMembers, checkGroup: api.checkGroup, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', engine, canPackage, checkAgent, events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
+    [s, role, who, team, profile, saveName, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, engine, canPackage, checkAgent, events, reels, tape, playReel, paper, view, look, bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

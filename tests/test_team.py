@@ -26,6 +26,37 @@ def free() -> int:
         return s.getsockname()[1]
 
 
+@unittest.skipUnless(READY, "没装 services/requirements.txt")
+class MemberRoutes(unittest.IsolatedAsyncioTestCase):
+    async def test_late_members(self):
+        from types import SimpleNamespace
+        import httpx
+        from starlette.applications import Starlette
+        from starlette.exceptions import HTTPException
+        from backend.team.web import routes
+
+        async def ask(method, path):
+            self.assertEqual((method, path), ("GET", "/auth/members?group=alpha"))
+            if switch:
+                link.note["group"] = "beta"
+                link.client = object()
+            return {"members": [{"name": "组内代号"}]}
+
+        app = Starlette(routes=routes(lambda r: None, lambda r: "jia", None, None, HTTPException))
+        link = app.state.link = SimpleNamespace(client=object(), note={"group": "alpha"}, who="jia", ask=ask)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local") as client:
+            path = "/api/team/members?group=alpha"
+            switch = False
+            self.assertEqual((await client.get(path)).status_code, 200)
+            switch = True
+            late = await client.get(path)
+            self.assertEqual(late.status_code, 409)
+            self.assertNotIn("组内代号", late.text)
+            self.assertEqual((await client.get(path)).status_code, 403)
+            link.client = None
+            self.assertEqual((await client.get("/api/team/members?group=beta")).status_code, 403)
+
+
 class Placed(unittest.TestCase):
     def test_own_paragraph_takes_the_servers_place(self):
         """自己写的一段，从服务器转回来时记一笔排在哪；别的不记"""
@@ -51,6 +82,8 @@ class Team(unittest.TestCase):
         names = ("gateway", "auth", "vault", "files", "relay")
         cls.ports = {n: free() for n in (*names, "pi", "jia", "yi")}
         cls.env = {**os.environ, "SF_SERVER_DATA": str(cls.tmp / "srv"), "PYTHONUTF8": "1", **{f"SF_{n.upper()}_URL": f"http://127.0.0.1:{cls.ports[n]}" for n in names}}
+        cls.env["SF_GROUP_ID"] = "test"
+        cls.env["SF_GROUPS"] = json.dumps({"test": cls.env["SF_GATEWAY_URL"], "mismatch": cls.env["SF_GATEWAY_URL"]})
         cls.env.pop("CODEX_API_KEY", None)
         for n in names:
             cls.serve(n)
@@ -59,7 +92,7 @@ class Team(unittest.TestCase):
                                            env={**cls.env, "SF_AGENT": "replay", "SF_PORT": str(cls.ports[p]), "SF_CODEX_HOME": str(cls.tmp / p / "codex")}))
         cls.until(lambda: cls.ask("pi", "GET", "/health", at="gateway")[0] == 200 and all(cls.ask(p, "GET", "/api/team")[0] == 200 for p in ("pi", "jia", "yi")), 40)
         for p in ("pi", "jia", "yi"):
-            code, got = cls.ask(p, "POST", "/api/team/login", {"url": f"127.0.0.1:{cls.ports['gateway']}", "person": p, "password": "x"})
+            code, got = cls.ask(p, "POST", "/api/team/login", {"group": "test", "person": p, "password": "x"})
             assert code == 200, got
 
     @classmethod
@@ -113,6 +146,11 @@ class Team(unittest.TestCase):
         """这台电脑上记着的动作"""
         rows = (json.loads(x) for x in (self.tmp / who / "events.jsonl").read_text(encoding="utf8").splitlines())
         return {e["data"]["id"]: e["data"] for e in rows if e["kind"] == "act"}
+
+    def test_trusted_group(self):
+        for group, status in [("unknown", 404), ("http://127.0.0.1", 404), ("mismatch", 403), ("test", 200)]:
+            self.assertEqual(self.ask("jia", "POST", "/api/team/group", {"group": group})[0], status)
+        self.assertEqual(self.ask("jia", "GET", "/api/team")[1]["group"], "test")
 
     def test_same_order_everywhere(self):
         ids = [self.act(p, {"type": "assign", "to": "yi", "text": f"{p}{i}"}) for i in range(3) for p in ("pi", "jia", "yi")]

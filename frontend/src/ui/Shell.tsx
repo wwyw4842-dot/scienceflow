@@ -45,7 +45,7 @@ function BotRow({ b }: { b: BotId }) {
   // 别的对话做完了没看的
   const list = chatsOf(s, b, role, runs)
   const hasSubs = list.some((c) => !c.empty || asking.some((x) => x.key === talkKey(b, c.id)))
-  const unseen = !here && list.some((c) => c.done > (s.seen[role][seenKey(b, c.id)] ?? 0)) && !line.tone.startsWith('run')
+  const unseen = !here && list.some((c) => c.done > (s.seen[role]?.[seenKey(b, c.id)] ?? 0)) && !line.tone.startsWith('run')
   const [open, setOpen] = useState(here)
   useEffect(() => { setOpen(here) }, [here, route.sub])
   return (
@@ -103,7 +103,7 @@ function Chats({ b }: { b: BotId }) {
             <>
               <a href={`#/${chatHref(b, c.id)}`} className={c.id === now ? 'on' : ''} aria-current={c.id === now ? 'page' : undefined} onContextMenu={(e) => setMenu({ where: at(e), c })}>
                 <span>{c.name}</span>
-                {c.busy || sending(c.id) ? <span className="spin sm" title="正在做" /> : c.id !== now && c.done > (s.seen[role][seenKey(b, c.id)] ?? 0) && <span className="pip new" title="做完了，还没看" />}
+                {c.busy || sending(c.id) ? <span className="spin sm" title="正在做" /> : c.id !== now && c.done > (s.seen[role]?.[seenKey(b, c.id)] ?? 0) && <span className="pip new" title="做完了，还没看" />}
               </a>
               <button type="button" className="more-b" title="改名或删掉" aria-label={`${c.name}：改名或删掉`} onClick={(e) => { e.stopPropagation(); setMenu({ where: at(e), c }) }}><Icon name="more" small /></button>
             </>
@@ -149,6 +149,11 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
             <Icon name={x.icon} /><span className="nav-t">{x.text}</span>{!!x.n && <span className="n" key={x.n}>{x.n}<span className="sr"> 条未读</span></span>}
           </a>
         ))}
+        {team?.on && (
+          <a href="?research" title="科研项目" aria-label="科研项目" style={{ color: 'var(--blue-ink)', background: 'var(--blue-soft)', fontWeight: 600 }}>
+            <Icon name="layers" /><span className="nav-t">科研项目 ↗</span>
+          </a>
+        )}
       </nav>
       {!team?.on && <details className="demo">
         <summary title="演示控制"><span className="nav-t">演示控制</span><Icon name="down" small /></summary>

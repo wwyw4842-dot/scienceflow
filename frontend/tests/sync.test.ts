@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { whoIn } from '../src/domain/account'
+import { partyName, unreadTotal } from '../src/domain/feed'
 import type { Ev } from '../src/domain/fold'
 import { carry, paperOf } from '../src/domain/paper'
 import { initialState, type Action } from '../src/domain/state'
@@ -20,6 +22,19 @@ function group() {
 }
 
 describe('连了课题组服务器', () => {
+  it('学号只通过服务端登录，私下想法互不覆盖', () => {
+    expect(whoIn('?as=00123')).toBeNull()
+    expect(partyName('00123')).toBe('00123')
+    expect(unreadTotal(blank().s, '00123')).toBe(0)
+    const add = (as: Role) => {
+      const x = blank()
+      const act: Action = { type: 'ideaAdd', as, text: '只给自己看' }
+      expect(outgoing(x.s, act)).toEqual([{ act, private: true }])
+      return step(x, act, as, true, 0).s.ideas.at(-1)!
+    }
+    expect(add('00123').id).not.toBe(add('123').id)
+  })
+
   it('中间夹着私下的话，大家的编号还是一样', () => {
     const { pc, go } = group()
     go({ type: 'assign', as: 'pi', to: 'jia', text: '先写结论' })

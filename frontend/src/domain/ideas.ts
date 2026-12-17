@@ -9,7 +9,7 @@ import { freeSpot, shortTitle, type Action } from './state'
 import type { AppState, BotId, Idea, IdeaView, Role } from './types'
 
 /** 自己的 Bot：想法记在这里，别人进不来 */
-export const homeOf = (r: Role): BotId => BOT_IDS.find((b) => botOf(b).owner === r)!
+export const homeOf = (r: Role): BotId => BOT_IDS.find((b) => botOf(b).owner === r) ?? 'main'
 export const ideaOf = (s: AppState, id?: string) => s.ideas.find((i) => i.id === id)
 /** 这个人看得到的想法。没公开的只有本人；写下时说好给张老师看的，张老师也看得到 */
 export const ideasFor = (s: AppState, me: Role) => s.ideas.filter((i) => i.open || i.by === me || (me === 'pi' && i.pi && !i.dropped))
@@ -67,7 +67,7 @@ export function applyIdea(s: AppState, a: IdeaAction): boolean {
     const text = a.text.trim()
     if (ideaWhyNot(s, a.as, text)) return false
     // 没公开之前，过程追溯里也不留，免得别人看到
-    const i: Idea = { id: `i${++s.seq}`, by: a.as, text, at: s.now, replies: [], ...(s.ideaView === 'pi' && a.as !== 'pi' && { pi: true }) }
+    const i: Idea = { id: `i${++s.seq}${/^[0-9]+$/.test(a.as) ? '-' + a.as : ''}`, by: a.as, text, at: s.now, replies: [], ...(s.ideaView === 'pi' && a.as !== 'pi' && { pi: true }) }
     s.ideas.push(i)
     if (s.ideaView === 'all') share(i)
     return true

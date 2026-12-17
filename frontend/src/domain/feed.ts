@@ -99,7 +99,7 @@ export function threads(s: AppState, role: Role): Thread[] {
     else if (p.from === role && p.to !== 'main') put(p.to, p)
   }
   return [...map].map(([key, list]) => {
-    const seen = s.seen[role][key] ?? 0
+    const seen = s.seen[role]?.[key] ?? 0
     return { key, posts: list, unread: list.filter((p) => p.from === key && p.order > seen && !p.result && p.task !== 'done' && !(isBot(key) && p.kind === 'msg')).length, waiting: list.some((p) => p.to === role && (p.ask || p.task === 'open')), last: list.at(-1) }
   }).sort((a, b) => (b.last?.order ?? -1) - (a.last?.order ?? -1))
 }

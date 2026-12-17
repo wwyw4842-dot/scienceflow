@@ -11,10 +11,14 @@ import { useStore } from './store'
 import { BotFace } from './ui/Face'
 import { Shell } from './ui/Shell'
 
+import { Research } from './Research'
+
 export function App() {
   const { role, signedIn, route, mine, known, team } = useStore()
   if (!team) return null
   if (!signedIn) return <SignIn />
+  if (team.on && team.person && team.group && new URLSearchParams(location.search).has('research'))
+    return <Research user={team.person.id} group={team.group} mentor={team.person.can.includes('anchor.change')} />
   switch (route.page) {
     case 'bot': {
       const want = route.id ?? 'main'

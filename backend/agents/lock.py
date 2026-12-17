@@ -4,6 +4,7 @@ Codex 是写代码用的，默认能跑命令、读写文件、上网、派子 A
 升级版本后要重新试：python -m backend.agents.check
 """
 import contextlib
+from contextvars import ContextVar
 import json
 import os
 import shutil
@@ -12,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# 后台任务和工作线程沿用发起请求时的课题组目录。
+workspace: ContextVar[Path | None] = ContextVar("workspace", default=None)
 MODE = "agent-full-access"
 
 
@@ -21,7 +24,7 @@ class Unsafe(RuntimeError):
 
 def home(who: str = "") -> Path:
     """Codex 配置目录。who：按成员隔离会话与凭证，插件共用。"""
-    path = Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
+    path = workspace.get() or Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
     for p in (path, path.parent / "people" / who / "codex") if who else (path,):
         p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         p.mkdir(exist_ok=True, mode=0o700)

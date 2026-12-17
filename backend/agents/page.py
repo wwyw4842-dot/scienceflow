@@ -13,7 +13,7 @@ import os
 import re
 import shutil
 import sys
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -63,10 +63,11 @@ def _local(r: Request) -> None:
 def _who(r: Request) -> str:
     _local(r)
     who = r.query_params.getlist("as")
+    link = getattr(r.app.state, "link", None)
+    mine = link.who if link else ""
     if not who:
-        link = getattr(r.app.state, "link", None)
-        return (link.who if link and link.who in PEOPLE else "") or "jia"
-    if len(who) != 1 or who[0] not in PEOPLE:
+        return mine or "jia"
+    if len(who) != 1 or (who[0] not in PEOPLE and not (mine and who[0] == mine)):
         raise _No(403, "不认识你是谁")
     return who[0]
 
@@ -98,9 +99,12 @@ def _opt(b: dict, name: str, type_: type = str):
 async def hello(r: Request) -> Response:
     _local(r)
     raw = r.query_params.get("as", "")
-    who = raw if raw in PEOPLE else ""
+    link = getattr(r.app.state, "link", None)
+    mine = link.who if link else ""
+    known = raw in PEOPLE or (bool(mine) and raw == mine)
+    who = raw if known else ""
     state = await r.app.state.desk.state(who)
-    if raw in PEOPLE:
+    if known:
         can_pkg = (PACKAGES / "ScienceFlow-mac.zip").is_file() or (ROOT / "packaging/build.py").is_file()
         return JSONResponse({"agent": state, "engine": r.app.state.desk.engine_of(who), "canPackage": can_pkg})
     return JSONResponse({"agent": state})
@@ -486,13 +490,46 @@ async def _life(app: Starlette):
         with contextlib.suppress(Exception):
             from .cli import install_global_skill
             install_global_skill()
-    async with _desk() as desk:
-        app.state.desk, app.state.link = desk, Link(desk.log, desk.files)
+    path = lock.home().parent / "team.json"
+    note = Link.load(path)
+    stack = AsyncExitStack()
+
+    async def select_workspace(group, base):
+        nonlocal stack
+        # 用十六进制区分大小写并避免 Windows 保留文件名。只有登录状态跨组共享。
+        home = None if group == base else path.parent / "groups" / group.encode().hex() / "codex"
+        if getattr(app.state, "workspace", None) == home and getattr(app.state, "desk", None):
+            return
+        previous = lock.workspace.set(home)
+        try:
+            next_stack = AsyncExitStack()
+            desk = await next_stack.enter_async_context(_desk())
+        finally:
+            lock.workspace.reset(previous)
+        if old := getattr(app.state, "desk", None):
+            old.log.close()
+            await stack.aclose()
+            app.state.link.log, app.state.link.files = desk.log, desk.files
+        stack = next_stack
+        app.state.desk, app.state.workspace = desk, home
+        lock.workspace.set(home)
+
+    token = lock.workspace.set(None)
+    try:
+        app.state.desk = None
+        await select_workspace(note.get("group"), note.get("base_group", note.get("group")))
+        app.state.select_workspace = select_workspace
+        desk = app.state.desk
+        app.state.link = Link(desk.log, desk.files, path)
         await app.state.link.start()
         try:
             yield
         finally:
             await app.state.link.stop()
+    finally:
+        lock.workspace.set(getattr(app.state, "workspace", None))
+        await stack.aclose()
+        lock.workspace.reset(token)
 
 
 app = Starlette(lifespan=_life, exception_handlers={_No: _no}, routes=[
@@ -503,6 +540,21 @@ app = Starlette(lifespan=_life, exception_handlers={_No: _no}, routes=[
     *team.routes(_local, _who, _body, _opt, _No),
     # 打包好的页面。没打包过，就只有上面这些接口
     *([Mount("/", StaticFiles(directory=WEB, html=True))] if WEB.is_dir() else [])])
+
+
+class _Workspace:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        token = lock.workspace.set(getattr(scope["app"].state, "workspace", None))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            lock.workspace.reset(token)
+
+
+app.add_middleware(_Workspace)
 
 
 class _Server(uvicorn.Server):

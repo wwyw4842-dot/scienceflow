@@ -9,6 +9,7 @@ import type { Anchor, AppState, BotId, StepNode } from '../domain/types'
 import { useRuns, useStore } from '../store'
 import { Icon } from '../ui/Icon'
 import { Avatar, Dialog, Quote } from '../ui/bits'
+import { TeamMapScreen } from '../ResearchMap'
 import { StepPanel } from './StepPanel'
 
 /*
@@ -218,11 +219,20 @@ function StepList() {
 }
 
 export function MapScreen() {
-  return (
+  const { team } = useStore()
+  const demo = (
     <>
       <StepList />
       <ReactFlowProvider><Canvas /></ReactFlowProvider>
       <StepPanel />
     </>
   )
+  if (team?.on && team.person && team.group) {
+    return (
+      <TeamMapScreen user={team.person.id} group={team.group} mentor={team.person.can.includes('anchor.change')}>
+        {demo}
+      </TeamMapScreen>
+    )
+  }
+  return demo
 }
