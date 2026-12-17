@@ -43,7 +43,7 @@ function BotRow({ b }: { b: BotId }) {
     : b !== 'main' || told?.began ? botLine(runs, b)
     : { text: s.drafts.length ? interpretStatus(s).label : botOf(b).job, tone: asks(s, role).some((a) => a.main) ? 'warn' : 'ok' }
   // 别的对话做完了没看的
-  const unseen = !here && chatsOf(s, b, role, runs).some((c) => c.done > (s.seen[role][seenKey(b, c.id)] ?? 0)) && !line.tone.startsWith('run')
+  const unseen = !here && chatsOf(s, b, role, runs).some((c) => c.done > (s.seen[role]?.[seenKey(b, c.id)] ?? 0)) && !line.tone.startsWith('run')
   return (
     <div className={`bot-w${born}`}>
       <a href={`#/bot/${b}`} className={`bot-row${here ? ' on' : ''}${real || doing ? ' busy' : ''}`} aria-current={here ? 'page' : undefined} title={botOf(b).name} onContextMenu={own ? (e) => setMenu(at(e)) : undefined}>
@@ -78,7 +78,7 @@ function Chats({ b }: { b: BotId }) {
             <>
               <a href={`#/${chatHref(b, c.id)}`} className={c.id === now ? 'on' : ''} aria-current={c.id === now ? 'page' : undefined} onContextMenu={(e) => setMenu({ where: at(e), c })}>
                 <span>{c.name}</span>
-                {c.busy || sending(c.id) ? <span className="spin sm" title="正在做" /> : c.id !== now && c.done > (s.seen[role][seenKey(b, c.id)] ?? 0) && <span className="pip new" title="做完了，还没看" />}
+                {c.busy || sending(c.id) ? <span className="spin sm" title="正在做" /> : c.id !== now && c.done > (s.seen[role]?.[seenKey(b, c.id)] ?? 0) && <span className="pip new" title="做完了，还没看" />}
               </a>
               <button className="more-b" aria-label={`${c.name}：改名或删掉`} onClick={(e) => setMenu({ where: at(e), c })}><Icon name="more" small /></button>
             </>

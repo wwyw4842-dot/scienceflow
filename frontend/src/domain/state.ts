@@ -550,6 +550,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       if (a.thread) chatOf(a.bot, a.as, a.thread)
       return s
     case 'see':
+      s.seen[a.as] ??= {}
       if ((s.seen[a.as][a.thread] ?? 0) >= a.upto) return prev
       s.seen[a.as][a.thread] = a.upto
       return s

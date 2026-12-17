@@ -5,7 +5,7 @@
 import type { Ev } from './src/domain/fold'
 import type { Action } from './src/domain/state'
 import type { Waiting } from './src/domain/sync'
-import type { BotId, KeyRow, OwnBot, OwnId, Role } from './src/domain/types'
+import type { BotId, KeyRow, OwnBot, OwnId, Role, TeamMember } from './src/domain/types'
 
 /** off：后端没开；replay：开着，但只放录制；login：要真跑，还没登录；codex：真跑 */
 export type Agent = 'off' | 'replay' | 'login' | 'codex'
@@ -49,14 +49,20 @@ export const dropBot = (as: Role, id: BotId) => call<{ bots: OwnBot[] }>('POST',
 
 /* ---------- 课题组服务器 ---------- */
 /** on：在这台电脑上登录了。waiting：还没送上去的动作 */
-export interface Team { on: boolean; url?: string; why?: string; online?: boolean; from?: number; person?: { id: Role; name: string; can: string[] }; waiting?: { id: string; act: Action }[] }
+export interface Team { on: boolean; group?: string; why?: string; online?: boolean; from?: number; person?: { id: Role; name: string; can: string[] }; waiting?: { id: string; act: Action }[] }
 export async function team(): Promise<Team> {
   const x = await call<Team>('GET', 'team', 'jia')
   return 'on' in x && typeof x.on === 'boolean' ? x : { on: false }
 }
-export const teamIn = (url: string, person: Role, password: string) => call<Team & { must_change?: boolean }>('POST', 'team/login', person, { url, person, password })
+export const checkGroup = (group: string) => call<{ group: string }>('POST', 'team/group', 'jia', { group })
+export const teamIn = (group: string, person: string, password: string, invite?: string, name?: string) =>
+  call<Team>('POST', invite === undefined ? 'team/login' : 'team/register', 'jia', { group, person, password, invite, name })
+export interface Profile { name: string; display: string }
+export const profile = (as: Role, group: string, name?: string) =>
+  call<Profile>(name === undefined ? 'GET' : 'PUT', `team/profile?group=${encodeURIComponent(group)}`, as, name === undefined ? undefined : { name })
 export const teamOut = (as: Role) => call<Team>('POST', 'team/logout', as, {})
 /** 张老师发 key。只写是谁就是收回，什么都不写就是看名单 */
+export const teamMembers = (as: Role, group: string) => call<{ members: TeamMember[] }>('GET', `team/members?group=${encodeURIComponent(group)}`, as)
 export const teamKeys = (as: Role, person?: Role, key?: string) => call<{ keys: KeyRow[] }>(!person ? 'GET' : key ? 'PUT' : 'DELETE', 'team/keys', as, person && { person, key })
 /** private：只留在这台电脑上；to：只给那个人看 */
 export const act = (as: Role, x: Waiting) => call<object>('POST', 'act', as, { id: x.id, act: x.act, private: !!x.private, ...(x.to && { to: x.to }) })

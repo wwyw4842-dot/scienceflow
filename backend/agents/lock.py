@@ -4,12 +4,15 @@ Codex 是写代码用的，默认能跑命令、读写文件、上网、派子 A
 升级版本后要重新试：python -m backend.agents.check
 """
 import contextlib
+from contextvars import ContextVar
 import json
 import os
 import signal
 import subprocess
 from pathlib import Path
 
+# 后台任务和工作线程沿用发起请求时的课题组目录。
+workspace: ContextVar[Path | None] = ContextVar("workspace", default=None)
 MODE = "read-only"
 _OFF = """
     shell_tool unified_exec multi_agent multi_agent_v2 code_mode code_mode_host
@@ -26,7 +29,7 @@ class Unsafe(RuntimeError):
 
 def home(who: str = "") -> Path:
     """Codex 专用目录。who：用自己的 key 的人，各用各的，会话和登录都不混。空着是这台电脑上登录的账号。不能用个人的 ~/.codex：里面的插件、MCP、规则文件会一起被带进来"""
-    path = Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
+    path = workspace.get() or Path(os.environ.get("SF_CODEX_HOME") or "~/.scienceflow/codex").expanduser().resolve()
     mine = Path("~/.codex").expanduser().resolve()
     # macOS 上大小写不同也是同一个目录，所以不能只比名字
     if path == mine or (path.exists() and mine.exists() and path.samefile(mine)):

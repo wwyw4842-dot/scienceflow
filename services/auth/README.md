@@ -1,12 +1,52 @@
-# 登录服务 · 给队员的要求
+# 课题组登录与邀请注册
 
-你只写这一个服务。别的服务、页面、每个人电脑上的程序都已经写好，按下面的接口来连。现在顶着的是 `services/auth_fake/`；你写好以后，`python3 server.py --auth real` 就换成你的，**别的地方一行都不用改**。
+每套服务器只服务一个课题组。初次运行真实认证会把组 ID 绑定到当前数据目录，保留原有三人、密码和会话。已绑定的目录不能改成别的组。新组请使用独立的数据目录和网关。组 ID 区分大小写，允许 1–40 个英文字母、数字、下划线或短横线。
 
-## 交什么
+## 在本机试用
 
-- `services/auth/main.py`，里面有一个 `app`（Starlette），用 Python。
-- `python3 -m services.auth.contract http://127.0.0.1:8801` 全部通过。这是验收，已经写好了。
-- 走 PR。只改 `services/auth/` 和 `services/requirements.txt`。
+在仓库根目录执行，使用同一 Python 环境。首次启动屏幕会显示预置账号的临时密码，请妥善保管，不要重定向到日志。
+
+```powershell
+python -m pip install -r services/requirements.txt
+python server.py --auth real
+```
+
+保持服务运行，在同一服务器另开终端执行以下命令。每执行一次签发一个邀请码，24 小时内可用一次。只有有权限访问服务器认证数据库的管理员才能发码。请单独交给受邀成员，避免截图、保存或转发到群聊。
+
+```powershell
+python -m services.auth.invite
+```
+
+在客户端运行 `python start.py`。默认组 ID 为 `local`，安装包会使用随包的 `server.txt`，源码版未指定地址时连接本机网关 `http://127.0.0.1:8800`。假登录只供开发演示，不支持注册。
+
+1. 输入课题组 ID，点「下一步」。本机只查可信列表，核对服务器的组 ID 后才发送凭据。
+2. 点「有邀请码？注册新账号」，输入邀请码、1–32 位数字学号和至少 8 位密码。保留前导零。点「注册并登录」。学号即用户 ID 和显示名，固定为普通成员。邀请码授权持有人自报学号，不校验学校学籍。
+3. 从账号菜单退出后，客户端保留组 ID。下次直接输入学号和密码。旧账号仍可输入 pi、jia 或 yi。要换组请退出后点「切换课题组」。切组前请让同步完成，其他组使用独立本机目录，可能需要重新设置个人工具。
+
+## 跨机器配置
+
+服务管理员在首次启动前设置 `SF_GROUP_ID` 和 `SF_SERVER_DATA`，启动和发码终端使用相同值。例如在 PowerShell 中执行以下两行，再分别运行上面的启动和发码命令。使用管理员已配置的 HTTPS 网关，不要把内部认证端口直接暴露给客户端。
+
+```powershell
+$env:SF_GROUP_ID = 'lab-a'
+$env:SF_SERVER_DATA = "$HOME/.scienceflow-lab-a"
+```
+
+在各客户端启动前配置 `SF_GROUPS`，值为组 ID 到可信网关的 JSON 对象，配置后完整替代默认映射。以下域名是示例，请替换为实际网关。多个组应各自有唯一且稳定的 ID，不要复用 ID 指向其他课题组。修改配置后退出原组并重启客户端。
+
+```powershell
+$env:SF_GROUPS = '{"local":"http://127.0.0.1:8800","lab-a":"https://lab-a.example.org"}'
+python start.py
+```
+
+## 验收
+
+仅对隔离测试数据执行，契约会重设乙的密码并触发限流。先在测试进程中提供初次生成的 `SF_TEST_PI` 和 `SF_TEST_JIA`，不要把值写在命令或仓库中。契约直接访问认证端口。
+
+```sh
+python3 -m services.auth.contract http://127.0.0.1:8801
+python3 -m unittest discover -s services/auth/tests -v
+```
 
 ## 用户怎么存
 
@@ -14,8 +54,8 @@
 
 ```sql
 CREATE TABLE people (
-  id            TEXT PRIMARY KEY,              -- 固定三个：pi、jia、yi。别的服务、页面都认这三个，不能改
-  name          TEXT NOT NULL,                 -- 张老师、甲、乙
+  id            TEXT PRIMARY KEY,              -- 预置 pi、jia、yi，注册账号使用数字学号
+  name          TEXT NOT NULL,                 -- 张老师、甲、乙或学号
   role          TEXT NOT NULL CHECK (role IN ('mentor', 'member')),
   password_hash TEXT,                          -- 空的：还没设过密码，登不了
   must_change   INTEGER NOT NULL DEFAULT 1,    -- 1：用的是临时密码
@@ -30,6 +70,9 @@ CREATE TABLE sessions (
   used_at       TEXT,                          -- 用过了
   revoked_at    TEXT
 );
+CREATE TABLE team (id TEXT PRIMARY KEY);
+CREATE TABLE invites (digest TEXT PRIMARY KEY, team TEXT NOT NULL, expires_at TEXT NOT NULL, used_by TEXT);
+CREATE TABLE access (digest TEXT PRIMARY KEY, family TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE tries (person TEXT NOT NULL, ip TEXT NOT NULL, at TEXT NOT NULL);
 ```
 
@@ -68,7 +111,9 @@ CREATE TABLE tries (person TEXT NOT NULL, ip TEXT NOT NULL, at TEXT NOT NULL);
 
 | 接口 | 给什么 → 还什么 |
 | --- | --- |
-| `POST /auth/login` | `{"person", "password"}` → `{"token", "refresh", "expires_in": 3600, "person": {"id", "name", "role", "can"}, "must_change": false}`。错了 401 `账号或密码不对`，不说是哪个错。同一个人或同一个地址 10 分钟错 5 次，429 |
+| `GET /auth/group` | 返回 `{"group": "local"}`，实际值由服务配置决定 |
+| `POST /auth/register` | `{"group", "invite", "person", "password"}` → 同登录。组不符 403，邀请码无效、过期、已用或输入错误 422，学号重复 409。注册失败不消耗邀请码 |
+| `POST /auth/login` | `{"person", "password", "group"（兼容旧客户端可省略）}` → `{"token", "refresh", "expires_in": 3600, "person": {"id", "name", "role", "can"}, "must_change": false}`。错了 401 `账号或密码不对`，不说是哪个错。同一个人或同一个地址 10 分钟错 5 次，429 |
 | `POST /auth/refresh` | `{"refresh"}` → 同上。过期、用过、停用的，401 |
 | `POST /auth/logout` | `{"refresh"}` → 204。口令不认识也是 204 |
 | `GET /auth/me` | 带凭证 → `{"id", "name", "role", "can"}` |
@@ -87,6 +132,6 @@ CREATE TABLE tries (person TEXT NOT NULL, ip TEXT NOT NULL, at TEXT NOT NULL);
 
 ## 不要做
 
-注册、找回密码、短信、第三方登录、网页登录页。登录框在每个人电脑上的页面里，已经写好。
+找回密码、短信、第三方登录、网页登录页。登录框在每个人电脑上的页面里，已经写好。
 
 密码、凭证、续期口令不进日志、不进报错、不进仓库。
