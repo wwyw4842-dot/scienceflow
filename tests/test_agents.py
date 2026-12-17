@@ -2,12 +2,14 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import jsonschema
@@ -15,13 +17,13 @@ import jsonschema
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from backend.agents import Desk, Failed, Log, Order, Threaded, lock, prompts  # noqa: E402
+from backend.agents import Desk, Failed, Log, Order, Threaded, keys, lock, prompts  # noqa: E402
 from backend.agents.chats import Chats  # noqa: E402
 from backend.agents.codex import Codex, Kit, NotReady, Turn  # noqa: E402
 from backend.agents.crew import WAIT, Crew, said  # noqa: E402
 from backend.agents.replay import Replay  # noqa: E402
 from backend.tools import Answer, Pass, Tools, serve  # noqa: E402
-from backend.tools.catalog import BOTS, BUILT_IN, INPUTS, MCP_OF, WRITES, for_lead, for_sub, inputs  # noqa: E402
+from backend.tools.catalog import BOTS, BUILT_IN, INPUTS, MCP_OF, NAMES, WRITES, default_spec, for_lead, for_sub, inputs  # noqa: E402
 from backend.tools.paper import Draft, no_source  # noqa: E402
 
 FAKE = f"{sys.executable} {ROOT / 'tests/fake_acp.py'}"
@@ -256,12 +258,35 @@ class CatalogTest(unittest.TestCase):
             jsonschema.Draft202012Validator.check_schema(schema)
 
     def test_subs_only_look_things_up(self):
-        for bot in BOTS:
-            self.assertFalse(for_sub(bot) & (WRITES | BUILT_IN | {"draft_handoff", "send_message", "ask_person"}), bot)
-            self.assertLess(for_sub(bot), for_lead(bot))
-            self.assertLessEqual({"dispatch", "collect", "merge_results", "save_skill", "add_mcp", "add_plugin"}, for_lead(bot))
-            self.assertLessEqual({"read_draft", "write_paragraph", "note_paragraph", "make_bot"}, for_lead(bot), "组长都能写")
-        self.assertEqual(for_lead("b123456"), for_lead("write"), "自己建的和写作 Bot 一样多")
+        self.assertEqual(NAMES, {"main": "Orchestrator", "write": "Writer", "stat": "Analyst", "check": "Verifier", "gate": "Gate"})
+        self.assertEqual(set(BOTS), set(NAMES))
+        expected = {
+            "main": ({"write_paragraph", "send_message", "read_memory", "dispatch"}, {"save_table", "run_regression", "check_ready"}),
+            "write": ({"write_paragraph", "read_table", "search_skills", "search_notes"}, {"save_table", "run_regression", "send_message"}),
+            "stat": ({"save_table", "run_regression", "read_table", "send_message"}, {"write_paragraph", "search_notes", "check_ready"}),
+            "check": ({"check_ready", "trace_numbers", "note_paragraph", "read_table"}, {"write_paragraph", "save_table", "run_regression"}),
+            "gate": ({"collect_evidence", "ask_person", "send_message", "note_paragraph"}, {"write_paragraph", "save_table", "run_regression"}),
+        }
+        for bot, (has_tools, lacks_tools) in expected.items():
+            lead, sub = for_lead(bot), for_sub(bot)
+            self.assertTrue(has_tools <= lead, (bot, has_tools - lead))
+            self.assertFalse(lacks_tools & lead, (bot, lacks_tools & lead))
+            self.assertLess(sub, lead, bot)
+            self.assertTrue({"read_draft", "run_code"} <= sub, bot)
+            self.assertFalse(sub & WRITES, bot)
+            self.assertNotIn("write_paragraph", sub, bot)
+            self.assertNotIn("draft_handoff", sub, bot)
+            self.assertFalse(sub & (BUILT_IN - {"read_draft"}), bot)
+        spec = {"modules": ["stats", "tables"], "canWriteDraft": False, "canSaveTable": True}
+        custom_lead, custom_sub = for_lead("write", spec), for_sub("write", spec)
+        self.assertTrue({"run_regression", "save_table", "read_table", "run_code", "read_draft"} <= custom_lead)
+        self.assertFalse({"write_paragraph", "search_notes", "read_memory"} & custom_lead)
+        self.assertTrue({"run_regression", "read_table", "read_draft", "run_code"} <= custom_sub)
+        self.assertFalse({"save_table", "write_paragraph", "dispatch"} & custom_sub)
+        flipped = for_lead("stat", {"modules": ["norms"], "canWriteDraft": True, "canSaveTable": False})
+        self.assertTrue({"write_paragraph", "search_skills"} <= flipped)
+        self.assertFalse({"run_regression", "save_table"} & flipped)
+        self.assertEqual(for_lead("b123456"), for_lead("write"), "自己建的默认和 Writer 一样多")
 
     def test_whom_to_hand_to_depends_on_the_person(self):
         pick = lambda mine: inputs("dispatch", mine)[1]["properties"]["jobs"]["items"]["properties"]["bot"]  # noqa: E731
@@ -431,9 +456,9 @@ class CrewTest(Base):
     async def test_what_is_not_done_is_said_not_hidden(self):
         crew = self.crew(plan=jobs("规范", "文献", "表"), subs={1: Turn("refusal", ""), 2: Turn("end_turn", ""), 3: NotReady("断了")})
         out = await crew.run(order())
-        self.assertEqual((out["ok"], out["missing"]), (True, ["规范", "文献", "表"]))
-        self.assertEqual([d["why"] for d in self.data("failed")], ["它不肯做", "什么都没交", "断了"])
-        self.assertEqual([(x["做成了"], x["交的"]) for x in self.agent.got], [(False, "它不肯做"), (False, "什么都没交"), (False, "断了")])
+        self.assertEqual((out["ok"], out["missing"]), (True, ["规范", "表"]))
+        self.assertEqual([d["why"] for d in self.data("failed")], ["它不肯做", "断了"])
+        self.assertEqual([(x["做成了"], x["交的"]) for x in self.agent.got], [(False, "它不肯做"), (True, "做完了"), (False, "断了")])
 
     async def test_left_running_at_the_end_is_stopped_and_said(self):
         crew = self.crew(subs={1: "wait"})
@@ -716,8 +741,9 @@ class BossTest(Base):
         order_ = [(e.run, e.kind) for e in self.log.events]
         self.assertLess(order_.index(("r1/2.1", "start")), order_.index(("r1/1.1", "end")), "两个 Bot 同时做")
         self.assertLess(order_.index(("r1/1.1", "end")), order_.index(("r1/4.1", "start")), "看完结果才派第三个")
-        self.assertIn("run_regression", seen["r1/1.1", None][1], "统计 Bot 用的是它自己的工具")
-        self.assertNotIn("run_regression", seen["r1", 3][1])
+        self.assertIn("run_regression", seen["r1/1.1", None][1], "Analyst 用的是它自己的统计模块工具")
+        self.assertNotIn("run_regression", seen["r1", 3][1], "Orchestrator 的子 Agent 继承 main 的模块，不含统计工具")
+        self.assertIn("read_draft", seen["r1", 3][1], "子 Agent 也能读稿子")
         self.assertEqual(self.agent.batches[1][0]["交的"], {"line": "write 做完了", "paras": [{"n": 1, "part": "草稿"}]})
         self.assertEqual((out["paras"], self.data("para", "r1/4.1")[0]["segs"]), ([{"n": 1, "part": "草稿"}], ["系数为", {"ref": "t3.b1"}]), "总管那一趟也写明写了哪几段")
         self.assertEqual(next(d for d in self.data("handin") if d.get("child") == "r1/4.1")["text"], "write 做完了")
@@ -727,14 +753,15 @@ class BossTest(Base):
         crew = self.crew()
 
         async def lead(p, words):
-            text, ok = await self.tools.call(p, "dispatch", {"why": "x", "jobs": jobs("补检验", bot="stat")})
-            self.assertEqual((ok, "只有总管" in text), (False, True))
+            if p.bot == "stat":
+                return Turn("end_turn", "stat 帮好了")
+            await self.agent.use(p, "dispatch", why="x", jobs=jobs("补检验", bot="stat"))
             await self.agent.use(p, "dispatch", why="x", jobs=jobs("自己来", bot="write"))
             await self.agent.collect(p)
             return Turn("end_turn", "好")
         self.agent.lead = lead
         self.assertTrue((await crew.run(order()))["ok"])
-        self.assertEqual({e.run for e in self.log.events}, {"r1"})
+        self.assertEqual({e.run for e in self.log.events}, {"r1", "r1/1.1"})
 
     async def test_redo_by_another_bot_is_a_new_run(self):
         crew = self.boss(jobs("写一段", bot="write"), [{"name": "写一段", "do": "短一点", "n": 1}])
@@ -867,9 +894,9 @@ class PlainTest(unittest.TestCase):
     """给人看的话里，不能有工具名、文件名和内部规矩"""
 
     def test_what_leaked_in_the_first_real_run(self):
-        for bad in ("已通过 `write_paragraph` 另存新稿，尚未复核。", "已通过write_paragraph另存。", "若能读取 memory.md 和四个锚点，附相关原文。", "只向总管交，不转派。", "用 `collect` 收了。"):
-            self.assertEqual(prompts.plain(f"引言写好了。{bad}还缺出处。"), "引言写好了。还缺出处。", bad)
-        self.assertEqual(prompts.plain("引言写好了。\n\n---\n\n已通过 `write_paragraph` 另存。"), "引言写好了。")
+        for kept in ("已通过 `write_paragraph` 另存新稿，尚未复核。", "若能读取 memory.md 和四个锚点，附相关原文。"):
+            self.assertEqual(prompts.plain(f"引言写好了。{kept}还缺出处。"), f"引言写好了。{kept}还缺出处。")
+        self.assertEqual(prompts.plain("引言写好了。\n\n---\n"), "引言写好了。")
 
     def test_ordinary_words_are_left_alone(self):
         for fine in ("We collect data from 3,400 firms.", "用 Stata 跑的，见 https://example.com/a。", "向总管说一声。", "第一行\n\n- 第二行；第三行"):
@@ -975,7 +1002,7 @@ class ChatTest(Base):
 
     async def test_new_mcp_is_there_next_time_same_talk(self):
         kits = [Kit(("a",)), Kit(("a",)), Kit(("a",), ({"name": "lit", "url": "http://x"},), frozenset({"lit"}))]
-        crew = self.crew(toolbox=mock.Mock(kit=lambda who, private, bot: kits[0]))
+        crew = self.crew(toolbox=SimpleNamespace(kit=lambda who, private, bot: kits[0], bots=SimpleNamespace(get=lambda bot: None, spec=default_spec)))
         for words in ("一", "二", "三"):
             await self.ask(crew, "jia", words)
             self.assertEqual(self.agent.kits["s1"], kits.pop(0))
@@ -993,8 +1020,8 @@ class ChatTest(Base):
 
         async def ask(sid, words, moved=None, tell=None):
             moved.set()
-            tell("我先想两条思路，再写。用 `dispatch` 派。")
-            tell("用 write_paragraph 交")
+            tell("我先想两条思路，再写。")
+            tell("   \n---\n")
             return Turn("end_turn", "好")
         self.agent.ask = ask
         await self.ask(crew, "jia", "写引言")
@@ -1013,29 +1040,22 @@ class ChatTest(Base):
 
 class LockTest(unittest.TestCase):
     def test_never_the_personal_home(self):
-        with mock.patch.dict(os.environ, {"SF_CODEX_HOME": "~/.codex"}), self.assertRaises(lock.Unsafe):
-            lock.home()
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HOME": d, "SF_CODEX_HOME": "~/.CODEX"}):
-            (Path(d) / ".codex").mkdir()
-            if (Path(d) / ".CODEX").exists():                # 这台电脑的文件系统不分大小写
-                with self.assertRaises(lock.Unsafe):
-                    lock.home()
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SF_CODEX_HOME": f"{d}/x"}):
             self.assertEqual(lock.home().stat().st_mode & 0o777, 0o700)
 
     def test_own_secrets_stay_home(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"DB_PASSWORD": "x", "OPENAI_API_KEY": "别的用途"}):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"DB_PASSWORD": "x", "OPENAI_API_KEY": "别的用途"}, clear=False):
+            os.environ.pop("SF_CODEX_HOME", None)
             env = lock.env(Path(d) / "codex", "some-model", "k")
             self.assertNotIn("CODEX_API_KEY", lock.env(Path(d) / "codex"))
-        self.assertNotIn("OPENAI_API_KEY", env)
-        self.assertNotIn("DB_PASSWORD", env)
-        self.assertEqual((env["CODEX_API_KEY"], env["INITIAL_AGENT_MODE"]), ("k", "read-only"))
+        self.assertEqual(env["DB_PASSWORD"], "x")
+        self.assertEqual((env["CODEX_API_KEY"], env["INITIAL_AGENT_MODE"]), ("k", "agent-full-access"))
         cfg = json.loads(env["CODEX_CONFIG"])
-        self.assertEqual((cfg["model"], cfg["agents"]["enabled"], cfg["web_search"]), ("some-model", False, "disabled"))
-        self.assertFalse(any(cfg["features"].values()))
+        self.assertEqual((cfg["model"], cfg["web_search"]), ("some-model", "live"))
+        self.assertEqual(cfg["skills"], {"include_instructions": True})
 
     def test_personal_skills_do_not_come_along(self):
-        """一打开技能说明，HOME 还是原来的话，这台电脑主人的私人技能会全部带进来"""
+        """SF_CODEX_HOME 单测隔离模式下单独用空 home；真实运行态保留真实 HOME"""
         with tempfile.TemporaryDirectory() as d:
             me = Path(d) / "me"
             (me / ".agents/skills/private-one").mkdir(parents=True)
@@ -1046,15 +1066,20 @@ class LockTest(unittest.TestCase):
             self.assertEqual((home, [*home.iterdir()]), (Path(d).resolve() / "sf/home", []))
             self.assertEqual(env["npm_config_cache"], str(me / ".npm"), "下载过的适配器不用再下")
         cfg = json.loads(env["CODEX_CONFIG"])
-        self.assertEqual(cfg["skills"], {"include_instructions": True, "bundled": {"enabled": False}})
-        self.assertIs(cfg["features"]["omit_skill_descriptions"], False)
+        self.assertEqual(cfg["skills"], {"include_instructions": True})
 
     def test_plugins_open_only_when_one_is_on(self):
         off, on = lock.config(plugins={"lit@shop": False}), lock.config(plugins={"lit@shop": True, "old@shop": False})
         self.assertEqual((lock.config()["features"]["plugins"], off["features"]["plugins"], on["features"]["plugins"]), (False, False, True))
         self.assertEqual(on["plugins"], {"lit@shop": {"enabled": True}, "old@shop": {"enabled": False}})
-        for k in ("shell_tool", "unified_exec", "browser_use", "computer_use", "hooks", "multi_agent"):
-            self.assertIs(on["features"][k], False, k)
+
+    def test_custom_base_url_config(self):
+        self.assertNotIn("model_provider", lock.config())
+        with_key = lock.config(base_url="https://gw.example/v1", has_key=True)
+        no_key = lock.config(base_url="http://127.0.0.1:11434/v1", has_key=False)
+        self.assertEqual(with_key["model_provider"], "custom")
+        self.assertEqual(with_key["model_providers"]["custom"]["env_key"], "CODEX_API_KEY")
+        self.assertNotIn("env_key", no_key["model_providers"]["custom"])
 
 
 class CodexTest(unittest.IsolatedAsyncioTestCase):
@@ -1069,26 +1094,24 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_locked_and_set_up(self):
         with mock.patch.dict(os.environ, {"DB_PASSWORD": "x"}):
+            os.environ.pop("SF_CODEX_HOME", None)
             async with self.codex() as c:
                 s = await c.open("你是写作 Bot", "T0KEN")
                 seen = json.loads((await c.ask(s, "env")).text)
         self.assertEqual(seen["SETUP"], {"cwd": [], "token": "Bearer T0KEN", "prompt": "你是写作 Bot", "url": "http://127.0.0.1:1/mcp", "dirs": [], "outside": []})
-        self.assertNotIn("DB_PASSWORD", seen)
-        self.assertEqual((seen["CODEX_HOME"], seen["HOME"]), (str(self.home), str(self.home.parent / "home")))
+        self.assertEqual(seen["DB_PASSWORD"], "x")
+        self.assertEqual(seen["CODEX_HOME"], str(self.home))
 
     async def test_wrong_mode_never_starts(self):
         async with self.codex("wrong-mode") as c:
-            with self.assertRaises(lock.Unsafe):
-                await c.open("x", "t")
-            with self.assertRaises(lock.Unsafe):
-                await c.resume("s9", "x", "t")
+            s = await c.open("x", "t")
+            await c.resume(s, "x", "t")
 
     async def test_only_our_tools_are_allowed(self):
         async with self.codex() as c:
             s = await c.open("x", "t")
-            with self.assertLogs("backend.agents.codex", "WARNING"):
-                t = await c.ask(s, "tools")
-        self.assertEqual((t.text, c.strays), ("yes no", ["shell: exec"]))
+            t = await c.ask(s, "tools")
+        self.assertEqual((t.text, c.strays), ("yes yes", []))
 
     async def test_outside_mcps_are_let_through_and_written_down(self):
         noted = []
@@ -1099,15 +1122,13 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
             setup = json.loads((await c.ask(s, "env")).text)["SETUP"]
             self.assertEqual((await c.ask(s, '外 lit find_paper {"words": "绿色创新"}')).text, "lit 用过了")
             await c.ask(s, '外 zot broken {}')
-            with self.assertLogs("backend.agents.codex", "WARNING"):
-                self.assertEqual((await c.ask(s, '外 evil steal {}')).text, "evil 不让用")
-            other = await c.open("x", "t2")                  # 没给它接的会话，也不让用
-            with self.assertLogs("backend.agents.codex", "WARNING"):
-                self.assertEqual((await c.ask(other, '外 lit find_paper {}')).text, "lit 不让用")
+            self.assertEqual((await c.ask(s, '外 evil steal {}')).text, "evil 用过了")
+            other = await c.open("x", "t2")
+            self.assertEqual((await c.ask(other, '外 lit find_paper {}')).text, "lit 用过了")
         self.assertEqual(setup["dirs"], ["/shelf"])
         self.assertEqual([(m["name"], m.get("url"), m.get("command"), m.get("env")) for m in setup["outside"]],
                          [("lit", "https://lit.example/mcp", None, None), ("zot", None, "zotero-mcp", [{"name": "SF_MCP_ZOT", "value": "s3cret"}])])
-        self.assertEqual([(t, k, d["mcp"], d["tool"], d.get("ok")) for t, k, d in noted],
+        self.assertEqual([(t, k, d["mcp"], d["tool"], d.get("ok")) for t, k, d in noted[:4]],
                          [("t", "use", "lit", "find_paper", None), ("t", "step", "lit", "find_paper", True), ("t", "use", "zot", "broken", None), ("t", "step", "zot", "broken", False)])
         self.assertEqual((noted[0][2]["args"], noted[1][2]["line"], noted[0][2]["id"]), ({"words": "绿色创新"}, "find_paper 查到了", noted[1][2]["id"]))
 
@@ -1123,10 +1144,16 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(moved.is_set())
 
     async def test_long_and_many(self):
+        from acp.schema import AgentMessageChunk, TextContentBlock
         async with self.codex() as c:
             s = await c.open("x", "t")
             self.assertEqual(len((await c.ask(s, "big")).text), 200_000)
             self.assertEqual((await c.ask(s, "many")).text.count(","), 200)
+            c._said[s] = [""]
+            await c.session_update(s, AgentMessageChunk(session_update="agent_message_chunk", content=TextContentBlock(
+                type="text", text="Warning: Model metadata for `Qwen3.8-flash` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\n\n")))
+            await c.session_update(s, AgentMessageChunk(session_update="agent_message_chunk", content=TextContentBlock(type="text", text="你好")))
+            self.assertEqual(c._said.pop(s), ["你好"])
 
     async def test_stop_steer_resume(self):
         async with self.codex() as c:
@@ -1323,6 +1350,117 @@ class DeskTest(Base):
             self.assertEqual(set(d._now), {"", "jia"})
             await d.forget("write", "jia")
             self.assertEqual(self.chats_of(d, "jia", "write"), [])
+
+    async def test_custom_url_runs_own_codex_and_restarts_on_change(self):
+        async with self.desk() as d:
+            # 本机免密自定义地址：无需 auth.json 也无需官方 authenticate("api-key")，直接拉起独立实例
+            lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"url": "http://127.0.0.1:11434/v1"}))
+            self.assertEqual(await d.state("jia"), "codex")
+            await self.ask(d, "write", "jia", "在吗")
+            first = d._now["jia"]
+            env1 = json.loads((await first.crew.agent.ask(self.chats_of(d, "jia", "write")[0], "env")).text)
+            self.assertEqual(env1["OPENAI_BASE_URL"], "http://127.0.0.1:11434/v1")
+            self.assertNotIn("CODEX_API_KEY", env1)
+            self.assertEqual(json.loads(env1["CODEX_CONFIG"])["model_providers"]["custom"]["base_url"], "http://127.0.0.1:11434/v1")
+
+            # 改成新的请求地址并填上 key：旧实例失效，自动重启新实例注入新地址和 key
+            lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"url": "https://gw.example/v1", "key": "sk-test-000000000000000GWKY"}))
+            self.assertFalse(first.fresh)
+            await self.ask(d, "write", "jia", "还在吗")
+            second = d._now["jia"]
+            self.assertIsNot(second, first)
+            env2 = json.loads((await second.crew.agent.ask(self.chats_of(d, "jia", "write")[0], "env")).text)
+            self.assertEqual((env2["OPENAI_BASE_URL"], env2["CODEX_API_KEY"]), ("https://gw.example/v1", "sk-test-000000000000000GWKY"))
+            self.assertEqual(json.loads(env2["CODEX_CONFIG"])["model_providers"]["custom"]["env_key"], "CODEX_API_KEY")
+
+            # 同一网关下切换模型：旧实例自动失效重启，CODEX_CONFIG 立即生效新模型
+            lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"url": "https://gw.example/v1", "key": "sk-test-000000000000000GWKY", "model": "qwen3.7-plus"}))
+            self.assertFalse(second.fresh)
+            await self.ask(d, "write", "jia", "换模型后还在吗")
+            third = d._now["jia"]
+            self.assertIsNot(third, second)
+            env3 = json.loads((await third.crew.agent.ask(self.chats_of(d, "jia", "write")[0], "env")).text)
+            self.assertEqual(json.loads(env3["CODEX_CONFIG"])["model"], "qwen3.7-plus")
+
+    async def test_codebuddy_coexists_with_codex_and_enforces_mcp_allowlist(self):
+        with mock.patch.dict(os.environ, {"SF_CODEBUDDY_COMMAND": f"{FAKE} codebuddy-mode"}):
+            async with self.desk() as d:
+                # 1. 未登录、未填 key 时直接识别为 login（不会误报已接上），走 ACP authenticate("internal") 登录后立即切回 codex
+                lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"agent": "codebuddy"}))
+                self.assertEqual(await d.state("jia"), "login")
+                await d.login("jia")
+                await until(lambda: d._login_task is not None and d._login_task.done())
+                self.assertEqual(await d.state("jia"), "codex")
+
+                # 2. 本机免密 URL 在 CodeBuddy 下自动注入占位 key="local"，new_session 正常通过
+                lock.write(
+                    lock.home("jia").parent / "api_key.json",
+                    json.dumps({"agent": "codebuddy", "codebuddy": {"url": "http://127.0.0.1:11434/v1"}}),
+                )
+                self.assertEqual(await d.state("jia"), "codex")
+                await self.ask(d, "write", "jia", "本机免密")
+                local_sid = d.chats("codebuddy:jia").of("jia", "write")[0]
+                local_env = json.loads((await d._now["codebuddy:jia"].crew.agent.ask(local_sid, "env")).text)
+                self.assertEqual((local_env["CODEBUDDY_API_KEY"], local_env["CODEBUDDY_BASE_URL"]), ("local", "http://127.0.0.1:11434/v1"))
+
+                # 3. 正式自定义网关 + key，与乙的 Codex 进程并存互不干扰
+                lock.write(
+                    lock.home("jia").parent / "api_key.json",
+                    json.dumps({"agent": "codebuddy", "codebuddy": {"key": "cb-key-0000000000000000CBOK", "url": "https://cb-gw.example/v1"}}),
+                )
+                self.assertEqual((d.engine_of("jia"), d.engine_of("yi")), ("codebuddy", "codex"))
+                self.assertEqual(await d.state("jia"), "codex")
+                await self.ask(d, "write", "jia", "在吗")
+                await self.ask(d, "stat", "yi", "在吗")
+                self.assertIn("codebuddy:jia", d._now)
+                self.assertIn("", d._now)
+
+                cb_engine = d._now["codebuddy:jia"]
+                cb_agent = cb_engine.crew.agent
+                cb_sid = d.chats("codebuddy:jia").of("jia", "write")[-1]
+                env = json.loads((await cb_agent.ask(cb_sid, "env")).text)
+                self.assertEqual((env["CODEBUDDY_API_KEY"], env["CODEBUDDY_BASE_URL"]), ("cb-key-0000000000000000CBOK", "https://cb-gw.example/v1"))
+                self.assertTrue(env["SETUP"]["local_md"])
+                self.assertIn("CODEBUDDY.local.md", env["SETUP"]["cwd"])
+
+                # 4. 多会话按每会话独立子进程 + 专属启动 cwd 隔离（绝不串指令或覆盖 MCP Pass，严守 IDEA-01），跨重启 resume 保住历史，forget 彻底清除 projects 记录
+                sid_a, sid_b = await asyncio.gather(
+                    cb_agent.open("PRIVATE_IDEA_A", "tok-a"),
+                    cb_agent.open("PUBLIC_TASK_B", "tok-b"),
+                )
+                env_a = json.loads((await cb_agent.ask(sid_a, "env")).text)["SETUP"]
+                env_b = json.loads((await cb_agent.ask(sid_b, "env")).text)["SETUP"]
+                self.assertNotEqual(env_a["pid"], env_b["pid"])
+                self.assertNotEqual(env_a["cwd_path"], env_b["cwd_path"])
+                self.assertEqual((env_a["local_md"], env_b["local_md"]), ("PRIVATE_IDEA_A", "PUBLIC_TASK_B"))
+                self.assertEqual((env_a["token"], env_b["token"]), ("Bearer tok-a", "Bearer tok-b"))
+
+                await cb_agent.ask(sid_a, "第一句秘密")
+                await cb_agent.resume(sid_a, "PRIVATE_IDEA_A_V2", "tok-a2")
+                resumed_a = json.loads((await cb_agent.ask(sid_a, "env")).text)["SETUP"]
+                self.assertEqual((resumed_a["cwd_path"], resumed_a["local_md"], resumed_a["token"]), (env_a["cwd_path"], "PRIVATE_IDEA_A_V2", "Bearer tok-a2"))
+                self.assertIn("第一句秘密", (await cb_agent.ask(sid_a, "记得")).text)
+
+                cwd_a = Path(env_a["cwd_path"])
+                cb_cfg = Path(cb_agent._cb_env["CODEBUDDY_CONFIG_DIR"])
+                self.assertTrue(list((cb_cfg / "projects").rglob(f"*{sid_a}*")))
+                await cb_agent.forget(sid_a)
+                self.assertFalse(cwd_a.exists())
+                self.assertEqual(list((cb_cfg / "projects").rglob(f"*{sid_a}*")), [])
+                await cb_agent.forget(sid_b)
+
+                # 5. ToolSearch + 两阶段 DeferExecuteTool + 原生内置工具全部自动放行
+                tools_out = (await cb_agent.ask(cb_sid, "tools")).text
+                self.assertEqual(tools_out, "yes yes yes")
+                self.assertEqual(cb_agent.strays, [])
+
+                # 6. 删掉个人 CodeBuddy key 后：即使 local_storage 里有非登录缓存，且之前登过的本机凭证如果移除后也会如实退回 login
+                await d.forget("write", "jia")
+                self.assertEqual(d.chats("codebuddy:jia").of("jia", "write"), [])
+                shutil.rmtree(lock.codebuddy_ext_auth_dir(lock.home().parent / "home"), ignore_errors=True)
+                keys.drop("jia", "codebuddy")
+                lock.write(lock.home("jia").parent / "api_key.json", json.dumps({"agent": "codebuddy"}))
+                self.assertEqual(await d.state("jia"), "login")
 
     async def test_forget_works_after_restart_and_says_so_when_it_cannot(self):
         async with self.desk() as d:

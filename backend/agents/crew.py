@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..tools import Answer, Pass, Refused, Tools
-from ..tools.catalog import BOTS, COLLECT, DISPATCH, MERGE, NAMES, NOTE, PARAGRAPH, READ, for_lead, for_sub
+from ..tools.catalog import BOTS, COLLECT, DISPATCH, MERGE, NAMES, NOTE, PARAGRAPH, READ, default_spec, for_lead, for_sub
 from ..tools.paper import Draft, no_source
 from . import prompts
 from .chats import Chats, below, place
@@ -124,11 +124,11 @@ class Crew:
     """
 
     def __init__(self, agent, tools: Tools, log: Log, *, limit: float = 1800, first: float = 120, at_once: int = 4, per_bot: int = 3,
-                 chats: Chats | None = None, toolbox=None,
+                 chats: Chats | None = None, toolbox=None, lab=None,
                  guard: Callable[[str], str | None] = lambda words: None,
                  check: Callable[[list], str | None] = lambda segs: None):
         self.agent, self.tools, self.log, self.limit, self.first, self.at_once, self.per_bot = agent, tools, log, limit, first, at_once, per_bot
-        self.guard, self.check, self.chats, self.toolbox = guard, check, chats or Chats(), toolbox
+        self.guard, self.check, self.chats, self.toolbox, self.lab = guard, check, chats or Chats(), toolbox, lab
         # (哪趟活, 第几个子 Agent) → 会话编号，组长是 None
         self.sessions: dict[tuple[str, int | None], str] = {}
         self._runs: dict[str, _Run] = {}
@@ -165,7 +165,8 @@ class Crew:
                 done = False
                 try:
                     async with asyncio.timeout(self.limit):
-                        await self._open(o, lead, self._about(o), for_lead(o.bot))
+                        spec = self._spec(o.bot)
+                        await self._open(o, lead, self._about(o, spec), for_lead(o.bot, spec))
                         turn = await self._talk(lead, o.task, lambda text: self._tell(o.run, text))
                     done = True
                     ok = turn.stop == "end_turn"
@@ -199,39 +200,73 @@ class Crew:
         """自己建的 Bot。固定的五个返回空"""
         return self.toolbox.bots.get(bot) if bot not in BOTS and self.toolbox else None
 
-    def _about(self, o: Order) -> str:
+    def _spec(self, bot: str) -> dict:
+        """获取当前 Bot 的统一封装配置（含挂载模块、写权限、自定义名称或提示词覆盖）。"""
+        return self.toolbox.bots.spec(bot) if self.toolbox else default_spec(bot)
+
+    def _about(self, o: Order, spec: dict | None = None) -> str:
+        sp = spec or self._spec(o.bot)
         own = self._own(o.bot)
-        mine = {"soul": self.toolbox.bots.soul(o.bot), "name": own["name"]} if own else {}
+        if own:
+            mine = {"soul": self.toolbox.bots.soul(o.bot), "name": own["name"]}
+        elif sp.get("soul"):
+            mine = {"preset_soul": sp["soul"], "name": sp.get("name", "")}
+        elif sp.get("name") and sp.get("name") != NAMES.get(o.bot):
+            mine = {"name": sp["name"]}
+        else:
+            mine = {}
         return prompts.lead(o.bot, o.who, o.memory, **mine, talk=o.talk, private=o.private)
+
+    def _work_cwd(self, o: Order) -> str | None:
+        if not self.lab:
+            return None
+        where = place(o.bot, o.thread)
+        if folders := self.lab.folders(o.who, where):
+            return str(folders[0])
+        return None
 
     async def _open(self, o: Order, x: _Sub, instructions: str, tools: frozenset) -> None:
         """开会话。人直接跟它说的，接着这个对话原来的会话"""
         p = Pass(o.run, o.bot, o.who, tools, x.n or None, private=o.private)
         kit = self.toolbox.kit(o.who, o.private, o.bot) if self.toolbox else Kit()
+        cwd = self._work_cwd(o)
         key = (o.who, o.where)
-        if o.talk and not x.n and (now := self._open_talks.get(key)) and now[2] == (kit, instructions):
+        sig = (kit, instructions, cwd, tuple(sorted(tools)))
+        if o.talk and not x.n and (now := self._open_talks.get(key)) and now[2] == sig:
             x.session, x.token = now[0], self.tools.issue(p, now[1])
-        else:                                              # 第一次说，或者刚接了新的 MCP、改了说明书
+        else:                                              # 第一次说，或者刚接了新的 MCP、改了说明书、改了权限/模块、换了文件夹
             x.token = self.tools.issue(p)
             if o.talk and not x.n:
-                x.session = await self._pick_up(o, instructions, x.token, kit)
-                self._open_talks[key] = x.session, x.token, (kit, instructions)
+                x.session = await self._pick_up(o, instructions, x.token, kit, cwd)
+                self._open_talks[key] = x.session, x.token, sig
             else:
-                x.session = await self.agent.open(instructions, x.token, kit)
+                x.session = await self._call_open(instructions, x.token, kit, cwd)
                 if o.where:
                     self.chats.add(o.who, below(o.where), x.session)     # 里面有这个对话里的话，删对话时一起删
         self.sessions[o.run, x.n or None] = x.session
 
-    async def _pick_up(self, o: Order, instructions: str, token: str, kit: Kit) -> str:
+    async def _call_open(self, instructions: str, token: str, kit: Kit, cwd: str | None) -> str:
+        try:
+            return await self.agent.open(instructions, token, kit, cwd=cwd)
+        except TypeError:
+            return await self.agent.open(instructions, token, kit)
+
+    async def _call_resume(self, session: str, instructions: str, token: str, kit: Kit, cwd: str | None) -> None:
+        try:
+            await self.agent.resume(session, instructions, token, kit, cwd=cwd)
+        except TypeError:
+            await self.agent.resume(session, instructions, token, kit)
+
+    async def _pick_up(self, o: Order, instructions: str, token: str, kit: Kit, cwd: str | None = None) -> str:
         """接着上次的聊。接不上就开新的，旧的编号留着，删对话时一起删"""
         if old := self.chats.of(o.who, o.where):
             try:
-                await self.agent.resume(old[-1], instructions, token, kit)
+                await self._call_resume(old[-1], instructions, token, kit, cwd)
                 return old[-1]
             except NotReady as e:
                 if e.broken:
                     raise
-        session = await self.agent.open(instructions, token, kit)
+        session = await self._call_open(instructions, token, kit, cwd)
         self.chats.add(o.who, o.where, session)
         return session
 
@@ -257,12 +292,11 @@ class Crew:
             x = r.all.get(j["n"]) if "n" in j else None
             if not j["name"].strip() or not j["do"].strip():
                 raise Refused("每件活都要写名字和做什么")
-            if j.get("bot", p.bot) != p.bot and p.bot != LEAD:
-                raise Refused("只有总管能交给别的 Bot。去掉 bot 自己派，或者在结果里写明要找谁")
             if "n" in j and not (x and x.n):
                 raise Refused(f"没有第 {j['n']} 个")
             if x and (not x.over or [k.get("n") for k in jobs].count(x.n) > 1):
                 raise Refused(f"第 {x.n} 个还没交。先 collect，等它交了再让它改")
+        draft_snapshot = r.order.draft.read() if r.order.draft and r.order.draft.rows else None
         sent = []
         for j in jobs:
             x = r.all[j["n"]] if "n" in j else _Sub(len(r.all))
@@ -270,7 +304,7 @@ class Crew:
             x.name, x.times, x.over, x.ok, x.new = j["name"], x.times + 1, False, False, False
             x.bot = to if (to := j.get("bot") or x.bot) != p.bot else ""
             x.child = f"{p.run}/{x.n}.{x.times}" if x.bot else ""
-            sent.append((x, prompts.job(j["do"], j.get("done", ""), before), {
+            sent.append((x, prompts.job(j["do"], j.get("done", ""), before, draft=draft_snapshot), {
                 "n": x.n, "name": x.name, "do": prompts.plain(j["do"]) or x.name, "done": prompts.plain(j.get("done", "")), "times": x.times,
                 **({"bot": x.bot, "child": x.child} if self._known(r, x) else {})}))
         self.log.add(p.run, "plan", why=prompts.plain(why), jobs=[about for *_, about in sent])
@@ -355,12 +389,12 @@ class Crew:
 
     async def _work(self, o: Order, x: _Sub, words: str) -> tuple[str, bool]:
         if not x.session:
-            own = self._own(o.bot)
-            await self._open(o, x, prompts.sub(own["name"] if own else NAMES[o.bot]), for_sub(o.bot))
+            spec = self._spec(o.bot)
+            await self._open(o, x, prompts.sub(spec.get("name") or NAMES.get(o.bot, o.bot)), for_sub(o.bot, spec))
         turn = await self._talk(x, words)
-        if turn.stop != "end_turn" or not turn.text:
+        if turn.stop != "end_turn":
             raise Failed(_why(turn))
-        return turn.text, True
+        return turn.text or "做完了", True
 
     async def _hand_over(self, o: Order, x: _Sub, words: str) -> tuple[dict, bool]:
         """交给别的 Bot：在它那里另开一趟活。谁看得到，和原来一样"""
@@ -376,7 +410,8 @@ class Crew:
         if out["waiting"]:
             self.tools.waiting.setdefault(o.run, []).append(out["waiting"])
         if o.run in self._runs and (not own or o.only):      # 别人看不到的那几段，不写进大家看得到的
-            self._runs[o.run].paras |= {p["n"]: {"part": p["part"], "warn": ""} for p in out["paras"]}
+            child_warn = out.get("warn", "")
+            self._runs[o.run].paras |= {p["n"]: {"part": p["part"], "warn": p.get("warn", "") or child_warn} for p in out["paras"]}
         return {k: v for k, v in out.items() if v and k != "ok"}, out["ok"]
 
     async def _talk(self, x: _Sub, words: str | None, tell: Callable[[str], None] = lambda text: None) -> Turn:

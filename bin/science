@@ -1,0 +1,12 @@
+#!/bin/sh
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -x "$ROOT/.venv/bin/python" ]; then
+  exec "$ROOT/.venv/bin/python" "$ROOT/backend/cli.py" "$@"
+fi
+for p in python3.14 python3.13 python3.12 python3.11 python3; do
+  if command -v "$p" >/dev/null 2>&1; then
+    exec "$p" "$ROOT/backend/cli.py" "$@"
+  fi
+done
+echo "science: Python 3.11+ not found" >&2
+exit 1

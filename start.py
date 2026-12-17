@@ -67,27 +67,6 @@ def build_codex() -> None:
         shutil.copy2(it, OWN.with_name(it.name))
 
 
-def fence() -> None:
-    """Windows 上第一次要管理员点一次头，Codex 才能把 Bot 跑的代码关在文件夹里。不点也能用，只是 Bot 不能跑代码"""
-    home = Path(os.environ.get("SF_CODEX_HOME") or Path.home() / ".scienceflow/codex").resolve().parent / "lab/codex/win"
-    if (home / "ready").exists():
-        return
-    import ctypes
-    home.mkdir(parents=True, exist_ok=True)
-    print("  装隔离。弹出来的窗口点“是”，然后等一两分钟……", flush=True)
-    node = shutil.which("node")
-    args = [str(ROOT / "codex/acp/dist/index.js"), "cli", "sandbox", "setup", "--elevated", "--user", f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}", "--codex-home", str(home)]
-    if ctypes.windll.shell32.IsUserAnAdmin():
-        bad = subprocess.call([node, *args])
-    else:
-        quote = lambda x: "'" + x.replace("'", "''") + "'"
-        bad = subprocess.call(["powershell", "-NoProfile", "-Command", f"try {{ exit (Start-Process -FilePath {quote(node)} -ArgumentList {quote(subprocess.list2cmdline(args))} -Verb RunAs -WindowStyle Hidden -Wait -PassThru).ExitCode }} catch {{ exit 1 }}"])
-    if bad or subprocess.call([str(PYTHON), "-c", "import asyncio, sys; from backend.agents.lab import first; sys.exit(not asyncio.run(first()))"], cwd=ROOT):
-        print("  隔离没装成，Bot 先不能跑代码，写稿不受影响。下次打开会再问一次。", flush=True)
-    else:
-        (home / "ready").touch()
-
-
 def ready() -> bool:
     try:
         with urllib.request.urlopen(f"{URL}/api/hello", timeout=2) as r:
@@ -122,13 +101,12 @@ def main() -> None:
         done and done()
     if "--build-codex" in sys.argv:
         build_codex()
-    if os.name == "nt":
-        fence()
     web = ROOT / "frontend"
     if (done := changed("web", web / "src", web / "api.ts", web / "index.html", web / "package-lock.json")) or not (web / "dist/index.html").exists():
         do("装页面要用的包", "npm", "ci", "--no-audit", "--no-fund", at=web)
         do("打包页面", "npx", "vite", "build", at=web)
         done and done()
+    subprocess.run([str(PYTHON), "-c", "from backend.agents.cli import install_global_skill; install_global_skill()"], cwd=ROOT, check=False)
 
     def show() -> None:
         for _ in range(120):

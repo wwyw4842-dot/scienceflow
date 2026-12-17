@@ -201,7 +201,7 @@ function AnchorInfo({ id, onClose }: { id: Anchor['id']; onClose: () => void }) 
       <div className="anchor-now"><b>{a.value}</b><span>张老师，{a.confirmedAt} 确认</span></div>
       {origin && <Quote by="pi" text={origin.text} meta={`${origin.at}，${origin.where}`} />}
       {pending && <p className="mut">{`${MEMBERS[pending.from].name}已提议改为“${pending.change!.after}”，等${role === 'pi' ? '你' : '张老师'}决定。`}</p>}
-      {(role === 'pi' || !pending) && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>{role === 'pi' ? '去总管那里改' : '去总管那里提议'}</button></div>}
+      {(role === 'pi' || !pending) && <div className="dialog-a"><button className="btn sec" onClick={() => { onClose(); go(`bot/main/anchor-${id}`) }}>{role === 'pi' ? '去 Orchestrator 那里改' : '去 Orchestrator 那里提议'}</button></div>}
     </Dialog>
   )
 }

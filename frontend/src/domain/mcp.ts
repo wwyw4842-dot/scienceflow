@@ -57,7 +57,10 @@ const uniq = <T,>(x: T[]) => [...new Set(x)]
 export const mcpsOfSkill = (k: Skill): Mcp[] => MCPS.filter((m) => m.tools.some((t) => k.tools.includes(t.code)))
 export const skillsOfMcp = (m: Mcp): Skill[] => SKILLS.filter((k) => mcpsOfSkill(k).includes(m))
 export const botsOfSkill = (id: string): BotId[] => uniq(usedIn(id).map((u) => u.step.bot!))
-export const mcpsOfBot = (b: BotId): Mcp[] => MCPS.filter((m) => m.all || skillsOf(b).some((k) => mcpsOfSkill(k).includes(m)))
+export const mcpsOfBot = (b: BotId): Mcp[] => {
+  const mods = botOf(b).modules
+  return mods ? MCPS.filter((m) => mods.includes(m.id)) : MCPS.filter((m) => m.all || skillsOf(b).some((k) => mcpsOfSkill(k).includes(m)))
+}
 export const botsOfMcp = (m: Mcp): BotId[] => BOT_IDS.filter((b) => mcpsOfBot(b).includes(m))
 /** 到现在真的调用过几次 */
 export const callsOf = (list: Run[], m: Mcp) => list.flatMap((r) => r.calls.flatMap((c) => [c, ...(c.steps ?? [])])).filter((c) => !c.wait && mcpOf(c.code) === m).length

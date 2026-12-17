@@ -170,7 +170,7 @@ export function phaseOf(s: AppState): Phase {
 }
 /** 总管接下来自己要做的：缺检验就补，补完写新的一稿，有批注就照着改。谁都不用点 */
 export type AutoStep = 'test' | 'draft' | 'note'
-export const AUTO: Record<AutoStep, string> = { test: '统计 Bot 正在补倒 U 型检验（播放录好的示例）', draft: '写作 Bot 正在用表 3 写新的一稿（播放录好的示例）', note: '写作 Bot 正在照批注改（播放录好的示例）' }
+export const AUTO: Record<AutoStep, string> = { test: 'Analyst 正在补倒 U 型检验（播放录好的示例）', draft: 'Writer 正在用表 3 写新的一稿（播放录好的示例）', note: 'Writer 正在照批注改（播放录好的示例）' }
 export function autoStep(s: AppState): AutoStep | null {
   const a = draftA(s)
   if (a && a.cause !== 'codex' && !ok(a, 'claim')) return s.tested ? 'draft' : 'test'

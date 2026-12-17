@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ARTIFACTS, DATASET, TABLE2, TABLE3, num } from '../domain/stats'
+import { DATASET, TABLE2, TABLE3, artifactOf, isDemoArtifact, num } from '../domain/stats'
 import type { ArtifactId } from '../domain/types'
 import { Icon } from '../ui/Icon'
 import { UChart } from './UChart'
@@ -49,8 +49,46 @@ function DropZone({ data, onLoad }: { data: Loaded | null; onLoad: (d: Loaded) =
   )
 }
 
-export function Result({ id }: { id: ArtifactId }) {
-  const a = ARTIFACTS[id]
+export function Result({ id }: { id: ArtifactId | string }) {
+  const hit = artifactOf(id)
+  if (!hit) {
+    return (
+      <>
+        <div className="r-h"><h2>未找到结果表</h2></div>
+        <p className="mut pad">结果表「{id}」不存在或尚未同步。</p>
+      </>
+    )
+  }
+  const { artifact: a, live } = hit
+  if (live || !isDemoArtifact(id)) {
+    const entries = Object.entries(a.fields)
+    return (
+      <>
+        <div className="r-h">
+          <h2>{a.name}{a.title ? `　${a.title}` : ''}</h2>
+          <div className="chips">
+            <span className="ok"><Icon name="check" small />真实计算结果</span>
+            {a.by && <span>{a.by}</span>}
+          </div>
+        </div>
+        <div className="r-body">
+          <div className="tbl">
+            {entries.length > 0 ? (
+              <table className="tline">
+                <thead><tr><th>指标</th><th>字段键</th><th>数值</th></tr></thead>
+                <tbody>
+                  {entries.map(([k, f]) => (
+                    <tr key={k}><td>{f.label}</td><td><code>{k}</code></td><td>{f.value}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="mut">该结果表暂无结构化字段。</p>}
+          </div>
+        </div>
+        <div className="foot"><Icon name="file" small />结果存为{a.name}{a.hash ? `（${a.hash}）` : ''}</div>
+      </>
+    )
+  }
   const rows = id === 't3' ? TABLE3 : TABLE2
   return (
     <>

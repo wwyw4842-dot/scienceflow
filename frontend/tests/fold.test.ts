@@ -59,9 +59,9 @@ describe('人打断、插话、提醒', () => {
     expect(r.notes!.map((k) => k.kind)).toEqual(['stop'])
     expect(fold([start(), ev('stop', { who: 'jia' }), ev('say', { who: 'jia', words: '先写第二段' })])[0].notes!.map((k) => k.kind)).toEqual(['stop', 'say', 'go'])
   })
-  it('Bot 的主人和派活的人能打断，别人不行', () => {
+  it('课题组成员都能打断和插话引导', () => {
     const r = fold([start({ bot: 'stat' })])[0]
-    expect((['pi', 'jia', 'yi'] as const).filter((x) => maySteer(r, x))).toEqual(['jia', 'yi'])
+    expect((['pi', 'jia', 'yi'] as const).filter((x) => maySteer(r, x))).toEqual(['pi', 'jia', 'yi'])
   })
 })
 

@@ -20,7 +20,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
-from .catalog import BUILT_IN, INPUTS, MCP_OF, WRITES, inputs
+from .catalog import BUILT_IN, COLLECT, DISPATCH, INPUTS, MCP_OF, MERGE, WRITES, inputs
 
 if TYPE_CHECKING:
     from ..agents.events import Log
@@ -92,7 +92,8 @@ class Tools:
 
     def visible(self, p: Pass) -> list[str]:
         """能用，而且已经接上的"""
-        return [t for t in INPUTS if t in p.tools and self._handler(p, t)]
+        blocked = {DISPATCH, COLLECT, MERGE} if p.sub is not None else set()
+        return [t for t in INPUTS if t in p.tools and t not in blocked and self._handler(p, t)]
 
     def _handler(self, p: Pass, name: str) -> Handler | None:
         return self.receivers.get(p.run, {}).get(name) if name in BUILT_IN else self.handlers.get(name)
@@ -113,6 +114,8 @@ class Tools:
         if show:
             self.log.add(p.run, "use", p.sub, **about)
         try:
+            if p.sub is not None and name in (DISPATCH, COLLECT, MERGE):
+                raise Refused("子任务不再继续往下派活，直接完成手头任务")
             if name not in p.tools:
                 raise Refused("这个 Bot 不能用这个工具")
             if not (handler := self._handler(p, name)):

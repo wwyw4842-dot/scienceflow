@@ -59,7 +59,7 @@ export function asks(s: AppState, role: Role): Ask[] {
 }
 
 /** 甲说怎么写。什么时候都能说，定稿以后也能 */
-export const sayIt = (text: string, slots: Slot[]): Option => ({ label: '发送', job: '写作 Bot 正在写（播放录好的示例）', run: () => [{ type: 'say', as: 'jia', text, slots }] })
+export const sayIt = (text: string, slots: Slot[]): Option => ({ label: '发送', job: 'Writer 正在写（播放录好的示例）', run: () => [{ type: 'say', as: 'jia', text, slots }] })
 
 function mainAsk(s: AppState, role: Role): Ask[] {
   const d = currentDraft(s)
@@ -77,7 +77,7 @@ function mainAsk(s: AppState, role: Role): Ask[] {
       id: 'peer', from: 'write', main: true, q: `${draftName(a.id)}写好了，表 3 也出来了`, quotes: quote, show: { t: 'draft', id: a.id }, tip: closeTip(),
       options: [
         { label: '看过了', done: '甲和张老师看得到你看过了', run: (t) => [...tell(t), { type: 'looked', as: 'yi' }] },
-        ...(b || a.cause === 'codex' || !a.checks.find((c) => c.id === 'claim')!.ok ? [] : [{ label: `另写一版：“${YI_REASON}”`, job: '写作 Bot 正在另写一版（播放录好的示例）', run: (t: string): Action[] => [...tell(t), { type: 'rejudge', as: 'yi', snippet: 'conservative', to: 'default', reason: YI_REASON }] }]),
+        ...(b || a.cause === 'codex' || !a.checks.find((c) => c.id === 'claim')!.ok ? [] : [{ label: `另写一版：“${YI_REASON}”`, job: 'Writer 正在另写一版（播放录好的示例）', run: (t: string): Action[] => [...tell(t), { type: 'rejudge', as: 'yi', snippet: 'conservative', to: 'default', reason: YI_REASON }] }]),
         { label: '换一份数据', open: 'data', run: () => [] },
       ],
       input: { hint: '想跟甲说点什么？会原样转给甲，可以不写' },

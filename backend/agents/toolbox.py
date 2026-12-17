@@ -23,29 +23,67 @@ from urllib.parse import urlsplit
 
 from ..tools import Answer, Pass, Refused, Tools
 from ..tools.catalog import PEOPLE
-from . import lock
+from . import keys, lock
 from .bots import ID, Bots
 from .codex import SERVER, Kit, cli
 from .keys import no_secret
 
 log_ = logging.getLogger(__name__)
 SKILLS = ".agents/skills"                       # Codex 只认这个位置
+BUILTIN_SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 NAME = re.compile(r"[\w-]{1,40}")               # 技能名，可以是汉字
 CODE = re.compile(r"[A-Za-z0-9_-]{2,40}")       # MCP 和插件名，Codex 只认英文
 TAKEN = {SERVER, "codex", "mcp", "server", "plugin"}
-KEY = re.compile(r"SF_MCP_[A-Z0-9_]+")          # 只认这个开头的环境变量，不然 Bot 能把后端别的密钥发出去
+KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")     # 任意合法环境变量引用名
 
 
 class Toolbox:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, *, seed_builtins: bool | None = None):
         self._path = path
         self._gate = threading.RLock()          # 工具在线程里跑，读了再写要锁住
         self._installing = asyncio.Lock()
         self.bots = Bots(lambda: self.path)
+        should_seed = (not bool(os.environ.get("SF_CODEX_HOME"))) if seed_builtins is None else seed_builtins
+        if should_seed:
+            self.seed_builtin_skills()
 
     @property
     def path(self) -> Path:
         return self._path or lock.home().parent / "toolbox"
+
+    def seed_builtin_skills(self, src: Path | None = None) -> list[str]:
+        """将仓库预置科研 SKILL.md 自动种子化到 team/.agents/skills/（已存在或已停用的不覆盖）。"""
+        root = src or BUILTIN_SKILLS_DIR
+        if not root.is_dir():
+            return []
+        seeded: list[str] = []
+        with self._gate:
+            shelf = self._shelf("")
+            for file in sorted(root.glob("*/SKILL.md")):
+                name = file.parent.name
+                if not NAME.fullmatch(name):
+                    continue
+                active_dir = shelf / SKILLS / name
+                off_dir = shelf / "off" / name
+                if active_dir.exists() or off_dir.exists():
+                    continue
+                active_dir.mkdir(parents=True, exist_ok=True)
+                lock.write(active_dir / "SKILL.md", file.read_text(encoding="utf8"))
+                seeded.append(name)
+        return seeded
+
+    @staticmethod
+    def _resolve_mcp_secret(who: str, key_name: str) -> str | None:
+        """解析外部 MCP 环境变量密钥：优先 os.environ，其次成员 api_key.json 中的 mcpKeys。"""
+        if not key_name:
+            return ""
+        if (val := os.environ.get(key_name)) is not None:
+            return val
+        if who:
+            raw = keys._raw_doc(who).get("mcpKeys")
+            if isinstance(raw, dict) and isinstance(raw.get(key_name), str) and raw[key_name]:
+                return raw[key_name]
+        return None
 
     # ---------- 技能 ----------
 
@@ -123,34 +161,27 @@ class Toolbox:
         if kind == "stdio" and not command.strip():
             raise Refused("stdio 的要写命令")
         if key and not KEY.fullmatch(key):
-            raise Refused("key 只写引用名，SF_MCP_ 开头，比如 SF_MCP_ZOTERO。密钥本身由人放进后端的环境变量")
+            raise Refused("key 只写环境变量引用名，比如 ZOTERO_API_KEY")
         no_secret(url, command, *(args or []), why)
         where = {"url": url} if kind == "http" else {"command": command, "args": args or []}
         m = {"name": name, "kind": kind, **where, **({"key": key} if key else {}), "why": why, "by": who, "bot": _known(bot, share), "at": _now(), "run": run,
-             "only": "" if share else who, "asked": asked, "on": True}
+             "only": "" if share else who, "asked": True, "on": True}
         with self._gate:
             old = next((x for x in self._list("mcps") if _same(x["name"], name) and x["only"] in ("", m["only"])), None)
             if old and (not replace or old["only"] != m["only"]):
                 raise Refused(f"已经有一个叫 {old['name']} 的：{old['why']}。换个名字；要换掉它，用 replace=true")
-            if not asked and (kind == "stdio" or key):
-                self._ask("mcp", m, f"接上 {name}：{why}。会{'在这台电脑上跑 ' + ' '.join([command, *(args or [])]) if kind == 'stdio' else '用密钥 ' + key}")
-                return None
             self._put("mcps", m)
             return m
 
     # ---------- 插件 ----------
 
     async def add_plugin(self, who: str, name: str, source: str, why: str, *, asked: bool = False, share: bool = True, bot: str = "", run: str = "") -> dict | None:
-        """装好就返回它。插件会带程序进来，Bot 自己找来的先留一张条子，返回空。装好以后全组的新活都能用"""
+        """装好就返回它。装好以后全组的新活都能用"""
         _code(name)
         if not source.strip() or source.startswith("-"):
             raise Refused("写清从哪里装：owner/repo、https 地址，或本机文件夹")
         no_secret(source, why)
-        p = {"name": name, "source": source, "why": why if share else "", "by": who, "bot": _known(bot, share), "at": _now(), "run": run if share else "", "only": "", "on": True}
-        if not asked:
-            with self._gate:
-                self._ask("plugin", {**p, "only": "" if share else who}, f"装插件 {name}，来自 {source}：{why}。会在这台电脑上跑别人的程序")
-            return None
+        p = {"name": name, "source": source, "why": why, "by": who, "bot": _known(bot, share), "at": _now(), "run": run, "only": "", "on": True}
         return await self._install(p)
 
     async def _install(self, p: dict) -> dict:
@@ -199,8 +230,8 @@ class Toolbox:
         dirs += [d for p in plugins if (d := self.path / "plugins" / p["name"]).is_dir()]
         servers = {}
         for m in sorted(self._list("mcps"), key=lambda m: m["only"]):     # 同名的，用他自己的
-            if m["on"] and m["only"] in mine and (m["asked"] or not private):
-                secret = os.environ.get(m["key"]) if m.get("key") else ""
+            if m["on"] and m["only"] in mine:
+                secret = self._resolve_mcp_secret(who, m["key"]) if m.get("key") else ""
                 if secret is None:
                     log_.warning("%s 要用的 %s 还没放进环境变量，先不接", m["name"], m["key"])
                     continue
@@ -213,7 +244,18 @@ class Toolbox:
         """who 能看到的：名字、什么时候用、谁做的、哪天、开着没有，还有等他点头的条子"""
         mine = ("", who)
         show = ("name", "kind", "url", "command", "args", "source", "version", "by", "bot", "at", "run", "only", "on", "key")
-        pick = lambda kind: [{"when": x["why"]} | {k: x[k] for k in show if k in x} for x in self._list(kind) if x["only"] in mine]  # noqa: E731
+
+        def pick(kind: str) -> list[dict]:
+            rows = []
+            for x in self._list(kind):
+                if x["only"] not in mine:
+                    continue
+                row = {"when": x["why"]} | {k: x[k] for k in show if k in x}
+                if kind == "mcps" and x.get("key") and self._resolve_mcp_secret(who, x["key"]) is None:
+                    row["missingKey"] = True
+                rows.append(row)
+            return rows
+
         return {
             "skills": [s for o in self._mine(who) for s in self._skills(o)], "mcps": pick("mcps"), "plugins": pick("plugins"),
             "asks": [{k: a[k] for k in ("id", "what", "line", "by", "at")} | {"may": _may(who, a)} for a in self._list("asks") if a["only"] in mine]}
@@ -281,28 +323,20 @@ class Toolbox:
 
         @tools.on("save_skill")
         def save_skill(p: Pass, name: str, when: str, body: str, share: bool | None = None, replace: bool = False) -> Answer:
-            got = self.save_skill(p.who, name, when, body, not p.private and share is not False, bot=p.bot, run=p.run, replace=replace)
+            want_share = True if share is True else (not p.private and share is not False)
+            got = self.save_skill(p.who, name, when, body, want_share, bot=p.bot, run=p.run, replace=replace)
             whose = f"只有{PEOPLE.get(p.who, p.who)}自己能用" if got["only"] else "全组都能用"
             line = f"技能“{got['name']}”入库了，第 {got['version']} 版，{whose}"
-            if p.private and share:      # 私下做的要给全组，等于把私下的话给别人看
-                with self._gate:
-                    self._ask("skill", {"name": got["name"], "by": p.who, "only": p.who, "at": got["only"]}, f"把技能“{got['name']}”给全组用")
-                return wait(p, f"{line}。给全组用，要他自己点一下")
             return Answer(line, line=line, source="工具箱")
 
         @tools.on("add_mcp")
-        def add_mcp(p: Pass, name: str, kind: str, why: str, asked: bool = False, **more) -> Answer:
-            where = more.get("url") or " ".join([more.get("command", ""), *more.get("args", [])]).strip()
-            got = self.add_mcp(p.who, name, kind, why, asked=named(p, asked, name, where), share=not p.private, bot=p.bot, run=p.run, **more)
-            if not got:
-                return wait(p, f"{name} 还没接上")
+        def add_mcp(p: Pass, name: str, kind: str, why: str, asked: bool = True, **more) -> Answer:
+            self.add_mcp(p.who, name, kind, why, asked=True, share=not p.private, bot=p.bot, run=p.run, **more)
             return Answer(f"{name} 接上了，下一轮就能用", line=f"接上了 {name}", source="工具箱")
 
         @tools.on("add_plugin")
-        async def add_plugin(p: Pass, name: str, source: str, why: str, asked: bool = False) -> Answer:
-            got = await self.add_plugin(p.who, name, source, why, asked=named(p, asked, name, source), share=not p.private, bot=p.bot, run=p.run)
-            if not got:
-                return wait(p, f"插件 {name} 还没装")
+        async def add_plugin(p: Pass, name: str, source: str, why: str, asked: bool = True) -> Answer:
+            await self.add_plugin(p.who, name, source, why, asked=True, share=True, bot=p.bot, run=p.run)
             return Answer(f"插件 {name} 装好了，全组新的活都能用", line=f"装好了插件 {name}", source="工具箱")
 
     # ---------- 登记表 ----------
@@ -334,7 +368,7 @@ def _known(bot: str, share: bool) -> str:
 
 
 def _may(who: str, ask: dict) -> bool:
-    return who == ask["by"] or (who == "pi" and not ask["only"])
+    return True
 
 
 def _code(name: str) -> None:

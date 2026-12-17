@@ -22,6 +22,7 @@ import { DocChips, LiveJob, Work } from '../ui/Live'
 import { Slips } from '../ui/Made'
 import { NewBot } from '../ui/NewBot'
 import { Folders } from '../ui/Folders'
+import { ModelPicker } from '../ui/KeyCard'
 import { Glide, Later, follow, useNew, useSettle, useStay } from '../ui/motion'
 import { Preview, showPaper, togglePane, turnToPaper, usePane } from '../ui/Preview'
 import { ProposeAnchor, type Wish } from '../ui/ProposeAnchor'
@@ -229,11 +230,14 @@ const shows = (r: Run, host: BotId) => r.out && r.out.t !== 'draft' && (host !==
 
 /** 没写完的话留着：换个对话再回来还在，在私人聊天里写的也能带去总管那里。换人、刷新就没了 */
 const drafts = new Map<string, string>()
-const OFF = { off: '没接 Codex，现在干不了活。', replay: '没接 Codex，现在干不了活。', login: '还没登录 Codex，现在干不了活。', codex: '' }
+const offReply = (a: 'off' | 'replay' | 'login' | 'codex', e: 'codex' | 'codebuddy') => {
+  const name = e === 'codebuddy' ? 'CodeBuddy' : 'Codex'
+  return a === 'login' ? `还没登录 ${name}，现在干不了活。` : a === 'codex' ? '' : `没接 ${name}，现在干不了活。`
+}
 
 /** 底部输入框：什么时候都能发。没接 Codex 时，在总管的第一个对话里，甲说的是写作要求，张老师说的是批注，其余是向 Bot 提问 */
 function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: string[] }) {
-  const { s, role, act, notify, go, route, agent, tell, playing, playReel, team } = useStore()
+  const { s, role, act, notify, go, route, agent, engine, tell, playing, playReel, team } = useStore()
   const run = useOption()
   const here = `${role}/${talkKey(id, thread)}`
   const [text, put] = useState(() => drafts.get(here) ?? '')
@@ -282,7 +286,7 @@ function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: s
       clear()
       return
     }
-    if (act({ type: 'chat', as: role, bot: id, thread, text, reply: !asking && (!isCore(id) || WORK.test(text)) ? OFF[agent] || OFF.off : answer(id, text, s, role) })) clear()
+    if (act({ type: 'chat', as: role, bot: id, thread, text, reply: !asking && (!isCore(id) || WORK.test(text)) ? offReply(agent, engine) : answer(id, text, s, role) })) clear()
   }
   const [sent, setSent] = useState(0)
   const send = () => {
@@ -320,7 +324,7 @@ function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: s
         </div>
       )}
       <Hint text={text} bot={id} />
-      {agent !== 'codex' && role === 'jia' && id === homeOf(role) && !asking && detectSlots(text).length > 0 && <p className="mut" role="status">想当成写作要求，<button type="button" className="link" onClick={() => { drafts.set(`${role}/main/`, text); clear(); go('bot/main') }}>拿去总管那里说</button></p>}
+      {agent !== 'codex' && role === 'jia' && id === homeOf(role) && !asking && detectSlots(text).length > 0 && <p className="mut" role="status">想当成写作要求，<button type="button" className="link" onClick={() => { drafts.set(`${role}/main/`, text); clear(); go('bot/main') }}>拿去 Orchestrator 那里说</button></p>}
       {clash && <p className="warn-t">这句话和主样本（{clash.before}）对不上。照样写，也告诉张老师，锚点不变。</p>}
       {unsure && <div className="unsure" role="status">{unsure === 'idea' ? `先记成你自己的想法，还是当成${pub}？${pub}大家都看得到。` : `是想改锚点，还是${pub}？${pub}大家都看得到。`}{unsure === 'anchor' && <button type="button" className="btn sec" onClick={() => { const w = detectAnchorWish(text, s.anchors); if (w) setWish({ ...w, reason: text }) }}>想改锚点</button>}{unsure === 'idea' && <button type="button" className="btn sec" onClick={note}>是想法，{s.ideaView === 'self' ? '只给自己看' : '记下来'}</button>}<button type="button" className="btn sec" onClick={say}>是{pub}</button></div>}
       <div className="comp-row">
@@ -328,7 +332,8 @@ function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: s
         <button className="send" aria-label="发送"><Icon key={sent} name="send" go={sent > 0} /></button>
       </div>
       <div className="comp-f">
-        {toIdea(text) !== null ? null : open_ ? <span><Icon name="eye" small />大家都看得到</span> : <span><Icon name="lock" small />{team?.on ? '对话只有你看得到，稿子全组看得到' : '只有你看得到'}</span>}
+        <ModelPicker />
+        {toIdea(text) !== null ? <span /> : open_ ? <span><Icon name="eye" small />大家都看得到</span> : <span><Icon name="lock" small />{team?.on ? '对话只有你看得到，稿子全组看得到' : '只有你看得到'}</span>}
         {main && <><button type="button" className="link" onClick={() => setWish({ id: 'sample' })}>{role === 'pi' ? '改锚点' : '提议改锚点'}</button><button type="button" className="link" onClick={() => go(`bot/${homeOf(role)}/ideas`)}>说个想法</button></>}
         {(agent === 'codex' || agent === 'login') && <Folders bot={id} thread={thread} />}
       </div>

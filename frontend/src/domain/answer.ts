@@ -39,7 +39,7 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
   }
   const hit = (re: RegExp, ...who: BotId[]) => re.test(text) && (bot === 'main' || who.includes(bot))
   const d = currentDraft(s)
-  if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。${role === 'pi' ? '你想改，在总管这里点“改锚点”，确认之前会先列出哪几步要重算。' : '想改的话，在总管这里点“提议改锚点”，由张老师批准。'}`
+  if (/锚点/.test(text)) return `锚点是张老师定下的四件事：${s.anchors.map((a) => `${a.label}（${a.value}）`).join('、')}。${role === 'pi' ? '你想改，在 Orchestrator 这里点“改锚点”，确认之前会先列出哪几步要重算。' : '想改的话，在 Orchestrator 这里点“提议改锚点”，由张老师批准。'}`
   if (/红线.*(什么|意思|是啥)|什么.*红线/.test(text)) return '红线是三条检查：数字有出处、强结论有检验、读法和变量形式对得上。没过的写在那句旁边，只提醒，不挡着写，也不挡定稿。'
   if (TEAM.test(text)) {
     const list = runs(s)
@@ -59,9 +59,9 @@ export function answer(bot: BotId, text: string, s: AppState, role: Role): strin
   if (hit(/红线|没过|怎么补|问题|通过/, 'check')) {
     if (!d) return '还没有正文可以查。'
     const bad = d.checks.filter((c) => !c.ok)
-    return bad.length ? `${draftName(d.id)}没过「${bad.map((c) => REDLINES[c.id].name).join('、')}」。统计 Bot 在补，补完会写新的一稿。` : `${draftName(d.id)}的三条红线都过了。`
+    return bad.length ? `${draftName(d.id)}没过「${bad.map((c) => REDLINES[c.id].name).join('、')}」。Analyst 在补，补完会写新的一稿。` : `${draftName(d.id)}的三条红线都过了。`
   }
   if (hit(/规范|语气|为什么|怎么写/, 'write')) return d ? `${draftName(d.id)}的规范：${d.decisions.map((x) => `${SNIPPETS[x.snippet].name}（${usedLabel(x)}）`).join('、')}。` : '还没开始写。'
   if (/^(你好|您好|hi|hello|在吗)/i.test(text.trim())) return `你好。可以问我：${CAN[bot]}、怎么分工。`
-  return `${UNKNOWN}现在可以问我：${CAN[bot]}、怎么分工。${bot === 'main' ? '' : '要派活，跟总管说。'}`
+  return `${UNKNOWN}现在可以问我：${CAN[bot]}、怎么分工。${bot === 'main' ? '' : '要派活，跟 Orchestrator 说。'}`
 }

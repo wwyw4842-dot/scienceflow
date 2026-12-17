@@ -3,12 +3,13 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { UNKNOWN, answer, isQuestion } from '../src/domain/answer'
 import { asks, sayIt } from '../src/domain/asks'
-import { BOTS, BOT_IDS, CATEGORIES, FLOWS, RIGHTS, SKILLS, STOPS, skillsOf, usedIn } from '../src/domain/bots'
+import { BOTS, BOT_IDS, CATEGORIES, FLOWS, RIGHTS, SKILLS, STOPS, botOf, setOwnBots, skillsOf, usedIn } from '../src/domain/bots'
 import { SNIPPET_IDS } from '../src/domain/copy'
 import { posts, threads, unreadTotal } from '../src/domain/feed'
+import { mcpsOfBot } from '../src/domain/mcp'
 import { crewOf, fateOf, helpersOf, planOf, runs } from '../src/domain/runs'
 import { STAGES, autoStep, currentDraft, initialState, lacksOf, phaseOf, reduce, stateAt, type Action } from '../src/domain/state'
-import type { AppState, Role } from '../src/domain/types'
+import type { AppState, OwnId, Role } from '../src/domain/types'
 import { JIA_WORDS, detectSlots } from '../src/replay/fakeAi'
 
 const ROLES: Role[] = ['pi', 'jia', 'yi']
@@ -100,19 +101,19 @@ describe('过程追溯', () => {
     }
     expect([...list].sort((a, b) => a.order - b.order)).toEqual(list)
   })
-  it('检查 Bot 的记录和真实检查结果一致', () => {
+  it('Verifier 的记录和真实检查结果一致', () => {
     const bad = runs(stateAt(1)).find((r) => r.id === 'r-c-v1')!
     expect(bad.status).toBe('warn')
     expect(bad.calls.filter((c) => c.bad).map((c) => c.code)).toEqual(['check_claims'])
     expect(runs(stateAt(3)).find((r) => r.id === 'r-c-v2')!.calls.some((c) => c.bad)).toBe(false)
   })
-  it('把关 Bot 送稿子时，三条红线过没过照真实结果写', () => {
+  it('Gate 送稿子时，三条红线过没过照真实结果写', () => {
     const s = stateAt(3)
     const call = runs(s).find((r) => r.id === 'r-g-v2')!.calls.find((c) => c.code === 'check_ready')!
     expect(call.got.match(/过了/g)).toHaveLength(currentDraft(s)!.checks.filter((c) => c.ok).length)
     expect(runs(stateAt(1)).some((r) => r.id === 'r-g-v1')).toBe(false)
   })
-  it('没有录制的原话：写作 Bot 说明没写出来', () => {
+  it('没有录制的原话：Writer 说明没写出来', () => {
     const s = reduce(initialState(), { type: 'say', as: 'jia', text: '写得更有文采', slots: [] })
     expect(runs(s).find((r) => r.id.startsWith('r-rule-'))!.calls.at(-1)).toMatchObject({ bad: true })
   })
@@ -162,14 +163,14 @@ describe('每个 Bot 都是小组长', () => {
     expect(robust(0)).toEqual([false, true, true, true])
     expect(robust(7)).toEqual([false, false, false, false, false])
   })
-  it('两边都看得到协作：统计 Bot 的表被谁用了', () => {
+  it('两边都看得到协作：Analyst 的表被谁用了', () => {
     const s = stateAt(3)
-    expect(fateOf(s, runs(s).find((r) => r.id === 'r-utest')!)).toBe('写作 Bot 在第二稿里用了它的数字')
+    expect(fateOf(s, runs(s).find((r) => r.id === 'r-utest')!)).toBe('Writer 在第二稿里用了它的数字')
     expect(fateOf(stateAt(2), runs(stateAt(2)).find((r) => r.id === 'r-utest')!)).toBeNull()
   })
   it('问它怎么分工，答的是真实记录', () => {
     expect(answer('stat', '你派了几个子 Agent', stateAt(3), 'jia')).toContain('派了 3 个子 Agent')
-    expect(answer('main', '大家怎么分工？', stateAt(1), 'jia')).toContain('检查 Bot 没派过')
+    expect(answer('main', '大家怎么分工？', stateAt(1), 'jia')).toContain('Verifier 没派过')
     expect(answer('gate', '你怎么分工？', stateAt(0), 'jia')).toContain('还没有干过活')
   })
 })
@@ -197,12 +198,70 @@ describe('派活、卡住、验收', () => {
       expect(isQuestion(t), t).toBe(false)
       expect(answer('main', t, initialState(), 'jia').startsWith(UNKNOWN), t).toBe(true)
     }
-    expect(answer('main', '你派了几个子 Agent', stateAt(3), 'jia')).toContain('总管没派过')
+    expect(answer('main', '你派了几个子 Agent', stateAt(3), 'jia')).toContain('Orchestrator 没派过')
+  })
+})
+
+describe('统一 Bot 模块封装', () => {
+  it('setOwnBots 传入 presets 覆盖与自建模块后，botOf 和 mcpsOfBot 动态生效；清空后恢复默认', () => {
+    const ownId = 'b123456' as OwnId
+    try {
+      setOwnBots(
+        [{
+          id: ownId,
+          name: 'ExpHelper',
+          mark: 'E',
+          job: '帮我做实验统计',
+          who: 'yi',
+          at: '2026-12-17T00:00:00Z',
+          modules: ['memory', 'stats', 'tables'],
+          canWriteDraft: false,
+          canSaveTable: true,
+        }],
+        {
+          write: {
+            id: 'write',
+            name: 'LeadWriter',
+            mark: 'L',
+            job: '定制主笔',
+            soul: '# LeadWriter\n定制说明书',
+            modules: ['memory', 'norms', 'checks'],
+            canWriteDraft: true,
+            canSaveTable: true,
+          },
+        },
+      )
+      expect(botOf('write')).toMatchObject({
+        name: 'LeadWriter',
+        mark: 'L',
+        job: '定制主笔',
+        soul: '# LeadWriter\n定制说明书',
+        modules: ['memory', 'norms', 'checks'],
+        canWriteDraft: true,
+        canSaveTable: true,
+        customized: true,
+      })
+      expect(mcpsOfBot('write').map((m) => m.id)).toEqual(['memory', 'norms', 'checks'])
+      expect(botOf(ownId)).toMatchObject({
+        name: 'ExpHelper',
+        mark: 'E',
+        modules: ['memory', 'stats', 'tables'],
+        canWriteDraft: false,
+        canSaveTable: true,
+      })
+      expect(mcpsOfBot(ownId).map((m) => m.id)).toEqual(['memory', 'stats', 'tables'])
+
+      setOwnBots([], {})
+      expect(botOf('write')).toEqual(BOTS.write)
+      expect(mcpsOfBot('write').map((m) => m.id)).toEqual(['memory', 'norms', 'notes', 'tables'])
+    } finally {
+      setOwnBots([], {})
+    }
   })
 })
 
 describe('消息', () => {
-  it('有老师的任务、同学的话、别人的 Bot 和检查 Bot 的建议', () => {
+  it('有老师的任务、同学的话、别人的 Bot 和 Verifier 的建议', () => {
     const t = threads(stateAt(3), 'yi')
     const kinds = t.flatMap((x) => x.posts.filter((p) => p.to === 'yi').map((p) => `${p.from}:${p.kind}`))
     expect(kinds).toEqual(expect.arrayContaining(['pi:task', 'jia:msg', 'write:work', 'check:suggest']))
@@ -227,7 +286,7 @@ describe('消息', () => {
     s = apply(s, [{ type: 'message', as: 'pi', to: 'jia', text: '写得怎么样了？' }])
     expect(unreadTotal(s, 'jia')).toBe(n - t.unread + 1)
   })
-  it.each(stages)('第 %i 步：带问题的消息，问题和总管问的是同一件', (i) => {
+  it.each(stages)('第 %i 步：带问题的消息，问题和 Orchestrator 问的是同一件', (i) => {
     const s = stateAt(i)
     for (const p of posts(s)) if (p.ask) expect(asks(s, p.to as Role).map((a) => a.id)).toContain(p.ask.id)
   })

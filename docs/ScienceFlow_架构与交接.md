@@ -110,7 +110,7 @@ flowchart LR
 | `GET /api/library?as=` | → 自己做的技能、接的 MCP、装的插件：名字、什么时候用、谁做的、哪天、开着没有；还有等人点头的条子 |
 | `POST /api/library/switch?as=` | `{what, name, on, only?}`。开、关一个，`what` 是 `skill`、`mcp`、`plugin`，`only` 照名单里的原样带回来。全组的谁都能开关，别人自己的碰不到 |
 | `POST /api/library/allow?as=` | `{id, yes}`。点那张条子，`yes` 是 `false` 就撤掉 |
-| `GET` `PUT` `DELETE /api/key?as=` | 自己的 API key：看状态、填、删。每人一个，需求第 24 条 |
+| `GET` `PUT` `DELETE /api/key?as=` | 自己的 Agent 引擎（Codex / CodeBuddy）、一键安装、API key 和可选请求地址：看状态、填、切、删。每人一个，需求第 24 条 |
 | `POST /api/login?as=` | 在这台电脑上打开 ChatGPT 的登录页。给自己的 Codex 登录 |
 | `GET` `POST /api/folder?as=` | Bot 在哪几个文件夹里干活，每个对话各记各的，第一个是主的。`how` 是 `ask` 弹出选文件夹的窗口、`drop` 去掉一个；也能直接给 `paths` |
 | `GET` `POST /api/files?as=` | 全组资料：看名单、放一个进去。谁都看得到，写着谁放的 |

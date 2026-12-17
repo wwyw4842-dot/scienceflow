@@ -187,7 +187,7 @@ describe('跟 Bot 说一句就记下', () => {
     }
     const no = apply(initialState(), say('stat'))
     expect(no.ideas).toHaveLength(1)
-    expect(no.messages.at(-1)!.text).toContain('写作 Bot')
+    expect(no.messages.at(-1)!.text).toContain('Writer')
     expect([homeOf('pi'), homeOf('jia'), homeOf('yi')]).toEqual(['gate', 'write', 'stat'])
   })
   it('每个有主人的 Bot，soul.md 都写明私下的话不外传、不评价想法', () => {

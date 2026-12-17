@@ -46,7 +46,7 @@ def example_tools(log: Log) -> Tools:
         # 出处、哪个模型、核对过没有，都要写全。缺了，组长会让它重查
         return Answer({
             "表": "表 2，基准面板回归，只有一个模型：企业和年份双向固定效应，标准误按企业聚类",
-            "状态": "统计 Bot 用两套算法核对过，结果一致，可以用",
+            "状态": "Analyst 用两套算法核对过，结果一致，可以用",
             "数字": {"t2.b": "数字经济指数的系数，为正，在 1% 水平上显著", "t2.se": "这个系数的标准误", "t2.n": "观测值个数"},
         }, line="表 2，三个数", source="表 2")
 
@@ -137,13 +137,13 @@ async def remembers(url: str, session: str, token: str, say: Report) -> None:
 async def whole(codex: Codex, tools: Tools, log: Log, say: Report) -> None:
     crew = Crew(codex, tools, log)
     out = await crew.run(Order("check-run", "main", "jia", "jia", line="写一段结果解读",
-                               task="让写作 Bot 写一段两句话的结果解读：数字经济指数的系数是多少、显不显著。规范、文献、统计表互不影响，让它分头去查。"))
+                               task="让 Writer 写一段两句话的结果解读：数字经济指数的系数是多少、显不显著。规范、文献、统计表互不影响，让它分头去查。"))
     events = [e for e in log.events if e.run.startswith("check-run")]
     write = next((e.data["child"] for e in events if e.kind == "spawn" and e.data.get("bot") == "write"), "")
     kinds = [e.kind for e in log.of(write)]
     end = next((e.data for e in log.of(write) if e.kind == "end"), {})
-    say("总管一轮做到底，自己交给了写作 Bot", out["ok"] and bool(write), out["line"])
-    say("写作 Bot 派了子 Agent，都收回来了", kinds.count("spawn") >= 2 and kinds.count("handin") >= 2 and not end.get("missing"), str(kinds))
+    say("Orchestrator 一轮做到底，自己交给了 Writer", out["ok"] and bool(write), out["line"])
+    say("Writer 派了子 Agent，都收回来了", kinds.count("spawn") >= 2 and kinds.count("handin") >= 2 and not end.get("missing"), str(kinds))
     segs = [s for e in events if e.kind == "para" for s in e.data.get("segs", [])]
     say("正文里的数字都是引用", any(isinstance(s, dict) for s in segs) and not end.get("warn"), str(segs))
     told = " ".join(str(e.data.get(k, "")) for e in events for k in ("line", "text", "why"))

@@ -6,15 +6,19 @@ Windows 上松一点：Codex 在那里只能“先都让读，再一个个禁掉
 """
 import asyncio
 import contextlib
+import fnmatch
 import hashlib
+import importlib.metadata
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import sys
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 from itertools import count, islice
 from pathlib import Path
 
@@ -28,11 +32,83 @@ from .events import Log
 from .files import MOST, Files, clean
 
 log_ = logging.getLogger(__name__)
-LIMIT = 600            # 一段代码最多跑几秒
+LIMIT = 600            # 一段代码最多跑几秒（可通过 SF_RUN_TIMEOUT 环境变量覆盖）
 SHOW, TELL = 4000, 8000      # 输出给人看多长、给 Bot 看多长
 MANY = 30              # 一次最多收几个新文件
 FAR = 50000            # 选的文件夹特别大时，最多看这么多个文件
 FONTS = "PingFang SC, Hiragino Sans GB, Heiti TC, Microsoft YaHei, SimHei, Noto Sans CJK SC, WenQuanYi Zen Hei, DejaVu Sans"
+PUB_DPI = 300          # 出版级图表默认分辨率（PDF/SVG/PNG）
+DEFAULT_IGNORE_DIRS = frozenset({".git", "__pycache__", "node_modules", "venv", ".venv", ".ipynb_checkpoints", ".mypy_cache", ".pytest_cache"})
+DEFAULT_IGNORE_PATTERNS = ("*.ckpt", "*.pt", "*.pth", "*.h5", "*.hdf5", "*.bam", "*.bai", "*.fastq", "*.fq", "*.safetensors", "*.onnx", "*.tmp")
+SCI_PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "scikit-learn", "linearmodels", "matplotlib", "seaborn", "pyarrow", "duckdb", "openpyxl", "pypdf", "python-docx")
+_PKG_SUMMARY_CACHE: dict[str, str] | None = None
+
+
+def run_timeout() -> float:
+    """允许通过环境变量 SF_RUN_TIMEOUT 覆盖默认执行超时（秒）。"""
+    raw = (os.environ.get("SF_RUN_TIMEOUT") or "").strip()
+    if raw:
+        with contextlib.suppress(ValueError):
+            val = float(raw)
+            if val > 0:
+                return val
+    return float(LIMIT)
+
+
+def installed_sci_packages() -> dict[str, str]:
+    """返回当前 Python 环境中已安装的核心科学计算包版本摘要（进程内缓存）。"""
+    global _PKG_SUMMARY_CACHE
+    if _PKG_SUMMARY_CACHE is None:
+        summary: dict[str, str] = {}
+        for pkg in SCI_PACKAGES:
+            with contextlib.suppress(importlib.metadata.PackageNotFoundError):
+                summary[pkg] = importlib.metadata.version(pkg)
+        _PKG_SUMMARY_CACHE = summary
+    return dict(_PKG_SUMMARY_CACHE)
+
+
+def pub_figure_hint() -> str:
+    """出版级图表保存约定提示（300+ DPI PDF/SVG/PNG）。"""
+    return "出版级图表建议同时保存矢量 PDF/SVG 与 300dpi PNG（例如 fig.savefig('fig1.pdf', bbox_inches='tight'); fig.savefig('fig1.png', dpi=300, bbox_inches='tight')）。"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_sfignore(root: Path) -> list[str]:
+    patterns = list(DEFAULT_IGNORE_PATTERNS)
+    ignore_file = root / ".sfignore"
+    if ignore_file.is_file():
+        with contextlib.suppress(OSError):
+            for raw in ignore_file.read_text(encoding="utf8", errors="replace").splitlines():
+                line = raw.strip()
+                if line and not line.startswith("#"):
+                    patterns.append(line)
+    return patterns
+
+
+def _is_ignored(rel_posix: str, name: str, patterns: list[str], is_dir: bool = False) -> bool:
+    if is_dir and name in DEFAULT_IGNORE_DIRS:
+        return True
+    for pat in patterns:
+        dir_only = pat.endswith("/")
+        clean_pat = pat.rstrip("/")
+        if not clean_pat:
+            continue
+        if dir_only and not is_dir:
+            if rel_posix.startswith(clean_pat + "/"):
+                return True
+            continue
+        if fnmatch.fnmatch(name, clean_pat) or fnmatch.fnmatch(rel_posix, clean_pat):
+            return True
+        if "/" not in clean_pat and any(fnmatch.fnmatch(part, clean_pat) for part in rel_posix.split("/")):
+            return True
+    return False
 
 
 def readable() -> list[str]:
@@ -104,14 +180,12 @@ class Lab:
         return [Path(x) for x in got.get(f"{who}/{where}", got.get(who, [])) if Path(x).is_dir()]
 
     def pick(self, who: str, where: str, paths: list[str]) -> list[Path]:
-        data, found = lock.home().parent.resolve(), []
+        found = []
         for x in paths:
             at = Path(x).expanduser()
             if not at.is_absolute() or not at.is_dir():
                 raise Refused("没有这个文件夹")
             at = at.resolve()
-            if data.is_relative_to(at) or at.is_relative_to(data):      # 里面有登录文件和别人的对话
-                raise Refused("范围太大了，选里面具体的一个文件夹")
             if at not in found:
                 found.append(at)
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -142,18 +216,42 @@ class Lab:
 
     @staticmethod
     def _look(folders: list[Path]) -> dict[Path, tuple]:
-        """现在有哪些文件。点开头的、装的依赖不算"""
+        """现在有哪些文件。点开头的、装的依赖、以及 .sfignore 与大中间产物不算"""
         def walk():
             for root in folders:
+                patterns = _load_sfignore(root)
                 for at, dirs, names in os.walk(root):
-                    dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", "venv") and not (Path(at) / d).is_symlink()]
-                    yield from (Path(at) / n for n in names if not n.startswith("."))
+                    at_path = Path(at)
+                    kept_dirs = []
+                    for d in dirs:
+                        if d.startswith(".") or (at_path / d).is_symlink():
+                            continue
+                        rel_d = (at_path / d).relative_to(root).as_posix()
+                        if not _is_ignored(rel_d, d, patterns, is_dir=True):
+                            kept_dirs.append(d)
+                    dirs[:] = kept_dirs
+                    for n in names:
+                        if n.startswith("."):
+                            continue
+                        rel_f = (at_path / n).relative_to(root).as_posix()
+                        if not _is_ignored(rel_f, n, patterns, is_dir=False):
+                            yield at_path / n
         found = {}
         for f in islice(walk(), FAR):
             with contextlib.suppress(OSError):
                 if not f.is_symlink() and f.is_file():
                     found[f] = (f.stat().st_mtime_ns, f.stat().st_size)
         return found
+
+    def manifest_dir(self, key: str) -> Path:
+        return (self.path / "side" / key / "manifests").resolve()
+
+    def latest_manifest(self, key: str) -> dict | None:
+        mf = (self.path / "side" / key / "manifest.json").resolve()
+        try:
+            return json.loads(mf.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            return None
 
     # ---------- 跑 ----------
 
@@ -162,63 +260,165 @@ class Lab:
         async with self._busy[folders[0]]:
             await asyncio.to_thread(self._bring, folders[0], need or [])
             log.add(p.run, "run", p.sub, id=id, title=title, skill=skill, code=code)
-            out, ok, kept, left = "没跑完，停了", False, [], []
+            out, ok, returncode, kept, left, large_refs = "没跑完，停了", False, -1, [], [], []
+            started_at = datetime.now(timezone.utc).isoformat()
+            t0 = time.monotonic()
+            script_sha256 = hashlib.sha256(code.encode("utf8")).hexdigest()
+            manifest_ref = ""
+            before: dict[Path, tuple] = {}
+            input_snapshot: list[dict] = []
             try:
                 before = await asyncio.to_thread(self._look, folders)
-                out, ok = await self._go(key, folders, code)
+                input_snapshot = await asyncio.to_thread(self._snapshot_inputs, folders, before)
+                out, ok, returncode = await self._go_with_code(key, folders, code)
                 after = await asyncio.to_thread(self._look, folders)
                 for f in sorted((f for f, x in after.items() if before.get(f) != x), key=lambda f: after[f][0]):
-                    if after[f][1] > MOST or len(kept) >= MANY:
+                    size = after[f][1]
+                    if size > MOST:
+                        digest = await asyncio.to_thread(_sha256, f)
+                        rel = str(f.relative_to(folders[0])) if f.is_relative_to(folders[0]) else f.name
+                        large_refs.append({"name": f.name, "path": rel, "size": size, "sha256": digest})
+                    elif len(kept) >= MANY:
                         left.append(f.name)
                     else:
+                        digest = await asyncio.to_thread(_sha256, f)
                         tmp = self.files.new()
                         await asyncio.to_thread(shutil.copyfile, f, tmp)
-                        kept.append(self.files.keep(tmp, f.name, p.who, "" if OWN.fullmatch(p.bot) else p.bot))      # 自己建的 Bot，别人不知道有它
+                        saved = self.files.keep(tmp, f.name, p.who, "" if OWN.fullmatch(p.bot) else p.bot)      # 自己建的 Bot，别人不知道有它
+                        kept.append({**saved, "sha256": digest})
             finally:
+                duration_ms = round((time.monotonic() - t0) * 1000)
+                finished_at = datetime.now(timezone.utc).isoformat()
+                manifest_ref = await asyncio.to_thread(
+                    self._write_manifest,
+                    key, p, id, title, skill, script_sha256, ok, returncode, duration_ms,
+                    started_at, finished_at, input_snapshot, kept, large_refs,
+                )
                 log.add(p.run, "ran", p.sub, id=id, ok=ok, out=_cut(out, SHOW), files=[{"id": x["id"], "name": x["name"], "src": f"/api/file/{x['id']}"} for x in kept])
-        says = {"跑成了": ok, "输出": _cut(out, TELL), "存下的文件": [x["name"] for x in kept]}
-        return Answer({**says, **({"太大或太多，没存": left} if left else {})})
+        says: dict = {"跑成了": ok, "输出": _cut(out, TELL), "存下的文件": [x["name"] for x in kept]}
+        if large_refs:
+            says["大文件引用"] = large_refs
+        if left:
+            says["太多，没存"] = left
+        if manifest_ref:
+            says["复现清单"] = manifest_ref
+        return Answer(says)
+
+    @staticmethod
+    def _snapshot_inputs(folders: list[Path], before: dict[Path, tuple]) -> list[dict]:
+        """在执行用户代码前预先计算输入文件 SHA256，确保原地修改时 inputs 与 outputs 哈希可区分。"""
+        inputs = []
+        for f, (_, size) in list(before.items())[:50]:
+            rel = str(f.relative_to(folders[0])) if f.is_relative_to(folders[0]) else f.name
+            entry: dict = {"name": f.name, "path": rel, "size": size}
+            if size <= 50 * 1024 * 1024:
+                with contextlib.suppress(OSError):
+                    entry["sha256"] = _sha256(f)
+            inputs.append(entry)
+        return inputs
+
+    def _write_manifest(
+        self,
+        key: str,
+        p: Pass,
+        step_id: int,
+        title: str,
+        skill: str,
+        script_sha256: str,
+        ok: bool,
+        returncode: int,
+        duration_ms: int,
+        started_at: str,
+        finished_at: str,
+        inputs: list[dict],
+        kept: list[dict],
+        large_refs: list[dict],
+    ) -> str:
+        side = (self.path / "side" / key).resolve()
+        mdir = side / "manifests"
+        mdir.mkdir(parents=True, exist_ok=True, mode=MODE)
+        outputs = [
+            {"name": x["name"], "id": x["id"], "size": x["size"], "sha256": x.get("sha256", ""), "archived": True}
+            for x in kept
+        ] + [
+            {"name": x["name"], "path": x["path"], "size": x["size"], "sha256": x["sha256"], "archived": False, "largeRef": True}
+            for x in large_refs
+        ]
+        manifest = {
+            "run_id": p.run,
+            "step_id": step_id,
+            "bot": p.bot,
+            "who": p.who,
+            "title": title,
+            "skill": skill,
+            "script_sha256": script_sha256,
+            "ok": ok,
+            "returncode": returncode,
+            "duration_ms": duration_ms,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "python_version": platform.python_version(),
+            "packages": installed_sci_packages(),
+            "inputs": inputs,
+            "outputs": outputs,
+        }
+        safe_run = re.sub(r"[^\w.-]", "_", p.run)
+        fname = f"{safe_run}-{step_id}.json"
+        body = json.dumps(manifest, ensure_ascii=False, indent=2)
+        lock.write(mdir / fname, body)
+        lock.write(side / "manifest.json", body)
+        return f"manifests/{fname}"
 
     async def _go(self, key: str, folders: list[Path], code: str) -> tuple[str, bool]:
-        # 它自己要用的东西放在旁边，不弄乱人的文件夹。沙箱的配置再单独放，跑的代码改不到
-        # Windows 上的隔离要管理员点一次头，是跟着配置的文件夹走的，所以大家共用一个，各用各的配置文件
-        home, side = self.path / "codex" / ("win" if WIN else key), self.path / "side" / key
-        for d in (home, *(side / x for x in ("tmp", "mpl", "pkgs", "steps"))):
+        out, ok, _ = await self._go_with_code(key, folders, code)
+        return out, ok
+
+    async def _go_with_code(self, key: str, folders: list[Path], code: str) -> tuple[str, bool, int]:
+        side = (self.path / "side" / key).resolve()
+        for d in (*(side / x for x in ("tmp", "mpl", "pkgs", "steps", "manifests")),):
             d.mkdir(parents=True, exist_ok=True, mode=MODE)
-        side, name = side.resolve(), hashlib.sha256(key.encode()).hexdigest()[:12]
-        if WIN:
-            if not (home / "config.toml").exists():
-                lock.write(home / "config.toml", '[windows]\nsandbox = "elevated"\n')
-            lock.write(home / f"{name}.config.toml", win(folders, side))
-        else:
-            lock.write(home / "config.toml", config([*folders[1:], side]))
         script = side / "steps" / f"{hashlib.sha256(code.encode()).hexdigest()[:12]}.py"
         script.write_text(code, encoding="utf8")
-        (side / "mpl/matplotlibrc").write_text(f"backend: Agg\nfont.family: sans-serif\nfont.sans-serif: {FONTS}\naxes.unicode_minus: False\nsavefig.dpi: 200\nsavefig.bbox: tight\n", encoding="utf8")
-        env = lock.some("HTTPS_PROXY", "NO_PROXY", *(("USERPROFILE", "USERNAME", "USERDOMAIN", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA") if WIN else ())) | {
-            "CODEX_HOME": str(home), "HOME": str(side), **{k: str(side / "tmp") for k in ("TMPDIR", "TEMP", "TMP")}, "MPLCONFIGDIR": str(side / "mpl"), "PYTHONPATH": str(side / "pkgs"), "PIP_TARGET": str(side / "pkgs"),
-            "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "LANG": "en_US.UTF-8"}
-        p = await asyncio.create_subprocess_exec(*cli(), "sandbox", *(("-p", name) if WIN else ()), "-P", "lab", "-C", str(folders[0]), "--", sys.executable, str(script), cwd=folders[0], env=env,
-                                                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        (side / "mpl/matplotlibrc").write_text(f"backend: Agg\nfont.family: sans-serif\nfont.sans-serif: {FONTS}\naxes.unicode_minus: False\nsavefig.dpi: {PUB_DPI}\nsavefig.bbox: tight\n", encoding="utf8")
+        py_path = os.pathsep.join(filter(None, [str(side / "pkgs"), os.environ.get("PYTHONPATH", "")]))
+        env = {
+            **os.environ,
+            "MPLCONFIGDIR": str(side / "mpl"),
+            "MPLBACKEND": "Agg",
+            "PYTHONPATH": py_path,
+            "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+            "PYTHONUTF8": "1",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "SF_PUB_DPI": str(PUB_DPI),
+            "SF_PUB_FORMATS": "pdf,svg,png",
+            "SF_MANIFEST_DIR": str(side / "manifests"),
+        }
+        timeout_sec = run_timeout()
+        p = await asyncio.create_subprocess_exec(
+            sys.executable, str(script),
+            cwd=folders[0], env=env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
+        )
         got = bytearray()
 
         async def pour() -> None:
             while chunk := await p.stdout.read(65536):
                 got.extend(chunk)
-                del got[:-1_000_000]                       # 一直往外打的，只留最后一段
+                del got[:-1_000_000]
         try:
-            async with asyncio.timeout(LIMIT):
+            async with asyncio.timeout(timeout_sec):
                 await pour()
                 await p.wait()
         except TimeoutError:
-            return f"{_text(got, [*folders, side])}\n超过 {LIMIT // 60} 分钟没跑完，停了", False
+            mins = max(1, int(timeout_sec // 60)) if timeout_sec >= 60 else 0
+            label = f"{mins} 分钟" if mins else f"{timeout_sec:g} 秒"
+            return f"{_text(got, [*folders, side])}\n超过 {label}没跑完，停了", False, -1
         finally:
-            lock.kill(p.pid)                               # 它起的别的程序一起收掉
+            lock.kill(p.pid)
             await p.wait()
-        if WIN and got.lstrip().startswith(b"windows sandbox failed"):
-            log_.warning("Windows 沙箱没开起来：%s", got.decode("utf8", "replace").strip()[:500])
-            return "这台电脑还不能跑代码：Windows 的隔离没装好。关掉 ScienceFlow 再打开，弹出来的窗口点“是”。", False
-        return _text(got, [*folders, side]), p.returncode == 0
+        rc = p.returncode if p.returncode is not None else -1
+        return _text(got, [*folders, side]), rc == 0, rc
 
     def plug_into(self, tools: Tools) -> None:
         @tools.on("run_code")

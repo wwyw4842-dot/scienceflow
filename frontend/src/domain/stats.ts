@@ -50,7 +50,8 @@ export const stars = (b: number, se: number) => {
 }
 
 interface Field { label: string; value: string }
-export const ARTIFACTS: Record<ArtifactId, { name: string; title: string; hash: string; by: string; fields: Record<string, Field> }> = {
+export interface ArtifactDef { name: string; title: string; hash: string; by: string; fields: Record<string, Field> }
+export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
   t2: {
     name: '表 2', title: '基准面板回归', hash: '#3b9e', by: '乙，周二 10:15',
     fields: {
@@ -60,7 +61,7 @@ export const ARTIFACTS: Record<ArtifactId, { name: string; title: string; hash: 
     },
   },
   t3: {
-    name: '表 3', title: '倒 U 型检验', hash: '#7c02', by: '总管派的，周三 14:06',
+    name: '表 3', title: '倒 U 型检验', hash: '#7c02', by: 'Orchestrator 派的，周三 14:06',
     fields: {
       b1: { label: '一次项系数', value: f(U_ESTIMATE.b1, 3) },
       se1: { label: '一次项标准误', value: f(U_ESTIMATE.se1, 3) },
@@ -78,13 +79,43 @@ export const ARTIFACTS: Record<ArtifactId, { name: string; title: string; hash: 
   },
 }
 
-export function lookup(ref: NumRef) {
-  const [art, key] = ref.split('.') as [ArtifactId, string]
-  const a = ARTIFACTS[art]
-  const field = a?.fields[key]
-  return field ? { artifact: a, id: art, field } : null
+/** 真实运行期注册的结果表（如 lt*），优先于演示表 t2/t3，防止演示表劫持真实引用 */
+let liveArtifacts: Record<string, ArtifactDef> = {}
+export function setLiveArtifacts(map: Record<string, ArtifactDef>) {
+  const clean: Record<string, ArtifactDef> = {}
+  for (const [id, def] of Object.entries(map ?? {})) {
+    if (!def || typeof def !== 'object' || !def.fields || typeof def.fields !== 'object') continue
+    const fields: Record<string, Field> = {}
+    for (const [k, v] of Object.entries(def.fields)) {
+      if (v && typeof v === 'object' && 'value' in v) fields[k] = { label: String(v.label ?? k), value: String(v.value) }
+    }
+    clean[id] = { name: String(def.name ?? id), title: String(def.title ?? ''), hash: String(def.hash ?? ''), by: String(def.by ?? ''), fields }
+  }
+  liveArtifacts = clean
 }
-export const num = (ref: NumRef) => lookup(ref)?.field.value ?? '缺失'
+
+export const isDemoArtifact = (id: string): id is ArtifactId => Object.prototype.hasOwnProperty.call(ARTIFACTS, id)
+
+export function artifactOf(id: string): { artifact: ArtifactDef; id: string; live: boolean } | null {
+  if (Object.prototype.hasOwnProperty.call(liveArtifacts, id)) {
+    return { artifact: liveArtifacts[id], id, live: true }
+  }
+  if (isDemoArtifact(id)) {
+    return { artifact: ARTIFACTS[id], id, live: false }
+  }
+  return null
+}
+
+export function lookup(ref: NumRef | string) {
+  const parts = String(ref).split('.')
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null
+  const [art, key] = parts
+  const hit = artifactOf(art)
+  if (!hit) return null
+  const field = Object.prototype.hasOwnProperty.call(hit.artifact.fields, key) ? hit.artifact.fields[key] : undefined
+  return field ? { artifact: hit.artifact, id: art as ArtifactId, field, live: hit.live } : null
+}
+export const num = (ref: NumRef | string) => lookup(ref)?.field.value ?? '缺失'
 
 const row = (name: string, b: number, se: number) => ({ name, b: f(b, 3) + stars(b, se), se: `(${f(se, 3)})` })
 export const TABLE2 = [row('dig_index', 0.118, 0.021), row('size', 0.219, 0.032), row('lev', -0.095, 0.044)]

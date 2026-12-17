@@ -83,7 +83,7 @@ export function posts(s: AppState): Post[] {
     if (r.out?.t !== 'checks') continue
     const d = draftOf(s, r.out.id)!
     const bad = d.checks.filter((c) => !c.ok)
-    if (bad.length) out.push({ id: `sg-${d.id}`, order: r.order, from: 'check', to: 'jia', at: r.at, kind: 'suggest', text: `${draftName(d.id)}没过「${bad.map((c) => REDLINES[c.id].name).join('、')}」。你不用等，统计 Bot 去补检验了。`, result: s.drafts.some((x) => x.base === d.id) ? '检验补上了' : undefined })
+    if (bad.length) out.push({ id: `sg-${d.id}`, order: r.order, from: 'check', to: 'jia', at: r.at, kind: 'suggest', text: `${draftName(d.id)}没过「${bad.map((c) => REDLINES[c.id].name).join('、')}」。你不用等，Analyst 去补检验了。`, result: s.drafts.some((x) => x.base === d.id) ? '检验补上了' : undefined })
     else if (d.cause === 'test') out.push({ id: `sg-${d.id}`, order: r.order, from: 'check', to: 'yi', at: r.at, kind: 'suggest', text: `${draftName(d.id)}三条红线都过了。看的时候可以留意：${closeTip()}`, result: s.looked ? '你看过了' : undefined })
   }
   return out.sort((a, b) => a.order - b.order)

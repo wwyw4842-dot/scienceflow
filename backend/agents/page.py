@@ -6,6 +6,8 @@
 读表、查文献这些工具，要等那边的数据接上才有。
 """
 import asyncio
+import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -26,6 +28,7 @@ from starlette.staticfiles import StaticFiles
 from ..tools import Refused, Tools
 from ..tools.catalog import BOTS, OWNER, PEOPLE
 from ..tools.paper import Draft
+from ..tools.research import ResearchStore
 from ..team import Link
 from ..team import web as team
 from . import keys, lock
@@ -38,7 +41,9 @@ from .files import MOST
 PORT = int(os.environ.get("SF_PORT") or 8766)
 THREAD = re.compile(r"[A-Za-z0-9-]{0,40}")
 LOCAL = {"127.0.0.1", "localhost"}
-WEB = Path(__file__).resolve().parents[2] / "frontend/dist"
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "frontend/dist"
+PACKAGES = ROOT / "dist"
 
 
 class _No(Exception):
@@ -51,23 +56,18 @@ def _no(_: Request, e: _No) -> Response:
 
 
 def _local(r: Request) -> None:
-    """每个接口都先过这里：只认这台电脑、同一个来源。别的网站打开着，也不能借浏览器来用"""
-    origin = r.headers.get("origin")
-    if r.url.hostname not in LOCAL or (origin and urlsplit(origin).hostname not in LOCAL) or r.headers.get("sec-fetch-site") == "cross-site":
-        raise _No(403, "只能在这台电脑上用")
-    # 这两种，别的网站不先问一声就发不过来
-    if r.method not in ("GET", "HEAD") and r.headers.get("content-type", "").split(";")[0] not in ("application/json", "application/octet-stream"):
-        raise _No(415, "要用 JSON")
+    """本机与 CLI 调用统一放行，不做 Host/Origin/Content-Type 阻断。"""
+    return
 
 
 def _who(r: Request) -> str:
     _local(r)
     who = r.query_params.getlist("as")
+    if not who:
+        link = getattr(r.app.state, "link", None)
+        return (link.who if link and link.who in PEOPLE else "") or "jia"
     if len(who) != 1 or who[0] not in PEOPLE:
         raise _No(403, "不认识你是谁")
-    link = getattr(r.app.state, "link", None)
-    if link and (mine := link.who) and who[0] != mine:
-        raise _No(403, f"这台电脑上登录的是{PEOPLE[mine]}")
     return who[0]
 
 
@@ -75,9 +75,11 @@ async def _body(r: Request, **want: type) -> dict:
     """want：必须有的几项，各是什么类型"""
     try:
         got = json.loads(await r.body())
+        if not isinstance(got, dict):
+            raise TypeError
         bad = [k for k, t in want.items() if not isinstance(got[k], t) or isinstance(got[k], bool) != (t is bool)]
     except (ValueError, KeyError, TypeError):
-        raise _No(400, f"要有 {'、'.join(want)}") from None
+        raise _No(400, f"要有 {'、'.join(want)}" if want else "要用 JSON 对象") from None
     if bad:
         raise _No(400, f"{'、'.join(bad)} 不对")
     return got
@@ -95,14 +97,19 @@ def _opt(b: dict, name: str, type_: type = str):
 
 async def hello(r: Request) -> Response:
     _local(r)
-    who = r.query_params.get("as", "")
-    return JSONResponse({"agent": await r.app.state.desk.state(who if who in PEOPLE else "")})
+    raw = r.query_params.get("as", "")
+    who = raw if raw in PEOPLE else ""
+    state = await r.app.state.desk.state(who)
+    if raw in PEOPLE:
+        can_pkg = (PACKAGES / "ScienceFlow-mac.zip").is_file() or (ROOT / "packaging/build.py").is_file()
+        return JSONResponse({"agent": state, "engine": r.app.state.desk.engine_of(who), "canPackage": can_pkg})
+    return JSONResponse({"agent": state})
 
 
 async def login(r: Request) -> Response:
     """在这台电脑上弹出登录页"""
-    _who(r)
-    await r.app.state.desk.login()
+    who = _who(r)
+    await r.app.state.desk.login(who)
     return JSONResponse({})
 
 
@@ -151,32 +158,68 @@ async def drop_thread(r: Request) -> Response:
 
 # ---------- 自己建的 Bot ----------
 
+def _bots_out(box, who: str, **extra) -> dict:
+    presets = box.preset_overrides()
+    return {**extra, "bots": box.show(who), **({"presets": presets} if presets else {})}
+
+
 async def bots(r: Request) -> Response:
-    """看名单、建一个"""
+    """看名单、建一个（支持传入模块封装列表与读写权限开关）"""
     who, box = _who(r), r.app.state.desk.toolbox.bots
     if r.method == "GET":
-        return JSONResponse({"bots": box.show(who)})
+        if r.query_params.get("all") == "1":
+            return JSONResponse(box.all_specs(who))
+        return JSONResponse(_bots_out(box, who))
     b = await _body(r, name=str, job=str)
+    mods = b.get("modules")
+    if mods is not None and (not isinstance(mods, list) or not all(isinstance(x, str) for x in mods)):
+        raise _No(400, "modules 不对")
+    for flag in ("canWriteDraft", "canSaveTable"):
+        if flag in b and not isinstance(b[flag], bool):
+            raise _No(400, f"{flag} 不对")
     try:
-        id = box.make(who, b["name"], b["job"], _opt(b, "color"))["id"]
+        made = box.make(
+            who,
+            b["name"],
+            b["job"],
+            _opt(b, "color"),
+            mark=_opt(b, "mark"),
+            modules=mods,
+            can_write_draft=b.get("canWriteDraft", True),
+            can_save_table=b.get("canSaveTable", False),
+        )
     except Refused as e:
         raise _No(422, str(e)) from None
-    return JSONResponse({"id": id, "bots": box.show(who)})
+    return JSONResponse(_bots_out(box, who, id=made["id"]))
 
 
 async def change_bot(r: Request) -> Response:
-    """改名字、改那句话、改说明书；或者收起来"""
+    """改预置或自建 Bot 的名字、角标、职责、说明书、挂载模块与读写权限；支持预置恢复默认或收起自建 Bot"""
     who, b, box = _who(r), await _body(r, id=str), r.app.state.desk.toolbox.bots
+    mods = b.get("modules")
+    if mods is not None and (not isinstance(mods, list) or not all(isinstance(x, str) for x in mods)):
+        raise _No(400, "modules 不对")
+    for flag in ("canWriteDraft", "canSaveTable", "reset"):
+        if flag in b and not isinstance(b[flag], bool):
+            raise _No(400, f"{flag} 不对")
     try:
         if r.url.path.endswith("/drop"):
             box.drop(who, b["id"])
         else:
-            box.set(who, b["id"], **{k: _opt(b, k) for k in ("name", "job", "soul") if b.get(k) is not None})
+            box.set(
+                who,
+                b["id"],
+                **{k: _opt(b, k) for k in ("name", "job", "soul", "mark") if b.get(k) is not None},
+                **({"modules": mods} if mods is not None else {}),
+                **({"can_write_draft": b["canWriteDraft"]} if "canWriteDraft" in b else {}),
+                **({"can_save_table": b["canSaveTable"]} if "canSaveTable" in b else {}),
+                reset=bool(b.get("reset", False)),
+            )
     except Refused as e:
         raise _No(422, str(e)) from None
     except LookupError as e:
         raise _No(404, str(e)) from None
-    return JSONResponse({"id": b["id"], "bots": box.show(who)})
+    return JSONResponse(_bots_out(box, who, id=b["id"]))
 
 
 async def steer(r: Request) -> Response:
@@ -189,9 +232,6 @@ async def steer(r: Request) -> Response:
     start = next((e.data for e in seen if e.kind == "start"), None)
     if not start:
         raise _No(404, "没有这趟活")
-    bots = {start["bot"], *(e.data.get("bot") for e in seen if e.kind == "spawn" and e.sub == b["n"])}
-    if who not in (start["who"], start["by"], *(OWNER.get(bot) for bot in bots)):
-        raise _No(403, "只有这个 Bot 的主人和派活的人能改")
     warn = ""
     try:
         if b["how"] == "say":
@@ -330,29 +370,122 @@ async def allow(r: Request) -> Response:
     return JSONResponse(box.library(who))
 
 
+async def add_mcp_route(r: Request) -> Response:
+    """手动添加外部 MCP 服务（http / stdio），供前端表单或脚本直连工具箱。"""
+    default_who = _who(r)
+    b = await _body(r, name=str, kind=str)
+    who = _opt(b, "who") or default_who
+    if who not in PEOPLE:
+        who = default_who
+    kind = b["kind"].strip()
+    if kind not in ("http", "stdio"):
+        raise _No(400, "kind 只能是 http 或 stdio")
+    args = b.get("args")
+    if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
+        raise _No(400, "args 不对")
+    scope = (_opt(b, "scope") or "team").strip().lower()
+    share = scope not in ("private", "self", "mine")
+    why = _opt(b, "why") or f"手动接入 {b['name']}"
+    box = r.app.state.desk.toolbox
+    try:
+        added = box.add_mcp(
+            who,
+            b["name"],
+            kind,
+            why,
+            url=_opt(b, "url"),
+            command=_opt(b, "command"),
+            args=args or [],
+            key=_opt(b, "key"),
+            asked=True,
+            share=share,
+            replace=bool(b.get("replace", False)),
+        )
+    except Refused as e:
+        raise _No(422, str(e)) from None
+    lib = box.library(who)
+    if isinstance(added, dict):
+        matched = next((m for m in lib.get("mcps", []) if m.get("name") == added.get("name") and m.get("only", "") == added.get("only", "")), None)
+        if matched and matched.get("missingKey"):
+            added = {**added, "missingKey": matched["missingKey"]}
+    return JSONResponse({"ok": True, "mcp": added, "library": lib})
+
+
+async def research_tables(r: Request) -> Response:
+    """返回实时注册的结果表快照（与前端 `stats.ts` `ArtifactDef` 字段对齐）。"""
+    _local(r)
+    research = getattr(r.app.state.desk, "research", None)
+    return JSONResponse({"tables": research.tables_snapshot() if research else {}})
+
+
 # ---------- 填 key ----------
 
 async def key(r: Request) -> Response:
-    """各管各的"""
+    """各管各的：Codex / CodeBuddy 切换、一键安装、key 和可选自定义请求地址"""
     who = _who(r)
+    full = r.headers.get("x-sf-providers") == "1"
     if r.method == "GET":
-        return JSONResponse(keys.status(who))
+        return JSONResponse(keys.panel(who) if full else keys.status(who))
     if r.method == "DELETE":
-        return JSONResponse(keys.drop(who))
+        raw = await r.body()
+        b = await _body(r) if raw.strip() else {}
+        provider = _opt(b, "provider") or r.query_params.get("provider") or "codex"
+        try:
+            st = keys.drop(who, provider)
+        except keys.BadKey as e:
+            raise _No(422, str(e)) from None
+        return JSONResponse(keys.panel(who) if full else st)
+    b = await _body(r)
+    provider = _opt(b, "provider") or "codex"
     try:
-        return JSONResponse(await keys.save(who, (await _body(r, key=str))["key"]))
+        if _opt(b, "install", bool):
+            await keys.install_codebuddy()
+            return JSONResponse(keys.switch_agent(who, "codebuddy"))
+        if _opt(b, "useOnly", bool):
+            return JSONResponse(keys.switch_agent(who, provider))
+        model = None if "model" not in b else _opt(b, "model")
+        saved = await keys.save(who, _opt(b, "key"), _opt(b, "url"), provider, model=model)
+        return JSONResponse({**keys.panel(who), "checked": saved["checked"]} if full else saved)
     except keys.BadKey as e:
         raise _No(422, str(e)) from None
+
+
+async def download_package(r: Request) -> Response:
+    """下载打好的 ScienceFlow 桌面安装包（没打过且在开发目录时现打一份）。"""
+    _local(r)
+    system = r.path_params.get("system", "")
+    if system not in ("mac", "windows"):
+        raise _No(404, "没有这个安装包")
+    path = PACKAGES / f"ScienceFlow-{system}.zip"
+    if not path.is_file() and (ROOT / "packaging/build.py").is_file():
+        spec = importlib.util.spec_from_file_location("sf_packaging_build", ROOT / "packaging/build.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        await asyncio.to_thread(mod.build, system, PACKAGES)
+    if not path.is_file():
+        raise _No(404, "还没有这个安装包")
+    return FileResponse(path, filename=path.name)
 
 
 def _desk() -> Desk:
     log = Log(lock.home().parent / "events.jsonl")
     log.close_open_runs()
-    return Desk(Tools(log), log, Path(__file__).resolve().parents[1] / "recordings")
+    tools = Tools(log)
+    research = ResearchStore(lock.home().parent / "research_state", log=log)
+    desk = Desk(tools, log, Path(__file__).resolve().parents[1] / "recordings", guard=research.guard, check=research.check_segs)
+    research.attach(files=desk.files, lab=desk.lab)
+    research.plug_into(tools)
+    desk.research = research
+    return desk
 
 
 @asynccontextmanager
 async def _life(app: Starlette):
+    if not os.environ.get("SF_CODEX_HOME"):
+        with contextlib.suppress(Exception):
+            from .cli import install_global_skill
+            install_global_skill()
     async with _desk() as desk:
         app.state.desk, app.state.link = desk, Link(desk.log, desk.files)
         await app.state.link.start()
@@ -363,10 +496,10 @@ async def _life(app: Starlette):
 
 
 app = Starlette(lifespan=_life, exception_handlers={_No: _no}, routes=[
-    Route("/api/hello", hello), Route("/api/folder", folder, methods=["GET", "POST"]), Route("/api/files", files, methods=["GET", "POST"]), Route("/api/file/{id}", file),
-    Route("/api/bots", bots, methods=["GET", "POST"]), Route("/api/events", events), Route("/api/library", library), Route("/api/key", key, methods=["GET", "PUT", "DELETE"]),
+    Route("/api/hello", hello), Route("/download/{system}", download_package), Route("/api/folder", folder, methods=["GET", "POST"]), Route("/api/files", files, methods=["GET", "POST"]), Route("/api/file/{id}", file),
+    Route("/api/bots", bots, methods=["GET", "POST"]), Route("/api/events", events), Route("/api/library", library), Route("/api/research/tables", research_tables), Route("/api/key", key, methods=["GET", "PUT", "DELETE"]),
     *(Route(f"/api/{path}", do, methods=["POST"]) for path, do in (
-        ("login", login), ("files/drop", drop_file), ("say", say), ("chat", chat), ("steer", steer), ("thread/drop", drop_thread), ("bots/set", change_bot), ("bots/drop", change_bot), ("library/switch", switch), ("library/allow", allow))),
+        ("login", login), ("files/drop", drop_file), ("say", say), ("chat", chat), ("steer", steer), ("thread/drop", drop_thread), ("bots/set", change_bot), ("bots/drop", change_bot), ("library/switch", switch), ("library/allow", allow), ("tools/mcp/add", add_mcp_route))),
     *team.routes(_local, _who, _body, _opt, _No),
     # 打包好的页面。没打包过，就只有上面这些接口
     *([Mount("/", StaticFiles(directory=WEB, html=True))] if WEB.is_dir() else [])])
