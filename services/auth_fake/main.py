@@ -3,6 +3,7 @@
 只在本机用时，什么密码都行。要给别的电脑用，必须设 SF_FAKE_PASSWORD，三个人共用这一个。
 续期口令只记在内存里，重启后要重新登录。
 """
+import hashlib
 import hmac
 import os
 import secrets
@@ -78,7 +79,10 @@ async def group_info(_: Request):
     return JSONResponse({"group": config.group()}, headers={"Cache-Control": "no-store"})
 
 
-_RESEARCH_IDS: dict[str, str] = {pid: secrets.token_hex(16) for pid in PEOPLE}
+_RESEARCH_IDS: dict[str, str] = {
+    pid: hashlib.sha256(f"scienceflow-auth-fake-research:{pid}".encode("utf8")).hexdigest()[:32]
+    for pid in PEOPLE
+}
 _NAMES: dict[str, str] = {pid: p.name for pid, p in PEOPLE.items()}
 
 

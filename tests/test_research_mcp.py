@@ -612,16 +612,17 @@ class ResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns2.who, "2024001")
 
         # Fix #7: vault 支持数字学号 key 管理
-        with patch.dict(os.environ, {"SF_DATA": str(self.root / "vault_data")}):
+        with patch.dict(os.environ, {"SF_SERVER_DATA": str(self.root / "vault_data")}):
             v_store = vault_main.start()
             vault_main.handle(v_store, "PUT", "pi", "2024001", "sk-" + "z" * 30)
             got_keys = vault_main.handle(v_store, "GET", "pi", "pi", None)["keys"]
             self.assertTrue(any(r["person"] == "2024001" and r["set"] for r in got_keys))
 
-        # Fix #8: 移除项目成员时自动释放未完成任务，剩余成员可认领
+        # Fix #8: 移除项目成员时自动释放未完成任务，剩余成员可认领；含待审核退回与旧孤儿任务恢复
         rdb = self.root / "research_proj.sqlite3"
         roster = [{"id": "pi", "name": "张老师", "role": "pi", "me": True}, {"id": "jia", "name": "甲", "role": "member", "me": False}, {"id": "yi", "name": "乙", "role": "member", "me": False}]
         pi_actor = make_person("pi", *svc_config.PEOPLE["pi"])
+        yi_actor = make_person("yi", *svc_config.PEOPLE["yi"])
         res_c = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "create", "title": "P1", "direction": "", "members": ["pi", "jia", "yi"]}).body)
         pid, rev = res_c["project"]["id"], res_c["project"]["rev"]
         res_a = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "assign", "project": pid, "rev": rev, "title": "T1", "person": "jia"}).body)
@@ -630,19 +631,77 @@ class ResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         t_after, rev = res_e["project"]["tasks"][0], res_e["project"]["rev"]
         self.assertEqual((t_after["person"], t_after["state"]), ("", "待领取"))
         roster_yi = [{"id": "pi", "name": "张老师", "role": "pi", "me": False}, {"id": "yi", "name": "乙", "role": "member", "me": True}]
-        res_claim = json.loads(svc_research.execute(rdb, "g1", make_person("yi", *svc_config.PEOPLE["yi"]), roster_yi, {"op": "claim", "project": pid, "rev": rev, "id": tid}).body)
+        res_claim = json.loads(svc_research.execute(rdb, "g1", yi_actor, roster_yi, {"op": "claim", "project": pid, "rev": rev, "id": tid}).body)
+        rev = res_claim["project"]["rev"]
         self.assertEqual((res_claim["project"]["tasks"][0]["person"], res_claim["project"]["tasks"][0]["state"]), ("yi", "进行中"))
 
-        # Fix #9: auth_fake 支持 /auth/members, /auth/research, /auth/profile (GET/PUT)
+        # 待审核时移除负责人 -> PI 退回变 ("", "需调整") -> 乙可领取、PI 也可直接提交；且旧孤儿任务 (person="jia") PI 直接提交不报 TypeError
+        res_sub = json.loads(svc_research.execute(rdb, "g1", yi_actor, roster_yi, {"op": "submit", "project": pid, "rev": rev, "id": tid}).body)
+        rev = res_sub["project"]["rev"]
+        res_e2 = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "edit", "project": pid, "rev": rev, "title": "P1", "direction": "", "members": ["pi", "jia"]}).body)
+        rev = res_e2["project"]["rev"]
+        res_ret = json.loads(svc_research.execute(rdb, "g1", pi_actor, [{"id": "pi", "name": "张老师", "role": "pi", "me": True}, {"id": "jia", "name": "甲", "role": "member", "me": False}], {"op": "return", "project": pid, "rev": rev, "id": tid, "text": "补数据"}).body)
+        rev = res_ret["project"]["rev"]
+        self.assertEqual((res_ret["project"]["tasks"][0]["person"], res_ret["project"]["tasks"][0]["state"]), ("", "需调整"))
+        roster_jia = [{"id": "pi", "name": "张老师", "role": "pi", "me": False}, {"id": "jia", "name": "甲", "role": "member", "me": True}]
+        res_reclaim = json.loads(svc_research.execute(rdb, "g1", make_person("jia", *svc_config.PEOPLE["jia"]), roster_jia, {"op": "claim", "project": pid, "rev": rev, "id": tid}).body)
+        rev = res_reclaim["project"]["rev"]
+        self.assertEqual((res_reclaim["project"]["tasks"][0]["person"], res_reclaim["project"]["tasks"][0]["state"]), ("jia", "进行中"))
+        # 人为保留 person="yi" 的旧孤儿任务，验证 PI 直接提交不报 tuple 不可调用
+        import sqlite3
+        with sqlite3.connect(rdb) as conn:
+            snap = json.loads(conn.execute("SELECT snapshot FROM projects WHERE id=?", (pid,)).fetchone()[0])
+            snap["tasks"].append({"id": "t_old_orphan", "title": "Old", "anchor": "", "source": "", "person": "yi", "state": "待执行", "history": []})
+            conn.execute("UPDATE projects SET snapshot=? WHERE id=?", (json.dumps(snap, ensure_ascii=False), pid))
+        res_pi_sub = json.loads(svc_research.execute(rdb, "g1", pi_actor, [{"id": "pi", "name": "张老师", "role": "pi", "me": True}, {"id": "jia", "name": "甲", "role": "member", "me": False}], {"op": "submit", "project": pid, "rev": rev, "id": "t_old_orphan"}).body)
+        self.assertEqual(res_pi_sub["project"]["tasks"][-1]["state"], "待审核")
+
+        # Fix #9: auth_fake 支持 /auth/members, /auth/research, /auth/profile (GET/PUT)，重载后 research ID 稳定不丢项目
+        import importlib
         with TestClient(auth_fake_main.app) as aw:
             tok = aw.post("/auth/login", json={"person": "jia", "password": "pw"}).json()["token"]
             hdr = {"authorization": f"Bearer {tok}"}
             self.assertEqual(aw.get("/auth/members", headers=hdr).status_code, 200)
-            self.assertEqual(aw.get("/auth/research", headers=hdr).status_code, 200)
+            r1_ids = [m["id"] for m in aw.get("/auth/research", headers=hdr).json()["members"]]
             self.assertEqual(aw.get("/auth/profile", headers=hdr).status_code, 200)
             pr = aw.put("/auth/profile", headers=hdr, json={"name": "甲同学"})
             self.assertEqual(pr.status_code, 200)
             self.assertEqual(pr.json()["name"], "甲同学")
+        importlib.reload(auth_fake_main)
+        with TestClient(auth_fake_main.app) as aw2:
+            tok2 = aw2.post("/auth/login", json={"person": "jia", "password": "pw"}).json()["token"]
+            r2_ids = [m["id"] for m in aw2.get("/auth/research", headers={"authorization": f"Bearer {tok2}"}).json()["members"]]
+        self.assertEqual(r1_ids, r2_ids)
+
+    async def test_probe_failure_clears_scope_without_cross_run_leak(self):
+        with patch.dict(os.environ, {"SF_CODEX_HOME": str(self.root / "codex")}):
+            d = page._desk()
+            w = self.root / "data_scope"
+            w.mkdir()
+            (w / "good.csv").write_text("x,y\n1,2\n2,4\n3,6\n4,8\n5,10\n", encoding="utf8")
+            (w / "good2.csv").write_text("x,y\n1,3\n2,6\n3,9\n4,12\n5,15\n", encoding="utf8")
+            (w / "bad.json").write_text('{"not": "a list"}', encoding="utf8")
+            d.lab.pick("jia", "stat", [str(w)])
+            r1 = Pass("run1", "stat", "jia", frozenset(d.tools.handlers))
+            r2 = Pass("run2", "stat", "jia", frozenset(d.tools.handlers))
+
+            _, ok = await d.tools.call(r1, "probe_fields", {"data": "good.csv"})
+            self.assertTrue(ok)
+            # 探测错误结构 JSON 失败后，同一 run 不应再用旧 good.csv 算回归
+            _, ok_bad = await d.tools.call(r1, "probe_fields", {"data": "bad.json"})
+            self.assertFalse(ok_bad)
+            reg_after_bad, ok_reg = await d.tools.call(r1, "run_regression", {"y": "y", "x": ["x"]})
+            self.assertTrue(ok_reg)
+            self.assertFalse(json.loads(reg_after_bad)["ok"])
+
+            # 缺文件后，即使另一 run 选了 good2.csv，失败的 run1 也不应串回
+            _, ok_missing = await d.tools.call(r1, "probe_fields", {"data": "missing.csv"})
+            self.assertTrue(ok_missing)
+            _, ok_r2 = await d.tools.call(r2, "probe_fields", {"data": "good2.csv"})
+            self.assertTrue(ok_r2)
+            reg_r1_after_r2, ok_reg2 = await d.tools.call(r1, "run_regression", {"y": "y", "x": ["x"]})
+            self.assertTrue(ok_reg2)
+            self.assertFalse(json.loads(reg_r1_after_r2)["ok"])
 
 
 if __name__ == "__main__":
