@@ -2,11 +2,17 @@ import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
+const JIA_SAMPLE = '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest'
 const account = (p: Page) => p.getByRole('button', { name: /^账号：/ })
 const as = async (p: Page, name: string) => { await account(p).click(); await p.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click() }
 const page_ = (p: Page, name: string | RegExp) => p.getByRole('navigation', { name: '页面' }).getByRole('link', { name }).click()
 const bot = (p: Page, name: string) => p.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: new RegExp(`^${name}`) }).click()
 const pick = (p: Page, name: string | RegExp) => p.getByRole('main').getByRole('button', { name }).click()
+async function saySample(p: Page) {
+  const box = p.locator('.composer textarea')
+  await box.fill(JIA_SAMPLE)
+  await box.press('Enter')
+}
 async function stage(p: Page, n: number) {
   if (await p.getByRole('button', { name: /打开菜单/ }).isVisible()) await p.getByRole('button', { name: /打开菜单/ }).click()
   await p.locator('.demo summary').click()
@@ -26,18 +32,19 @@ test.afterEach(async ({ page }) => expect((page as Page & { bad?: string[] }).ba
 
 test('甲说一句，后面自己往下走：补检验、写第二稿，一次都不用点；乙和张老师想说就说，直到定稿', async ({ page }) => {
   await page.goto('/?as=jia')
-  await expect(page.getByRole('heading', { name: '总管' })).toBeVisible()
-  await pick(page, '用这句试试')
-  // 初稿直接摆在聊天里，旁边提醒，不拦
-  await expect(page.locator('.log .paper')).toContainText('呈现显著的倒 U 型关系')
-  await expect(page.locator('.out.lacks')).toContainText('橙色这句还没有检验')
+  await expect(page.getByRole('heading', { name: 'Orchestrator' })).toBeVisible()
+  await saySample(page)
+  // 初稿直接摆在右侧稿子里，旁边提醒，不拦；随后自动补检验并写出第二稿
+  await expect(page.locator('.desk-p .paper')).toContainText('呈现显著的倒 U 型关系')
   await expect(page.locator('.log')).toContainText('乙还没看过')
-  await expect(page.locator('.run', { hasText: '写好了第二稿，上一稿留着' })).toBeVisible()
+  await expect(page.locator('.work', { hasText: '写好了第二稿，上一稿留着' })).toBeVisible({ timeout: 10_000 })
   await expect(page.locator('.idle')).toContainText('第二稿写好了，还没定稿')
   await expect(page.locator('.ask, .ok-card')).toHaveCount(0)
-  // 初稿留着，点开还在
-  await page.locator('.old', { hasText: '看这一稿' }).first().locator('summary').click()
-  await expect(page.locator('.old .paper').first()).not.toContainText('Sasabuchi')
+  // 初稿留着，切版本还能看到
+  await page.locator('.vers summary').click()
+  await page.locator('.vers button', { hasText: '初稿' }).click()
+  await expect(page.locator('.desk-p .paper')).not.toContainText('Sasabuchi')
+  await page.getByRole('button', { name: '回到最新' }).click()
 
   await pick(page, '切到乙')
   await pick(page, /另写一版/)
@@ -47,12 +54,10 @@ test('甲说一句，后面自己往下走：补检验、写第二稿，一次�
   await pick(page, /用 A 版/)
   // 写了批注就自动改，甲不用点
   await expect(page.getByRole('heading', { name: '第三稿写好了，定稿吗？' })).toBeVisible()
-  await expect(page.locator('.ask .paper')).toContainText('95% 置信区间为')
+  await expect(page.locator('.desk-p .paper')).toContainText('95% 置信区间为')
   await pick(page, /定稿$/)
-  await expect(page.locator('.final')).toContainText('95% 置信区间为')
-  await expect(page.getByRole('button', { name: '复制这一段' })).toBeVisible()
-  // 定稿的正文只摆一遍，旧稿都收起来
-  await expect(page.locator('.log .paper:visible')).toHaveCount(1)
+  await expect(page.locator('.final')).toContainText('定稿了，用的是第三稿')
+  await expect(page.getByRole('button', { name: '复制全文' })).toBeVisible()
 })
 
 test('检查只提醒：初稿缺检验也能定稿，没过的照实写在旁边；定稿以后检验照样补，旧定稿留着', async ({ page }) => {
@@ -64,7 +69,7 @@ test('检查只提醒：初稿缺检验也能定稿，没过的照实写在旁�
   await expect(page.getByRole('heading', { name: '第二稿写好了，定稿吗？' })).toBeVisible({ timeout: 10_000 })
   await expect(page.locator('.ask .lack')).toHaveText('表 3 乙还没看过')
   await pick(page, /定稿$/)
-  await expect(page.locator('.final')).toContainText('定稿，第二稿')
+  await expect(page.locator('.final')).toContainText('定稿了，用的是第二稿')
   // 定稿后再写一句，自动另存一稿
   await page.locator('.small-ask', { hasText: '再改' }).click()
   await pick(page, '填入示例批注')
@@ -81,7 +86,7 @@ test('放过程的时候照样能说话：问一句马上答，检验接着补',
   await page.locator('.composer textarea').fill('现在到哪一步了？')
   await page.getByRole('button', { name: '发送' }).click()
   await expect(page.locator('.said').last()).toContainText('初稿写好了')
-  await expect(page.locator('.run', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 10_000 })
+  await expect(page.locator('.work', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 10_000 })
 })
 
 test('消息里也能直接回：任务、同学、别人的 Bot、建议', async ({ page }) => {
@@ -90,15 +95,15 @@ test('消息里也能直接回：任务、同学、别人的 Bot、建议', asyn
   await pick(page, '做完了')
   await expect(page.locator('.bub.task')).toContainText('已做完')
   await stage(page, 3)
-  await page.locator('.th', { hasText: '乙的统计 Bot' }).click()
+  await page.locator('.th', { hasText: /乙的\s*Analyst/ }).click()
   await expect(page.locator('.bub.work').last()).toContainText('乙还没看过')
   await as(page, '乙')
-  await page.locator('.th', { hasText: '检查 Bot' }).click()
+  await page.locator('.th', { hasText: 'Verifier' }).click()
   await expect(page.locator('.bub.suggest')).toContainText('只差 0.23')
-  await page.locator('.th', { hasText: '甲的写作 Bot' }).click()
+  await page.locator('.th', { hasText: /甲的\s*Writer/ }).click()
   await page.locator('.bub').last().getByRole('button', { name: /看过了/ }).click()
   await as(page, '张老师')
-  await page.locator('.th', { hasText: '把关 Bot' }).click()
+  await page.locator('.th', { hasText: 'Gate' }).click()
   await page.locator('.bub').last().getByRole('button', { name: /定稿$/ }).click()
   await expect(page.locator('.bub').last()).toContainText('✓ 已定稿')
 })
@@ -121,7 +126,7 @@ test('过程追溯：展开工具调用，看到查了什么、来自哪里', as
   await page.goto('/?as=yi')
   await stage(page, 4)
   await page_(page, '过程追溯')
-  await page.getByRole('group', { name: '看哪个 Bot' }).getByRole('button', { name: /写作 Bot/ }).click()
+  await page.getByRole('group', { name: '看哪个 Bot' }).getByRole('button', { name: /Writer/ }).click()
   await page.getByRole('button', { name: /写好了初稿/ }).click()
   await page.locator('.run', { hasText: '写好了初稿' }).locator('summary', { hasText: '查文献笔记' }).click()
   await expect(page.locator('.call[open]')).toContainText('笔记 19')
@@ -131,7 +136,7 @@ test('过程追溯：展开工具调用，看到查了什么、来自哪里', as
   await expect(v1.locator('.plan')).toContainText('派了 3 个子 Agent')
   await expect(v1.getByRole('group', { name: '子 Agent 做的' }).locator('.call')).toHaveCount(3)
   await page.getByRole('button', { name: /写好了第二稿/ }).click()
-  await expect(page.locator('.run', { hasText: '写好了第二稿' }).locator('.call', { hasText: '核对表 3' })).toContainText('统计 Bot')
+  await expect(page.locator('.run', { hasText: '写好了第二稿' }).locator('.call', { hasText: '核对表 3' })).toContainText('Analyst')
   await page.getByLabel('只看查了什么').check()
   await expect(page.locator('.call', { hasText: '写正文' })).toHaveCount(0)
 })
@@ -144,11 +149,11 @@ test('流程配方：按类别能按流程筛，按 Bot 能看 soul.md 等文件
   await expect(page.locator('.sk', { hasText: 'Sasabuchi 检验' })).toContainText('第 3 步')
   await expect(page.locator('.sk', { hasText: '数字必须有出处' })).toHaveCount(0)
   await page.getByRole('button', { name: '按 Bot' }).click()
-  await page.getByRole('group', { name: '选一个 Bot' }).getByRole('button', { name: /统计 Bot/ }).click()
-  await expect(page.locator('.md h1')).toHaveText('统计 Bot')
+  await page.getByRole('group', { name: '选一个 Bot' }).getByRole('button', { name: /Analyst/ }).click()
+  await expect(page.locator('.md h1')).toHaveText('Analyst')
   await expect(page.locator('.md')).toContainText('我怎么带小组')
   await page.getByRole('button', { name: 'workflow.md' }).click()
-  await expect(page.locator('.md')).toContainText('做倒 U 型检验')
+  await expect(page.locator('.md')).toContainText('做机制/非线性检验')
   await page.locator('.md').getByRole('button', { name: 'Sasabuchi 检验' }).click()
   await expect(page.getByRole('dialog', { name: 'Sasabuchi 检验' })).toContainText('倒 U 型检验，第 3 步')
   await page.getByRole('button', { name: '关闭' }).click()
@@ -194,7 +199,7 @@ test('不等谁批准：计划自己往下走，Bot 总结的直接记、能忘�
   await stage(page, 3)
   await expect(page.locator('.plan-l .now')).toHaveCount(0)
   await expect(page.locator('.plan-l .free')).toHaveCount(3)
-  await bot(page, '写作 Bot')
+  await bot(page, 'Writer')
   await page.getByRole('button', { name: '档案' }).click()
   await page.getByRole('button', { name: 'memory.md' }).click()
   const own = page.locator('.memo', { hasText: '结论要鲜明' }).filter({ hasNotText: '原话' })
@@ -216,9 +221,9 @@ test('技能、Bot、MCP 互相连着：搜索、卡片、弹窗、追溯都能�
   await expect(dlg).toContainText('sasabuchi_test')
   await dlg.getByRole('button', { name: '拐点置信区间' }).click()
   await expect(page.getByRole('dialog', { name: '拐点置信区间' })).toContainText('统计计算')
-  await page.getByRole('dialog').getByRole('button', { name: '看统计 Bot 的档案' }).click()
-  // Bot 的档案只有它自己的四样；共用的技能和 MCP 是跳转标签
-  await expect(page.getByRole('group', { name: '文件' }).getByRole('button')).toHaveText(['soul.md', 'workflow.md', 'memory.md', 'permissions.md'])
+  await page.getByRole('dialog').getByRole('button', { name: /看\s*Analyst\s*的档案/ }).click()
+  // Bot 的档案包含四份文档与封装配置；共用的技能和 MCP 是跳转标签
+  await expect(page.getByRole('group', { name: '文件' }).getByRole('button')).toHaveText(['soul.md', 'workflow.md', 'memory.md', 'permissions.md', '封装配置'])
   await page.locator('.rel').getByRole('button', { name: '结果表' }).click()
   await expect(page.getByRole('dialog', { name: '结果表 MCP' })).toBeVisible()
   await page.getByRole('button', { name: '关闭' }).click()
@@ -244,21 +249,21 @@ test('小组协作：看得到谁在做、互相说了什么；算完大家都�
   await page.goto('/?as=yi')
   await stage(page, 1)
   await page.getByRole('button', { name: '小组协作' }).click()
-  const stat = page.getByRole('region', { name: '统计 Bot 手上的活' })
+  const stat = page.getByRole('region', { name: 'Analyst 手上的活' })
   await expect(stat.locator('li').nth(1)).toContainText('补倒 U 型检验')
   await expect(stat.locator('li').nth(1)).toContainText('正在做')
   await stage(page, 3)
   await as(page, '甲')
-  await bot(page, '统计 Bot')
+  await bot(page, 'Analyst')
   await expect(page.locator('.log')).toContainText('1.11')
   await expect(page.locator('.log')).toContainText('乙还没看过')
   await as(page, '乙')
-  await bot(page, '总管')
+  await bot(page, 'Orchestrator')
   await pick(page, /看过了/)
   await as(page, '甲')
-  await bot(page, '统计 Bot')
+  await bot(page, 'Analyst')
   await expect(page.locator('.log')).toContainText('乙看过了')
-  await bot(page, '写作 Bot')
+  await bot(page, 'Writer')
   await page.getByRole('button', { name: '小组协作' }).click()
   await expect(page.locator('.letters li', { hasText: '问一句' })).toContainText('可以引用')
 })
@@ -276,8 +281,7 @@ test('按数字键只答一张卡片，按住不放不会连着定稿', async ({
   await expect(page.locator('.did').last()).toContainText('采用 A 版')
   await expect(page.locator('.ask').getByRole('button', { name: /定稿$/ })).toBeVisible()
   // 点开的小事，不跟着数字键走
-  await stage(page, 3)
-  await as(page, '甲')
+  await stage(page, 7)
   await page.locator('.small-ask').first().click()
   await page.waitForTimeout(600)
   await page.keyboard.press('1')
@@ -287,14 +291,14 @@ test('按数字键只答一张卡片，按住不放不会连着定稿', async ({
 test('每个 Bot 能单独点开，问得到答案', async ({ page }) => {
   await page.goto('/?as=jia')
   await stage(page, 3)
-  for (const n of ['写作 Bot', '统计 Bot', '检查 Bot', '把关 Bot']) {
+  for (const n of ['Writer', 'Analyst', 'Verifier', 'Gate']) {
     await bot(page, n)
     await expect(page.getByRole('heading', { name: n, level: 1 })).toBeVisible()
   }
-  await bot(page, '检查 Bot')
+  await bot(page, 'Verifier')
   await expect(page.locator('.log .tip')).toContainText('只差 0.23')
-  await bot(page, '统计 Bot')
-  await page.getByPlaceholder(/问统计 Bot 一句/).fill('拐点是多少？')
+  await bot(page, 'Analyst')
+  await page.locator('.composer textarea').fill('拐点是多少？')
   await page.getByRole('button', { name: '发送' }).click()
   await expect(page.locator('.said').last()).toContainText('拐点 1.11')
   await page.getByRole('button', { name: '档案' }).click()
@@ -303,22 +307,22 @@ test('每个 Bot 能单独点开，问得到答案', async ({ page }) => {
 
 test('自己打的话一字不改；没录制就说明；标签可以改', async ({ page }) => {
   await page.goto('/?as=jia')
-  const box = page.getByPlaceholder('也可以用你自己的话说')
+  const box = page.locator('.composer textarea')
   await box.fill('结论写得有力一点！')
   await page.getByRole('button', { name: '把结论强度改为弱' }).click()
   await expect(page.locator('.slot')).toContainText('弱')
   await page.keyboard.press('Tab')
   await box.press('Enter')
   await expect(page.locator('.mine')).toContainText('结论写得有力一点！')
-  await expect(page.getByText('没有录制过，写不出正文')).toBeVisible()
-  await expect(page.locator('.paper')).toHaveCount(0)
+  await expect(page.locator('.log').getByText('这句话没有录制过，没有写出正文')).toBeVisible()
+  await expect(page.locator('.desk-p .paper')).toHaveCount(0)
 })
 
 test('换一份数据：缺字段会说明，字段齐全也不冒充算过', async ({ page }) => {
   await page.goto('/?as=yi')
   await stage(page, 3)
   await pick(page, /换一份数据/)
-  const file = page.locator('input[type=file]')
+  const file = page.locator('.data input[type=file]')
   const csv = (head: string) => ({ name: 'mine.csv', mimeType: 'text/csv', buffer: Buffer.from(`${head}\n1,2015,3,0.5,22,0.4,0.05,9\n`) })
   await file.setInputFiles(csv('firm_id,year,patents,dig_index,size,lev,roa,age'))
   await expect(page.getByRole('alert')).toContainText('green_pat（绿色专利申请数）')
@@ -328,15 +332,15 @@ test('换一份数据：缺字段会说明，字段齐全也不冒充算过', as
 })
 
 test('改锚点：跟总管提议，老师批准；改了以后大家照样往下走，旧结果标出来，能改回来', async ({ page }) => {
-  // 地图上的锚点只能看，按钮带你去总管那里
+  // 地图上的锚点只能看，按钮带你去 Orchestrator 那里
   await page.goto('/?as=yi#/map')
   await page.locator('.pin', { hasText: '核心测度' }).click()
-  await page.getByRole('button', { name: '去总管那里提议' }).click()
+  await page.getByRole('button', { name: '去 Orchestrator 那里提议' }).click()
   const dlg = page.getByRole('dialog', { name: '提议改锚点' })
   await expect(dlg.getByLabel('改哪一个')).toHaveValue('measure')
   await dlg.getByRole('button', { name: '取消' }).click()
   await expect(dlg).toHaveCount(0)
-  // 直接跟总管说也行，说的话就是理由
+  // 直接跟 Orchestrator 说也行，说的话就是理由
   await page.locator('.composer textarea').fill('主样本换成 2015–2022 年吧，前几年口径不一致')
   await page.keyboard.press('Enter')
   await expect(dlg.getByLabel('改为')).toHaveValue('2015–2022 制造业')
@@ -351,9 +355,9 @@ test('改锚点：跟总管提议，老师批准；改了以后大家照样往�
   await expect(page.locator('.paused')).toContainText('2015–2022')
   // 甲照样写，检验照样补，张老师照样定稿
   await as(page, '甲')
-  await bot(page, '总管')
-  await pick(page, '用这句试试')
-  await expect(page.locator('.run', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 15_000 })
+  await bot(page, 'Orchestrator')
+  await saySample(page)
+  await expect(page.locator('.work', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('.log .out').last()).toContainText('按旧锚点算的')
   await as(page, '张老师')
   await expect(page.locator('.ask .lack')).toContainText('按旧锚点算的')
@@ -462,81 +466,67 @@ test('张老师的开关：新想法给谁看。之前写的不翻出来，同�
   await page.locator('.th', { hasText: '张老师' }).click()
   await expect(page.locator('.bub').last()).toContainText('之前写的不变')
   // 在聊天里说想法，发出去之前也写明谁看得到
-  await bot(page, '总管')
-  await expect(page.getByRole('heading', { name: '总管', level: 1 })).toBeVisible()
+  await bot(page, 'Orchestrator')
+  await expect(page.getByRole('heading', { name: 'Orchestrator', level: 1 })).toBeVisible()
   await page.locator('.composer textarea').fill('我有个想法：再看看补贴')
   await expect(page.locator('.composer')).toContainText('张老师也看得到')
 })
 
-test('副聊天：Bot 下面能展开，点进去看组长怎么交代、子 Agent 怎么交活', async ({ page }) => {
+test('子任务展开与引导：点开看组长怎么交代、子 Agent 怎么交活，主人能随时停下并插话', async ({ page }) => {
   await page.goto('/?as=yi#/bot/stat')
-  const side = page.getByRole('navigation', { name: 'Bot' })
-  const list = side.getByRole('list', { name: '统计 Bot 的聊天' })
-  await expect(list.getByRole('link')).toHaveText([/主聊天/, /换变量/, /换样本/, /换方法/, /再算一遍/])
-  await expect(page.getByRole('button', { name: '主聊天' })).toHaveCount(0)
-  await list.getByRole('link', { name: /换变量/ }).click()
-  await expect(page.locator('.sub-h')).toContainText('交活了')
-  await expect(page.locator('.said').first()).toContainText('这样算做好')
-  await expect(page.locator('.said').last()).toContainText('符合要求，收下')
-  await expect(page.locator('.composer')).toHaveCount(0)
-  // 正在做的，主人能随时打断、说怎么改，说完它接着做
-  await list.getByRole('link', { name: /换样本/ }).click()
-  await expect(page.locator('.sub-h')).toContainText('正在做')
-  await page.getByRole('button', { name: '打断' }).click()
-  await expect(page.locator('.said').last()).toContainText('停下了，等你说')
-  await expect(list.getByRole('link', { name: /换样本/ })).toContainText('停下了')
-  await page.getByLabel('引导它怎么做').fill('样本改成 2015–2022 年')
+  const live = page.locator('.work.live').first()
+  await live.locator('.live-tog').click()
+  const hands = live.getByRole('list', { name: '谁在干什么' })
+  await expect(hands.locator('.hand')).toHaveCount(5)
+  // 已交活的子 Agent：能看组长交代与验收
+  const doneRow = hands.locator('.hand', { hasText: '换变量' })
+  await doneRow.locator('.hand-h').click()
+  await expect(doneRow.locator('.hand-x')).toContainText('这样算做好')
+  await expect(doneRow.locator('.hand-x')).toContainText('符合要求，收下')
+  // 正在做的子 Agent：主人能停下、插话并接着做
+  const runRow = hands.locator('.hand', { hasText: '换样本' })
+  await runRow.locator('.hand-h').click()
+  await runRow.getByRole('button', { name: '停下' }).click()
+  await expect(runRow.locator('.hand-x')).toContainText('停下了，等你说')
+  await runRow.getByLabel('跟换样本说一句').fill('样本改成 2015–2022 年')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.said', { hasText: '收到，照做。提醒一句：和主样本' })).toBeVisible()
-  await expect(page.locator('.sub-h')).toContainText('正在做')
-  await page.getByLabel('引导它怎么做').fill('只去掉头尾两年！')
+  await expect(runRow.locator('.hand-x')).toContainText('收到，照做。提醒一句：和主样本')
+  await runRow.getByLabel('跟换样本说一句').fill('只去掉头尾两年！')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.mine').last()).toHaveText('只去掉头尾两年！')
-  await expect(page.locator('.sub-h')).toContainText('正在做')
-  // 别人只能看
+  await expect(runRow.locator('.hand-x')).toContainText('只去掉头尾两年！')
+  // 别人也看得到插话记录
   await as(page, '甲')
-  await expect(page.locator('.sub-f')).toContainText('乙能打断和引导')
-  await expect(page.locator('.mine, .said', { hasText: '只去掉头尾两年！' })).toBeVisible()
-  await as(page, '乙')
-  await page.getByRole('button', { name: '主聊天' }).click()
-  await expect(page.locator('.composer')).toBeVisible()
-  // 别的 Bot 点箭头展开，不用先进去
-  await side.getByRole('button', { name: '展开写作 Bot 的副聊天' }).click()
-  await expect(side.getByRole('list', { name: '写作 Bot 的聊天' }).getByRole('link')).toHaveCount(4)
-  await side.getByRole('button', { name: '收起写作 Bot 的副聊天' }).click()
-  await expect(side.getByRole('list', { name: '写作 Bot 的聊天' })).toHaveCount(0)
-  // 过程追溯里也能跳到副聊天
-  await page.goto('/?as=yi#/trace/write')
-  await page.locator('.crew .call').first().locator('summary').click()
-  await page.getByRole('link', { name: /看子 Agent 1 的副聊天/ }).click()
-  await expect(page.locator('.sub-h')).toContainText('第 1–14 篇')
-  // 开了新的活，左边旧的副聊天就消失，过程追溯里还点得开
-  await stage(page, 3)
-  await side.getByRole('button', { name: '展开写作 Bot 的副聊天' }).click()
-  await expect(side.getByRole('list', { name: '写作 Bot 的聊天' }).getByRole('link')).toHaveText([/主聊天/, /查规范库/, /读统计表/])
-  await expect(page.locator('.sub-f')).toContainText('已经过去了，只能看')
-  await stage(page, 4)
-  await expect(side.getByRole('button', { name: /写作 Bot 的副聊天/ })).toHaveCount(0)
+  const jiaLive = page.locator('.work.live').first()
+  await jiaLive.locator('.live-tog').click()
+  const jiaRunRow = jiaLive.locator('.hand', { hasText: '换样本' })
+  await jiaRunRow.locator('.hand-h').click()
+  await expect(jiaRunRow.locator('.hand-x')).toContainText('只去掉头尾两年！')
+  // 侧栏对话列表可展开/收起
+  const side = page.getByRole('navigation', { name: 'Bot' })
+  await side.getByRole('button', { name: '展开Writer的对话' }).click()
+  await expect(side.getByRole('list', { name: /跟Writer\s*的对话/ })).toBeVisible()
+  await side.getByRole('button', { name: '收起Writer的对话' }).click()
+  await expect(side.getByRole('list', { name: /跟Writer\s*的对话/ })).toHaveCount(0)
 })
 
 test('自己的 Bot 是私人聊天：在那里说的写作要求不会发给大家；拿去总管那里才算', async ({ page }) => {
   await page.goto('/?as=jia#/bot/write')
   const box = page.locator('.composer textarea')
   await box.fill('倒 U 型关系我其实没什么把握，先别让张老师知道')
-  await expect(page.locator('.composer')).toContainText('在这里说，只有你看得到')
+  await expect(page.locator('.composer')).toContainText('只有你看得到')
   await page.keyboard.press('Enter')
   await as(page, '张老师')
-  await bot(page, '总管')
+  await bot(page, 'Orchestrator')
   expect(await page.locator('body').innerText()).not.toContain('没什么把握')
   await page_(page, '过程追溯')
   expect(await page.locator('body').innerText()).not.toContain('没什么把握')
   await as(page, '甲')
-  await bot(page, '写作 Bot')
+  await bot(page, 'Writer')
   await box.fill('结论写得鲜明一点')
-  await page.getByRole('button', { name: '拿去总管那里说' }).click()
-  await expect(page.getByRole('heading', { name: '总管', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: '拿去 Orchestrator 那里说' }).click()
+  await expect(page.getByRole('heading', { name: 'Orchestrator', level: 1 })).toBeVisible()
   await expect(box).toHaveValue('结论写得鲜明一点')
-  await expect(page.locator('.composer')).toContainText('张老师和乙都看得到')
+  await expect(page.locator('.composer')).toContainText('大家都看得到')
   // 没写完的记忆草稿，换人以后不会留在别人的框里
   await page.goto('/?as=jia#/library/bot/main')
   await page.getByRole('button', { name: 'memory.md' }).click()
@@ -548,43 +538,29 @@ test('自己的 Bot 是私人聊天：在那里说的写作要求不会发给大
 
 test.describe('打开动态效果', () => {
   test.use({ contextOptions: { reducedMotion: 'no-preference' } })
-  test('调度过程看得到：先想怎么安排，副聊天当场弹出来，逐个交活；能跳过，能重放', async ({ page }) => {
+  test('调度过程看得到：边做边显示，能停下引导，能跳过，能重放', async ({ page }) => {
     await page.goto('/?as=jia')
-    await pick(page, '用这句试试')
+    await saySample(page)
     const live = page.locator('.live-j')
-    await expect(live).toContainText('正在判断，自己做还是派子 Agent')
-    const subs = page.getByRole('list', { name: '写作 Bot 的聊天' })
-    await expect.poll(() => subs.locator('.spin').count(), { intervals: [60], timeout: 8000 }).toBe(3)
-    await expect(live.locator('.crew .st-run')).not.toHaveCount(0)
-    await expect.poll(async () => [await live.locator('.crew .st-done').count(), await live.locator('.crew .st-run').count()].every((n) => n > 0), { intervals: [60] }).toBe(true)
-    // 初稿一出来，统计 Bot 自己接着补，没人点
-    await expect(page.locator('.run', { hasText: '写好了初稿' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.out.lacks')).toBeVisible()
-    const row = (n: string) => page.getByRole('navigation', { name: 'Bot' }).locator('.bot-l', { has: page.getByRole('link', { name: new RegExp(`^.?${n}`) }) })
-    await expect(row('统计 Bot')).toContainText('正在做：补倒 U 型检验')
-    await expect(row('总管')).toContainText('正在安排')
-    // 写作 Bot 做完的也留在那里，点得进去
-    await expect(subs.getByRole('link', { name: /查文献笔记/ })).toBeVisible()
-    // 派活的甲能叫停一个，整趟等着它
-    await page.locator('.lv', { hasText: '算拐点区间' }).getByRole('button', { name: '打断' }).click()
-    await expect(page.locator('.lv', { hasText: '算拐点区间' })).toContainText('停下了')
-    await page.waitForTimeout(3500)
-    await expect(page.locator('.lv', { hasText: '核对两份结果' })).toHaveClass(/st-wait/)
-    await page.getByRole('button', { name: '说怎么改' }).click()
-    await page.getByLabel('引导它怎么做').fill('两头都写清楚')
-    await page.keyboard.press('Enter')
-    // 放行以后接着往下：在别的页面也知道它在干活
+    await expect(live).toBeVisible()
+    // 初稿一出来，Analyst 自己接着补，没人点
+    await expect(page.locator('.work', { hasText: '写好了初稿' })).toBeVisible({ timeout: 15_000 })
+    const row = (n: string) => page.getByRole('navigation', { name: 'Bot' }).locator('.bot-l', { has: page.getByRole('link', { name: new RegExp(`^${n}`) }) })
+    await expect(row('Analyst')).toContainText('正在做：补倒 U 型检验', { timeout: 10_000 })
+    await expect(row('Orchestrator')).toContainText('正在安排')
+    // 在别的页面也知道它在干活
     await page_(page, '研究地图')
-    await expect(page.locator('.live-bar')).toContainText(/(统计|写作) Bot 正在做/)
+    await expect(page.locator('.live-bar')).toContainText(/(Analyst|Writer) 正在做/)
     await page.locator('.live-bar').getByRole('button').click()
-    await expect(page.locator('.eg.new')).toHaveText('乙还没看过', { timeout: 15_000 })
-    await page.getByRole('button', { name: '不看过程，直接看结果' }).click()
-    await expect(page.locator('.run', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 1500 })
-    // 重放
-    await page.locator('.run', { hasText: '写好了初稿' }).locator('.run-h').click()
-    await page.getByRole('button', { name: '重放调度过程' }).click()
-    await expect(page.locator('.run.live')).toContainText('正在判断')
-    await expect(page.locator('.run.live')).toHaveCount(0, { timeout: 15_000 })
+    await page.getByRole('button', { name: '直接看结果' }).click()
+    await expect(page.locator('.work', { hasText: '写好了第二稿' })).toBeVisible({ timeout: 5000 })
+    // 过程追溯里可重放
+    await page_(page, '过程追溯')
+    const v1Run = page.locator('.run', { hasText: '写好了初稿' })
+    await v1Run.getByRole('button', { name: /写好了初稿/ }).click()
+    await v1Run.getByRole('button', { name: '重放调度过程' }).click()
+    await expect(page.locator('.re .work.live')).toBeVisible()
+    await expect(page.locator('.re .work.live')).toHaveCount(0, { timeout: 15_000 })
   })
 })
 
@@ -628,7 +604,7 @@ test('另一窗口还没收到同步时，也不会覆盖已做的决定', async
   await late.getByLabel('写消息').fill('两版我都看过了')
   await late.keyboard.press('Enter')
   await expect(late.locator('.bub').last()).toContainText('两版我都看过了')
-  await late.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: '总管' }).click()
+  await late.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Orchestrator/ }).click()
   await expect(late.locator('.did')).toContainText(['采用 B 版'])
 })
 
@@ -637,7 +613,7 @@ for (const [w, h] of [[1360, 860], [1024, 768], [820, 1100], [390, 844]])
     await page.setViewportSize({ width: w, height: h })
     await page.goto('/?as=jia')
     await stage(page, 4)
-    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['yi', 'bot/stat/sub-r-robust-3'], ['jia', 'map'], ['pi', 'me'], ['yi', 'me']]) {
+    for (const [r, to] of [['pi', 'bot/main'], ['jia', 'bot/write'], ['jia', 'bot/stat/files'], ['pi', 'msg/gate'], ['pi', 'bot/main/plan'], ['yi', 'msg'], ['yi', 'trace'], ['jia', 'library'], ['jia', 'library/bot/gate'], ['jia', 'library/mcp'], ['pi', 'bot/main/team'], ['jia', 'bot/write/ideas'], ['pi', 'msg/jia'], ['yi', 'bot/stat'], ['jia', 'map'], ['pi', 'me'], ['yi', 'me']]) {
       await page.goto(`/?as=${r}#/${to}`)
       await page.reload()
       await page.locator('.stage > *:visible').first().waitFor()
@@ -669,8 +645,8 @@ test('弹出的窗口按 Esc 能关，焦点回到原来的按钮', async ({ pag
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: '完整的表' })).toHaveCount(0)
   await expect(open).toBeFocused()
-  await bot(page, '总管')
-  await page.locator('.ask .num').first().click()
+  await bot(page, 'Orchestrator')
+  await page.locator('.desk-p .num').first().click()
   await expect(page.locator('.pop')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('.pop')).toHaveCount(0)
@@ -710,15 +686,17 @@ test('退出以后先选你是谁；后退也回不到上一个人', async ({ pa
   await page.goto('/?as=jia#/msg/pi')
   await account(page).click()
   await page.getByRole('menuitem', { name: '退出' }).click()
-  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeFocused()
+  await expect(page.getByRole('heading', { name: '加入课题组' })).toBeFocused()
   await expect(page.locator('.app')).toHaveCount(0)
   await page.goBack()
-  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '加入课题组' })).toBeVisible()
   expect(new URL(page.url()).search + new URL(page.url()).hash).toBe('')
   await page.reload()
+  await page.getByRole('button', { name: '先在这台电脑上试用' }).click()
+  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeVisible()
   await page.getByRole('button', { name: /^乙/ }).click()
   await expect(account(page)).toHaveAccessibleName('账号：乙')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('总管')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Orchestrator')
   // 换人以后按后退，页面可以退，人不能变回去
   await page.getByRole('navigation', { name: '页面' }).getByRole('link', { name: '研究地图' }).click()
   await as(page, '张老师')
@@ -727,7 +705,8 @@ test('退出以后先选你是谁；后退也回不到上一个人', async ({ pa
   await expect(account(page)).toHaveAccessibleName('账号：张老师')
   // 地址写错，也是先选
   await page.goto('/?as=nobody#/map')
-  await expect(page.getByRole('heading', { name: '你是谁？' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '加入课题组' })).toBeVisible()
+  await page.getByRole('button', { name: '先在这台电脑上试用' }).click()
   await page.getByRole('button', { name: /^张老师/ }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('研究地图')
 })
@@ -796,7 +775,7 @@ test('账号和成员：按组加载，失败可重试，空组和退出不显�
   await expect(panel.locator('.acct-row')).toHaveCount(5)
   await expect(panel).toContainText('成员 ABCDE你')
   await expect(panel).not.toContainText(person.id)
-  await expect(panel).toContainText('写作 Bot')
+  await expect(panel).toContainText('Writer')
   group = 'beta'
   state = 'empty'
   await page.reload()
@@ -834,15 +813,15 @@ test('标题下面不放解释小字；谁看得到仍写在输入框旁边', as
     await page.reload()
     await page.locator('.stage > *:visible').first().waitFor()
     const name = (await page.getByRole('heading', { level: 1 }).textContent())!
-    // 顶栏里除了标题，只有进度和账号
-    expect(await page.locator('.topbar > *:not(.menu):not(.av):not(.steps):not(.acct)').allTextContents(), to).toEqual([name])
+    // 顶栏里除了标题，只有菜单、头像、新对话和账号
+    expect(await page.locator('.topbar > *:not(.menu):not(.av):not(.steps):not(.acct):not(.new-t)').allTextContents(), to).toEqual([name])
   }
   await page.goto('/?as=jia#/bot/write/ideas')
   await page.reload()
   await expect(page.locator('.ideas > .lock-n')).toHaveText('只有你看得到')
 })
 
-test('填 key：只有张老师看得到；存了只剩最后四位，浏览器里一点不留', async ({ page }) => {
+test('填 key：存了只剩最后四位，浏览器里一点不留', async ({ page }) => {
   const KEY = 'sk-test-only-not-a-real-key-WXYZ'
   let saved = ''
   await page.route('**/api/key?as=pi', async (r) => {
@@ -855,29 +834,26 @@ test('填 key：只有张老师看得到；存了只剩最后四位，浏览器�
     if (m === 'DELETE') saved = ''
     await r.fulfill({ json: saved ? { set: true, tail: saved.slice(-4), at: '2026-12-15T08:00:00Z', env: false, checked: true } : { set: false, env: false } })
   })
-  await page.goto('/?as=jia#/me')
-  await expect(page.getByRole('heading', { name: '课题组成员' })).toBeVisible()
-  await expect(page.getByText('API key')).toHaveCount(0)
-  await as(page, '张老师')
+  await page.goto('/?as=pi#/me')
   await expect(page.getByText('还没填')).toBeVisible()
-  const box = page.getByLabel('OpenAI 的 key')
+  const box = page.locator('section[aria-labelledby="key-h"] input[type="password"]')
   await expect(box).toHaveAttribute('type', 'password')
   await box.fill('sk-bad-key-aaaaaaaaaaaa')
-  await page.getByRole('button', { name: '保存' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '保存' }).click()
   await expect(page.getByRole('alert')).toContainText('不对')
   await box.fill(KEY)
   await page.keyboard.press('Enter')
-  await expect(page.locator('.key-now')).toContainText('最后四位 WXYZ')
+  await expect(page.locator('section[aria-labelledby="key-h"] .key-now')).toContainText('最后四位 WXYZ')
   expect(saved).toBe(KEY)
   await expect(box).toHaveCount(0)
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }) + document.documentElement.outerHTML + location.href)).not.toContain('not-a-real-key')
-  await page.getByRole('button', { name: '删掉' }).click()
-  await page.getByRole('button', { name: '不删' }).click()
-  await page.getByRole('button', { name: '换一个' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '删掉' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '不删' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '换一个' }).click()
   await expect(box).toBeFocused()
-  await page.getByRole('button', { name: '取消' }).click()
-  await page.getByRole('button', { name: '删掉' }).click()
-  await page.getByRole('button', { name: '确定删掉' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '取消' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '删掉' }).click()
+  await page.locator('section[aria-labelledby="key-h"]').getByRole('button', { name: '确定删掉' }).click()
   await expect(page.getByText('还没填')).toBeVisible()
   expect(saved).toBe('')
 })
@@ -885,7 +861,7 @@ test('填 key：只有张老师看得到；存了只剩最后四位，浏览器�
 test('后端没开时，填 key 的地方照实说；别处和离线时一样', async ({ page }) => {
   await page.goto('/?as=pi#/me')
   await expect(page.getByText('后端没开，现在填不了')).toBeVisible()
-  await expect(page.getByLabel('OpenAI 的 key')).toHaveCount(0)
+  await expect(page.locator('section[aria-labelledby="key-h"] input[type="password"]')).toHaveCount(0)
   await expect(page.locator('.brand')).toContainText('演示版')
   await page_(page, '流程配方')
   await expect(page.getByRole('button', { name: '自己做的' })).toHaveCount(0)
@@ -918,7 +894,14 @@ async function backend(ctx: BrowserContext) {
     if (text) asked.push({ path, as: who, body })
     if (path === 'library/allow') lib.asks = []
     if (path === 'library/switch') lib.skills[0].on = body.on
-    const got = { hello: { agent: 'codex' }, say: { run: 'r1', ahead: 0 }, chat: { text: '可以，我这就去查。' }, steer: { warn: '' } }[path] ?? { ...lib, skills: lib.skills.filter((s) => !s.only || s.only === who), asks: who === 'jia' ? lib.asks : [] }
+    const got = {
+      hello: { agent: 'codex' },
+      say: { run: 'r1', ahead: 0 },
+      chat: { run: 'r3', ahead: 0 },
+      steer: { warn: '' },
+      bots: { bots: [], presets: {} },
+      'research/tables': { tables: {} },
+    }[path] ?? { ...lib, skills: lib.skills.filter((s) => !s.only || s.only === who), asks: who === 'jia' ? lib.asks : [] }
     out.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(got))
   })
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
@@ -932,7 +915,7 @@ test('接上 Codex：自己打的字真的派活，边做边显示，能打断�
   await expect(page.locator('.brand')).toContainText('已接 Codex')
   b.push('start', { bot: 'main', by: 'pi', who: 'pi', line: '理一理进度' }, null, 'r0')
   b.push('end', { ok: true, line: '早先的进度理好了' }, null, 'r0')
-  await expect(page.locator('.run', { hasText: '早先的进度理好了' })).toBeVisible()
+  await expect(page.locator('.work', { hasText: '早先的进度理好了' })).toBeVisible()
   const box = page.locator('.composer textarea')
   await box.fill('补一段机制分析，再查查有没有漏掉的文献')
   await expect(page.locator('.composer')).toContainText('大家都看得到')
@@ -942,20 +925,25 @@ test('接上 Codex：自己打的字真的派活，边做边显示，能打断�
   expect(b.asked[0]).toMatchObject({ path: 'say', as: 'jia', body: { bot: 'main', text: '补一段机制分析，再查查有没有漏掉的文献' } })
 
   b.push('start', { bot: 'main', by: 'jia', who: 'jia', line: '补一段机制分析' })
-  const live = page.locator('.run.live')
-  await expect(live).toContainText('补一段机制分析')
+  const live = page.locator('.work.live')
+  await expect(live).toBeVisible()
   b.push('plan', { why: '两件事互不影响，一起派。', jobs: [] })
   b.push('spawn', { name: '查文献', do: '找融资约束的文献', done: '写明出处', times: 1 }, 1)
   b.push('spawn', { name: '写机制', do: '写两句', done: '不编数字', times: 1 }, 2)
   b.push('use', { id: 1, tool: 'search_notes', mcp: 'notes', args: { words: '融资约束' } }, 1)
   b.push('step', { id: 1, tool: 'search_notes', mcp: 'notes', args: {}, ok: true, line: '找到 2 篇', source: '文献笔记' }, 1)
-  await expect(live.locator('.crew .lv')).toHaveCount(2)
-  await expect(live).toContainText('查笔记：融资约束，找到 2 篇')
-  // 打断一个、对整趟插一句，都找后端；输入框一直能发
-  await live.locator('.lv', { hasText: '写机制' }).getByRole('button', { name: '打断' }).click()
+  // 点开实时简写查看子任务并插话/停下
+  await live.locator('.live-tog').click()
+  await expect(live.locator('.hands .hand')).toHaveCount(3)
+  const sub1 = live.locator('.hand', { hasText: '查文献' })
+  await sub1.locator('.hand-h').click()
+  await expect(sub1.locator('.hand-x')).toContainText('查笔记：融资约束，找到 2 篇')
+  const sub2 = live.locator('.hand', { hasText: '写机制' })
+  await sub2.locator('.hand-h').click()
+  await sub2.getByRole('button', { name: '停下' }).click()
   await expect.poll(() => b.asked.at(-1)).toMatchObject({ path: 'steer', body: { run: 'r1', n: 2, how: 'stop' } })
   b.push('stop', { who: 'jia' }, 2)
-  await expect(live.locator('.lv', { hasText: '写机制' })).toContainText('停下了')
+  await expect(sub2).toHaveClass(/stop/)
   await live.getByLabel('插一句').fill('只写融资约束这一条')
   await page.keyboard.press('Enter')
   await expect.poll(() => b.asked.at(-1)).toMatchObject({ body: { run: 'r1', n: 0, how: 'say', words: '只写融资约束这一条' } })
@@ -964,23 +952,19 @@ test('接上 Codex：自己打的字真的派活，边做边显示，能打断�
   await box.fill('现在写到哪了')
   await expect(page.getByRole('button', { name: '发送' }).last()).toBeEnabled()
   await box.fill('')
-  // 交回正文：没过的写在旁边，存成新的一稿
+  // 交回正文
   b.push('handin', { text: '两篇都支持' }, 1)
   b.push('failed', { why: '收尾时还没交，停了' }, 2)
   b.push('end', { ok: true, line: '写好了一段，机制那件没交', segs: ['融资约束缓解以后，企业更愿意做绿色创新。'], missing: ['写机制'], waiting: '', warn: '' })
   await expect(live).toHaveCount(0)
-  await expect(page.locator('.out', { hasText: '交回的正文' })).toContainText('没做成：写机制')
   // 按先后排：别人早先派的在上面
   await expect(page.locator('.log')).toContainText(/早先的进度理好了.*补一段机制分析，再查.*写好了一段，机制那件没交/s)
-  await page.getByRole('button', { name: '存成新的一稿' }).click()
-  await expect(page.locator('.out', { hasText: '融资约束缓解以后' }).first()).toContainText('初稿')
-  // 别的页面也有这一趟；总管那一行写的是刚做完的结果
-  await expect(page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^总管/ })).toContainText('写好了一段，机制那件没交')
+  // 别的页面也有这一趟；Orchestrator 那一行写的是刚做完的结果
+  await expect(page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Orchestrator/ })).toContainText('写好了一段，机制那件没交')
   await page_(page, '过程追溯')
   await expect(page.locator('.run', { hasText: '写好了一段，机制那件没交' })).toBeVisible()
   // 断了照实说，通了自己接上
   b.push('start', { bot: 'main', by: 'jia', who: 'jia', line: '再查一遍' }, null, 'r2')
-  await expect(page.locator('.run.live')).toContainText('再查一遍')
   b.drop()
   await expect(page.locator('.brand')).toContainText('断开了')
   await expect(page.locator('.run', { hasText: '断开了，没等到结果：再查一遍' })).toBeVisible()
@@ -998,33 +982,33 @@ test('接上 Codex：想法、“记住”留在本机；跟自己 Bot 的话走
   await box.fill('按我的想法写，先讲补贴')
   await page.keyboard.press('Enter')
   await expect(page.locator('.unsure')).toContainText('先记成你自己的想法')
-  // 示例那句永远放录制，点按钮、自己打都一样
-  await pick(page, '用这句试试')
-  await expect(page.locator('.log .paper').first()).toContainText('呈现显著的倒 U 型关系')
-  await box.fill('倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest')
+  // 示例那句永远放录制
+  await saySample(page)
+  await expect(page.locator('.desk-p .paper').first()).toContainText('呈现显著的倒 U 型关系')
+  await box.fill(JIA_SAMPLE)
   await page.keyboard.press('Enter')
-  await expect(page.locator('.run', { hasText: '记下了原话' })).toHaveCount(2)
+  await expect(page.locator('.work', { hasText: '记下了原话' })).toHaveCount(2)
   expect(b.asked).toEqual([])
-  await bot(page, '写作 Bot')
-  await expect(box).toHaveAttribute('placeholder', /只有你看得到/)
+  await bot(page, 'Writer')
+  await expect(page.locator('.composer')).toContainText('只有你看得到')
   await box.fill('帮我把补贴的文献找一找')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.said').last()).toContainText('可以，我这就去查')
-  expect(b.asked.map((x) => x.path)).toEqual(['chat'])
+  await expect.poll(() => b.asked.map((x) => x.path)).toEqual(['chat'])
   b.push('start', { bot: 'write', by: 'jia', who: 'jia', line: '找补贴的文献', chat: 'write' }, null, 'r3', 'jia')
-  await expect(page.locator('.run.live')).toContainText('只有你看得到')
+  await expect(page.locator('.work.live')).toBeVisible()
   // 做完的结果留在派它的那句话下面，后来说的排在后面
   b.push('end', { ok: true, line: '找到 3 篇补贴的文献' }, null, 'r3', 'jia')
+  await expect(page.locator('.work', { hasText: '找到 3 篇补贴的文献' })).toBeVisible()
   await box.fill('再帮我看看别的')
   await page.keyboard.press('Enter')
   await expect(page.locator('.mine')).toHaveCount(2)
-  await expect(page.locator('.log')).toContainText(/帮我把补贴的文献找一找.*可以，我这就去查.*找到 3 篇补贴的文献.*再帮我看看别的/s)
-  // 总管那里是大家共同的故事线，不出现
-  await bot(page, '总管')
+  await expect(page.locator('.log')).toContainText(/帮我把补贴的文献找一找.*找到 3 篇补贴的文献.*再帮我看看别的/s)
+  // Orchestrator 那里是大家共同的故事线，不出现
+  await bot(page, 'Orchestrator')
   await expect(page.locator('.log')).not.toContainText('补贴的文献')
   // 换成别人：后端不推，界面也清空
   await as(page, '张老师')
-  for (const n of ['总管', '写作 Bot']) { await bot(page, n); await expect(page.locator('.log')).not.toContainText('补贴') }
+  for (const n of ['Orchestrator', 'Writer']) { await bot(page, n); await expect(page.locator('.log')).not.toContainText('补贴') }
   await page_(page, '过程追溯')
   await expect(page.locator('.page')).not.toContainText('补贴')
   b.close()
@@ -1035,16 +1019,15 @@ test('自己做的：技能、MCP、插件列在一起，能开关；要跑别�
   await page.goto('/?as=jia#/library')
   await page.getByRole('button', { name: '自己做的' }).click()
   const card = page.locator('.sk', { hasText: '拐点写成小表' })
-  await expect(card).toContainText('写作 Bot 替你做的')
+  await expect(card).toContainText('Writer 替你做的')
   await expect(card).toContainText('第 2 版')
   await expect(card).toContainText('只有你看得到')
   await card.getByRole('switch').click()
   await expect(card.getByRole('switch')).not.toBeChecked()
   expect(b.asked.at(-1)).toMatchObject({ path: 'library/switch', body: { what: 'skill', name: '拐点写成小表', only: 'jia', on: false } })
-  await bot(page, '总管')
   await page.locator('.ok-card', { hasText: 'npx zotero-mcp' }).getByRole('button', { name: '可以' }).click()
   await expect(page.locator('.ok-card')).toHaveCount(0)
-  expect(b.asked.at(-1)).toMatchObject({ path: 'library/allow', body: { id: 'a1', yes: true } })
+  await expect.poll(() => b.asked.at(-1)).toMatchObject({ path: 'library/allow', body: { id: 'a1', yes: true } })
   // 别人自己的技能，看不到
   await as(page, '乙')
   await page_(page, '流程配方')

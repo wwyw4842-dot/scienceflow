@@ -441,15 +441,28 @@ class ResearchMcpTests(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(r_add.status_code, 200)
             self.assertTrue(r_add.json()["mcp"].get("missingKey"))
-            # 写入一张实时表后 GET /api/research/tables 返回 ArtifactDef 结构
-            asyncio.run(page.app.state.desk.tools.call(
-                Pass("r-tab", "stat", "yi", frozenset({"save_table"})),
+            # 写入一张实时表后 GET /api/research/tables 返回 ArtifactDef 结构（含私有表过滤）
+            tab_out, ok_tab = asyncio.run(page.app.state.desk.tools.call(
+                Pass("r-tab", "stat", "yi", frozenset({"save_table"}), private=False),
                 "save_table",
                 {"result": json.dumps({"b1": "0.42", "n": "100"}), "title": "实时测试表"},
             ))
-            rt = web.get("/api/research/tables").json()
-            self.assertIn("lt1", rt["tables"])
-            self.assertEqual(rt["tables"]["lt1"]["fields"]["b1"]["value"], "0.42")
+            self.assertTrue(ok_tab)
+            tid_pub = json.loads(tab_out)["id"]
+            self.assertTrue(tid_pub.startswith("ltyi"))
+            tab_priv, ok_priv = asyncio.run(page.app.state.desk.tools.call(
+                Pass("r-tab2", "stat", "jia", frozenset({"save_table"}), private=True),
+                "save_table",
+                {"result": json.dumps({"b1": "0.99"}), "title": "甲私有表"},
+            ))
+            self.assertTrue(ok_priv)
+            tid_priv = json.loads(tab_priv)["id"]
+            rt_yi = web.get("/api/research/tables?as=yi").json()
+            self.assertIn(tid_pub, rt_yi["tables"])
+            self.assertEqual(rt_yi["tables"][tid_pub]["fields"]["b1"]["value"], "0.42")
+            self.assertNotIn(tid_priv, rt_yi["tables"])
+            rt_jia = web.get("/api/research/tables?as=jia").json()
+            self.assertIn(tid_priv, rt_jia["tables"])
         import importlib.util
         spec = importlib.util.spec_from_file_location("sf_packaging_build", page.ROOT / "packaging/build.py")
         self.assertIsNotNone(spec)
@@ -531,6 +544,105 @@ class ResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(ok for _, ok in results))
         self.assertEqual(len(store._tables()), 11)  # 1 正U型表 + 10 并发表
         self.assertEqual(len(store._mem()["items"]), 10)
+
+    async def test_whole_repo_polish_9_fixes(self):
+        from backend.agents import desk as sf_desk
+        from backend.agents import files as sf_files
+        from backend.agents import lock
+        from backend.team import link as sf_link
+        from backend.team import research as team_research
+        from services.common import config as svc_config
+        from services.common.identity import person as make_person
+        from services.files import research as svc_research
+        from services.vault import main as vault_main
+        from services.auth_fake import main as auth_fake_main
+
+        # Fix #1 & #3: 跨机 table 同步 + 失败 probe 清除旧数据缓存 + ask_person 如实表述
+        log_a, log_b = Log(), Log()
+        tools_a = Tools(log_a)
+        store_a = ResearchStore(self.root / "rs_a", log=log_a)
+        store_b = ResearchStore(self.root / "rs_b", log=log_b)
+        store_a.plug_into(tools_a)
+        link_b = sf_link.Link(log_b, sf_files.Files(log_b, self.root / "fb"), self.root / "team_b.json", on_table=store_b.import_table)
+        link_b.note = {"person": {"id": "yi"}, "machine": "m2", "refresh": "r", "pushed": 0, "pulled": 0, "from": 0}
+
+        p_a = Pass("r1", "stat", "jia", frozenset(tools_a.handlers.keys()), private=False)
+        csv_ok = self.root / "ok.csv"
+        csv_ok.write_text("y,x\n1,2\n2,3\n3,4\n4,5\n5,6\n", encoding="utf8")
+        _, ok = await tools_a.call(p_a, "probe_fields", {"data": str(csv_ok)})
+        self.assertTrue(ok)
+        # 失败 probe 必须清掉旧缓存，随后 run_regression 不得静默跑旧文件
+        bad_p, ok = await tools_a.call(p_a, "probe_fields", {"data": "does_not_exist_xyz.csv"})
+        self.assertTrue(ok)
+        self.assertFalse(json.loads(bad_p)["found"])
+        reg_stale, ok = await tools_a.call(p_a, "run_regression", {"y": "y", "x": ["x"]})
+        self.assertTrue(ok)
+        self.assertFalse(json.loads(reg_stale)["ok"])
+
+        tab_out, ok = await tools_a.call(p_a, "save_table", {"result": json.dumps({"b": "0.5"}), "title": "跨机表"})
+        self.assertTrue(ok)
+        entry = json.loads(tab_out)
+        # 模拟 Link._take 接收远端 table 事件并合并至 store_b
+        link_b._take({"seq": 1, "id": "ev1", "who": "jia", "kind": "event", "at": entry["at"],
+                      "data": {"run": "tables", "kind": "table", "at": entry["at"], "from": "m1", "data": {"table": entry}}})
+        self.assertIn(entry["id"], store_b.tables_snapshot("yi"))
+
+        ask_out, ok = await tools_a.call(p_a, "ask_person", {"who": "pi", "does": "确认", "affects": "正文", "undo": "可撤回"})
+        self.assertTrue(ok)
+        self.assertIn("本地状态", log_a.events[-1].data["line"])
+
+        # Fix #4: 纯 OAuth 选模型时 _whose 保留 owner 槽位
+        (lock.home() / "auth.json").write_text('{"tokens": {}}', encoding="utf8")
+        await keys.save("jia", "", "", "codex", model="gpt-5.4")
+        d = sf_desk.Desk(Tools(Log()), Log(), self.root / "rec", mode="replay")
+        self.assertEqual(d._whose("jia"), "jia")
+
+        # Fix #5: team/research.py 支持无 key 本地 URL
+        with patch.dict(os.environ, {"SF_AGENT": "codex"}):
+            with patch.object(keys, "_probe", return_value=(True, ["local-m"])):
+                await keys.save("yi", "", "http://127.0.0.1:11434/v1", "codex", model="local-m")
+            self.assertTrue(any(keys.mark("yi", keys.active_agent("yi"))))
+            self.assertEqual(keys.current_url("yi", "codex"), "http://127.0.0.1:11434/v1")
+
+        # Fix #6: cli --as 在子命令前不被覆盖 + 支持数字学号
+        parser = sf_cli.build_parser()
+        ns1 = parser.parse_args(["--as", "yi", "runs"])
+        self.assertEqual(ns1.who, "yi")
+        ns2 = parser.parse_args(["--as", "2024001", "status", "--json"])
+        self.assertEqual(ns2.who, "2024001")
+
+        # Fix #7: vault 支持数字学号 key 管理
+        with patch.dict(os.environ, {"SF_DATA": str(self.root / "vault_data")}):
+            v_store = vault_main.start()
+            vault_main.handle(v_store, "PUT", "pi", "2024001", "sk-" + "z" * 30)
+            got_keys = vault_main.handle(v_store, "GET", "pi", "pi", None)["keys"]
+            self.assertTrue(any(r["person"] == "2024001" and r["set"] for r in got_keys))
+
+        # Fix #8: 移除项目成员时自动释放未完成任务，剩余成员可认领
+        rdb = self.root / "research_proj.sqlite3"
+        roster = [{"id": "pi", "name": "张老师", "role": "pi", "me": True}, {"id": "jia", "name": "甲", "role": "member", "me": False}, {"id": "yi", "name": "乙", "role": "member", "me": False}]
+        pi_actor = make_person("pi", *svc_config.PEOPLE["pi"])
+        res_c = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "create", "title": "P1", "direction": "", "members": ["pi", "jia", "yi"]}).body)
+        pid, rev = res_c["project"]["id"], res_c["project"]["rev"]
+        res_a = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "assign", "project": pid, "rev": rev, "title": "T1", "person": "jia"}).body)
+        tid, rev = res_a["project"]["tasks"][0]["id"], res_a["project"]["rev"]
+        res_e = json.loads(svc_research.execute(rdb, "g1", pi_actor, roster, {"op": "edit", "project": pid, "rev": rev, "title": "P1", "direction": "", "members": ["pi", "yi"]}).body)
+        t_after, rev = res_e["project"]["tasks"][0], res_e["project"]["rev"]
+        self.assertEqual((t_after["person"], t_after["state"]), ("", "待领取"))
+        roster_yi = [{"id": "pi", "name": "张老师", "role": "pi", "me": False}, {"id": "yi", "name": "乙", "role": "member", "me": True}]
+        res_claim = json.loads(svc_research.execute(rdb, "g1", make_person("yi", *svc_config.PEOPLE["yi"]), roster_yi, {"op": "claim", "project": pid, "rev": rev, "id": tid}).body)
+        self.assertEqual((res_claim["project"]["tasks"][0]["person"], res_claim["project"]["tasks"][0]["state"]), ("yi", "进行中"))
+
+        # Fix #9: auth_fake 支持 /auth/members, /auth/research, /auth/profile (GET/PUT)
+        with TestClient(auth_fake_main.app) as aw:
+            tok = aw.post("/auth/login", json={"person": "jia", "password": "pw"}).json()["token"]
+            hdr = {"authorization": f"Bearer {tok}"}
+            self.assertEqual(aw.get("/auth/members", headers=hdr).status_code, 200)
+            self.assertEqual(aw.get("/auth/research", headers=hdr).status_code, 200)
+            self.assertEqual(aw.get("/auth/profile", headers=hdr).status_code, 200)
+            pr = aw.put("/auth/profile", headers=hdr, json={"name": "甲同学"})
+            self.assertEqual(pr.status_code, 200)
+            self.assertEqual(pr.json()["name"], "甲同学")
 
 
 if __name__ == "__main__":

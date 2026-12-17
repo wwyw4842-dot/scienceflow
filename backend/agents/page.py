@@ -416,10 +416,10 @@ async def add_mcp_route(r: Request) -> Response:
 
 
 async def research_tables(r: Request) -> Response:
-    """返回实时注册的结果表快照（与前端 `stats.ts` `ArtifactDef` 字段对齐）。"""
-    _local(r)
+    """返回实时注册的结果表快照（过滤他人私有表，公开表全组可见）。"""
+    who = _who(r)
     research = getattr(r.app.state.desk, "research", None)
-    return JSONResponse({"tables": research.tables_snapshot() if research else {}})
+    return JSONResponse({"tables": research.tables_snapshot(who) if research else {}})
 
 
 # ---------- 填 key ----------
@@ -510,6 +510,7 @@ async def _life(app: Starlette):
             old.log.close()
             await stack.aclose()
             app.state.link.log, app.state.link.files = desk.log, desk.files
+            app.state.link.on_table = desk.research.import_table
         stack = next_stack
         app.state.desk, app.state.workspace = desk, home
         lock.workspace.set(home)
@@ -520,7 +521,7 @@ async def _life(app: Starlette):
         await select_workspace(note.get("group"), note.get("base_group", note.get("group")))
         app.state.select_workspace = select_workspace
         desk = app.state.desk
-        app.state.link = Link(desk.log, desk.files, path)
+        app.state.link = Link(desk.log, desk.files, path, on_table=desk.research.import_table)
         await app.state.link.start()
         try:
             yield

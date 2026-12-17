@@ -5,10 +5,10 @@
 | 服务 | 只管什么 | 端口 | 自己的数据 |
 | --- | --- | --- | --- |
 | `gateway` | 唯一对外的门。转发给下面几个；`/` 是下载页 | 8800 | 没有 |
-| `auth` | 账户、登录、发凭证。**队员写**，要求见 [auth/README.md](auth/README.md) | 8801 | `auth.db` |
-| `auth_fake` | 假的登录，接口和 `auth` 一样，`auth` 写好前顶着 | 8801 | 一把签名用的钥匙 |
+| `auth` | 账户、登录、成员管理与凭证签发，见 [auth/README.md](auth/README.md) | 8801 | `auth.db` |
+| `auth_fake` | 轻量试用登录，接口与 `auth` 兼容，供本机免配置快速试用 | 8801 | 一把签名用的钥匙 |
 | `vault` | 每个人的 API key，加密存 | 8802 | `vault.db`、`vault.key` |
-| `files` | 收文件、给文件 | 8803 | `files.db`、`blobs/` |
+| `files` | 收文件、给文件，及科研项目协作数据（`research.py`） | 8803 | `files.db`、`blobs/` |
 | `relay` | 消息队列：谁做了什么，按先后排好号 | 8804 | `relay.db` |
 
 ## 规矩
@@ -84,8 +84,14 @@
 ## 开起来
 
 ```bash
-python3 server.py                    # 本机试用，用假的登录
-python3 server.py --auth real        # 队员的登录写好以后
+python3 server.py                    # 本机试用，用 auth_fake 轻量登录
+python3 server.py --auth real        # 启用真实 services/auth 账户与成员管理
+```
+
+验证认证服务单元测试：
+
+```bash
+PYTHONPATH=. python3 -m unittest discover -s services/auth/tests -v
 ```
 
 服务器上用 `services/compose.yaml`。放到公网前：登录换成真的，前面加 HTTPS，`SF_VAULT_KEY` 自己定一把并另外存好。

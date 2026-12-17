@@ -382,9 +382,9 @@ def _emit(result: object, as_json: bool) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--url", default=None, help="ScienceFlow 服务地址（默认 http://127.0.0.1:8766）")
-    common.add_argument("--as", dest="who", default=None, choices=tuple(PEOPLE), help="操作身份：jia / yi / pi")
-    common.add_argument("--json", action="store_true", help="输出结构化 JSON")
+    common.add_argument("--url", default=argparse.SUPPRESS, help="ScienceFlow 服务地址（默认 http://127.0.0.1:8766）")
+    common.add_argument("--as", dest="who", default=argparse.SUPPRESS, help="操作身份：jia / yi / pi 或数字学号")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="输出结构化 JSON")
 
     p = argparse.ArgumentParser(prog="science", description="ScienceFlow 命令行控制与全局技能入口", parents=[common])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -509,11 +509,11 @@ def build_parser() -> argparse.ArgumentParser:
 def run_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    base_url = (args.url or _default_url()).rstrip("/")
-    who = args.who or (os.environ.get("SCIENCE_AS") or "jia").strip()
-    if who not in PEOPLE:
-        who = "jia"
-    as_json = bool(args.json)
+    base_url = (getattr(args, "url", None) or _default_url()).rstrip("/")
+    who = (getattr(args, "who", None) or os.environ.get("SCIENCE_AS") or "jia").strip()
+    if who not in PEOPLE and not re.fullmatch(r"\d{4,20}", who):
+        raise CliError(f"不认识的操作身份：{who}（请使用 jia / yi / pi 或数字学号）")
+    as_json = bool(getattr(args, "json", False))
 
     try:
         if args.cmd == "skills":
@@ -533,7 +533,7 @@ def run_cli(argv: list[str] | None = None) -> int:
                 "running": hello is not None,
                 "url": base_url,
                 "as": who,
-                "member": PEOPLE[who],
+                "member": PEOPLE.get(who, who),
                 "agentState": hello.get("agent") if hello else "offline",
                 "activeEngine": active,
                 "activeModel": cur.get("model") or "(default)",

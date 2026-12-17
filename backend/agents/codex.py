@@ -258,7 +258,7 @@ class Codex(Client):
                 use_host = not self.key and not self.url and not os.environ.get("SF_CODEX_HOME")
                 self._cb_env = lock.codebuddy_env(self._cb_home, self.model, self.key, self.url, use_host_login=use_host)
                 return self
-            home = self.home or lock.home(self.who)
+            home = self.home or (lock.home(self.who) if (self.key or self.url) else lock.home())
             proc_env = lock.env(home, self.model, self.key, self.plugins, self.url)
             self.conn, process = await self._stack.enter_async_context(spawn_agent_process(
                 self, *self.command, env=proc_env, cwd=self.cwd,

@@ -1,6 +1,6 @@
 # ScienceFlow
 
-科研工作流项目（私有仓库）。三个人各带几个 Bot 做论文，Bot 背后是 Codex，源码就在 `codex/` 里。
+科研工作流项目（私有仓库）。内置 5 个可自定义的英文科研席位（`Orchestrator`、`Writer`、`Analyst`、`Verifier`、`Gate`）与无限 DIY 自定义 Bot，底层通过 ACP 桥接 Codex / CodeBuddy（支持自定义 OpenAI 兼容网关与 `bin/science` CLI），内置 36 个科研 MCP 工具与 6 个预置科研技能（`backend/skills/`）。
 
 ## 打开来用
 
@@ -16,9 +16,9 @@
 
 ## 三个人一起用
 
-一个人开服务器：`python3 server.py`，在 <http://127.0.0.1:8800> 能下载 Mac 版和 Windows 版（先运行 `python3 packaging/build.py` 打包）。每个人在自己电脑上打开 ScienceFlow，点“登录课题组服务器”。稿子、文件、任务、进度会自动同步；跟自己 Bot 说的话只在自己电脑上。
+一个人开服务器：`python3 server.py`（默认试用登录）或 `python3 server.py --auth real`（真实 `services/auth` 账户、成员注册与科研项目管理），在 <http://127.0.0.1:8800> 能下载 Mac 版和 Windows 版（先运行 `python3 packaging/build.py` 打包）。每个人在自己电脑上打开 ScienceFlow，点“登录课题组服务器”。稿子、文件、任务、科研项目进度会自动同步；跟自己 Bot 说的话只在自己电脑上。
 
-现在的登录是假的，只能自己试用。怎么搭、什么时候能放到公网，见[分布式架构](docs/ScienceFlow_分布式架构.md)。
+部署与公网配置见 [分布式架构](docs/ScienceFlow_分布式架构.md) 与 [services/README.md](services/README.md)。
 
 ## 分支与协作结构
 
@@ -51,7 +51,7 @@
 
 ## 前端
 
-`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开就是和总管聊天，写稿、算数、检查交给各个 Bot。不开后端时只回放录好的示例；开了本机后端、登录或填了 key，自己打的话就真的派活；数据分析是真的跑 Python。
+`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开即与 `Orchestrator` 对话，写作、统计建模、红线质检与定稿把关由 5 个预置席位（`Orchestrator` / `Writer` / `Analyst` / `Verifier` / `Gate`）及自建 DIY Bot 协同完成；接入课题组服务器后还提供 `?research` 科研项目管理页。不开后端时可回放录好的示例；开了本机后端并配置 Codex / CodeBuddy（支持自定义网关与模型切换），即可真跑 36 个科研 MCP 工具、Python 数据分析（自动生成 `manifest.json` 复现清单）与外部软硬件 MCP。
 
 只改页面时，可以单独开：
 
@@ -66,4 +66,6 @@ cd frontend && npm ci && npm run dev
 ```bash
 python3 -m pip install -r backend/agents/requirements.txt -r services/requirements.txt
 python3 -m unittest discover -s tests -p "test_*.py" -v
+PYTHONPATH=. python3 -m unittest discover -s services/auth/tests -v
+cd frontend && npm ci && npm run typecheck && npm test && npm run build && npm run e2e
 ```

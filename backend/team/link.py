@@ -57,8 +57,8 @@ def member(id):
 class Link:
     """link = Link(log, files)；start() 以后一直在后台跑。没登录过就什么都不做"""
 
-    def __init__(self, log, files: Files, path: Path | None = None):
-        self.log, self.files, self._path = log, files, path
+    def __init__(self, log, files: Files, path: Path | None = None, on_table=None):
+        self.log, self.files, self._path, self.on_table = log, files, path, on_table
         self.client: Client | None = None
         self.online, self.why = False, ""
         self._tasks: list[asyncio.Task] = []
@@ -336,6 +336,14 @@ class Link:
             elif not row or row["who"] == who:
                 self.log.add(RUN, "file", when=d["at"], **{**data, "name": clean(str(data["name"])), "who": who})
                 self._fetch(data["id"])
+            return
+        if d["run"] == "tables":
+            if kind != "table" or not isinstance(data.get("table"), dict):
+                raise ValueError("表记录不对")
+            table = {**data["table"], "by": data["table"].get("by") or who, "private": False}
+            if self.on_table:
+                self.on_table(table)
+            self.log.add("tables", "table", when=d["at"], table=table, **{"from": who})
             return
         if not re.match(rf"{who}-[0-9a-f]{{4}}-r\d", d["run"]):
             raise ValueError("活的编号不对")                        # 只能说自己的活

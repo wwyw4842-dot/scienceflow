@@ -24,7 +24,10 @@ export const hedgesIn = (segs: Seg[]) => [...new Set(rawText(segs).match(new Reg
 
 export function runRedlines(segs: Seg[], available: ArtifactId[], opts: { logOutcome?: boolean } = {}): Check[] {
   const refs = refsOf(segs)
-  const resolved = refs.every((r) => lookup(r as never) && available.includes(r.split('.')[0] as ArtifactId))
+  const resolved = refs.every((r) => {
+    const hit = lookup(r)
+    return !!hit && (hit.live || available.includes(r.split('.')[0] as ArtifactId))
+  })
   // 只放行“在 5% 水平上”“95% 置信区间”这类约定写法；其余手写数字一律视为没有出处
   const typed = rawText(segs).replace(/在\s*(1|5|10)%\s*水平|(90|95|99)%\s*置信/g, '')
   return [

@@ -234,6 +234,7 @@ class SciTemplatesTest(unittest.IsolatedAsyncioTestCase):
             long_job = mgr.submit_job("python", "import time; time.sleep(30)", name="long-run")
             cancelled = mgr.cancel_job(long_job["job_id"])
             self.assertEqual(cancelled["status"], "cancelled")
+            self.assertTrue(cancelled["cancelled"])
             self.assertIsNotNone(cancelled["returncode"])
             self.assertGreaterEqual(len(mgr.list_jobs()), 3)
 
@@ -247,6 +248,50 @@ class SciTemplatesTest(unittest.IsolatedAsyncioTestCase):
                 time.sleep(0.05)
             with self.assertRaises(ValueError):
                 mgr.poll_job("../etc")
+
+    def test_slurm_cancel_reports_failure_when_scancel_missing_or_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            mgr = AsyncJobManager(Path(d))
+            job_id = "job-a1b2c3d4"
+            jdir = mgr._job_dir(job_id)
+            jdir.mkdir(parents=True, exist_ok=True)
+            mgr._write_meta(job_id, {
+                "job_id": job_id,
+                "name": "slurm-test",
+                "engine": "slurm",
+                "status": "running",
+                "cwd": str(jdir),
+                "command": ["sbatch"],
+                "submitted_at": "2026-12-17T00:00:00+00:00",
+                "finished_at": "",
+                "returncode": None,
+                "pid": None,
+                "slurm_id": "12345",
+                "log": str(jdir / "output.log"),
+            })
+            # 1. scancel 缺失（shutil.which 返回 None）-> 明确返回 cancelled=False，不误标 cancelled
+            with mock.patch("backend.tools.sci_templates.async_job_mcp.shutil.which", return_value=None):
+                res1 = mgr.cancel_job(job_id)
+            self.assertFalse(res1["cancelled"])
+            self.assertEqual(res1["status"], "running")
+            self.assertIn("scancel", res1["error"])
+
+            # 2. scancel 抛 FileNotFoundError -> 明确返回 cancelled=False
+            with mock.patch("backend.tools.sci_templates.async_job_mcp.shutil.which", side_effect=lambda name: "/usr/bin/scancel" if name == "scancel" else None), \
+                 mock.patch("backend.tools.sci_templates.async_job_mcp.subprocess.run", side_effect=FileNotFoundError("no scancel")):
+                res2 = mgr.cancel_job(job_id)
+            self.assertFalse(res2["cancelled"])
+            self.assertEqual(res2["status"], "running")
+            self.assertIn("scancel", res2["error"])
+
+            # 3. scancel 返回非零退出码 -> 明确返回 cancelled=False 与报错详情
+            fake_fail = mock.Mock(returncode=1, stderr="Invalid job id specified", stdout="")
+            with mock.patch("backend.tools.sci_templates.async_job_mcp.shutil.which", side_effect=lambda name: "/usr/bin/scancel" if name == "scancel" else None), \
+                 mock.patch("backend.tools.sci_templates.async_job_mcp.subprocess.run", return_value=fake_fail):
+                res3 = mgr.cancel_job(job_id)
+            self.assertFalse(res3["cancelled"])
+            self.assertEqual(res3["status"], "running")
+            self.assertIn("Invalid job id", res3["error"])
 
     def test_instrument_gateway_mcp_safety_and_dry_run(self):
         gw = InstrumentGateway()

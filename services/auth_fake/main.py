@@ -78,8 +78,40 @@ async def group_info(_: Request):
     return JSONResponse({"group": config.group()}, headers={"Cache-Control": "no-store"})
 
 
+_RESEARCH_IDS: dict[str, str] = {pid: secrets.token_hex(16) for pid in PEOPLE}
+_NAMES: dict[str, str] = {pid: p.name for pid, p in PEOPLE.items()}
+
+
+async def profile(r: Request) -> Response:
+    p = await who(r)
+    if r.method == "PUT":
+        name = (await body(r, name=str))["name"].strip()
+        if not name or len(name) > 40:
+            raise No(422, "姓名长度不对")
+        _NAMES[p.id] = name
+    cur = _NAMES.get(p.id, p.name)
+    return JSONResponse({"name": cur, "display": cur}, headers={"Cache-Control": "no-store"})
+
+
+async def members(r: Request) -> Response:
+    p = await who(r)
+    is_research = r.url.path == "/auth/research"
+    rows = []
+    for pid, info in PEOPLE.items():
+        row = {"name": _NAMES.get(pid, info.name), "role": info.role, "me": pid == p.id}
+        if is_research:
+            row["id"] = _RESEARCH_IDS[pid]
+        else:
+            row["id"] = pid
+        rows.append(row)
+    return JSONResponse({"members": rows}, headers={"Cache-Control": "no-store"})
+
+
 app = Starlette(exception_handlers=HANDLERS, routes=[
     Route("/auth/group", group_info),
+    Route("/auth/members", members),
+    Route("/auth/research", members),
+    Route("/auth/profile", profile, methods=["GET", "PUT"]),
     Route("/health", health("auth", fake=True)), Route("/auth/login", login, methods=["POST"]), Route("/auth/refresh", refresh, methods=["POST"]),
     Route("/auth/logout", logout, methods=["POST"]), Route("/auth/me", me), Route("/auth/jwks", public),
     Route("/auth/password", later, methods=["POST"]), Route("/auth/people/{id}/{what}", later, methods=["POST"])])

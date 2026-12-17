@@ -59,8 +59,9 @@ def handle(store, method, actor, person, key):
         c.row_factory = sqlite3.Row
         if method == "GET":
             rows = {x["person"]: dict(x) for x in c.execute("SELECT person,tail,by,at FROM keys")}
+            people_list = list(dict.fromkeys([*config.PEOPLE, *rows.keys()]))
             return {"keys": [dict(person=p, set=p in rows, tail=None, by=None, at=None) | rows.get(p, {})
-                             for p in config.PEOPLE]}
+                             for p in people_list]}
 
         c.execute("BEGIN IMMEDIATE")
         at = datetime.now(timezone.utc).isoformat()
@@ -98,7 +99,7 @@ async def keys(r):
     if r.method != "POST":
         actor.must("keys.manage")
         person = r.path_params.get("person", actor.id)
-        if person not in config.PEOPLE:
+        if person not in config.PEOPLE and not re.fullmatch(r"\d{4,20}", person):
             raise No(404, "没有这个人")
         if r.method == "PUT":
             key = (await body(r, key=str))["key"]

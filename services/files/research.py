@@ -54,8 +54,14 @@ def update(db, p, actor, me, people, data):
     if op in ("create", "edit"):
         members = data.get("members")
         validate(isinstance(members, list) and all(isinstance(x, str) and x in people for x in members))
-        p.update(title=field("title"), direction=field("direction", False),
-                 members=sorted(set(members + [me, p["owner"]])))
+        next_members = sorted(set(members + [me, p["owner"]]))
+        p.update(title=field("title"), direction=field("direction", False), members=next_members)
+        # 移除成员时自动释放其未定稿任务，防止成为孤儿任务
+        for t in p.get("tasks", []):
+            if t.get("person") and t["person"] not in next_members and t.get("state") != "已定稿":
+                t["person"] = ""
+                if t.get("state") in ("待执行", "进行中", "需调整"):
+                    t["state"] = "待领取"
     elif op == "anchor":
         values = dict(kind=field("kind", False), text=field("text", False))
         if key:
@@ -111,11 +117,15 @@ def update(db, p, actor, me, people, data):
             actor.must("final.sign")
             validate(state == "待审核")
         elif op == "claim":
-            validate(state == "待领取")
+            orphan = bool(task["person"]) and task["person"] not in p["members"] and state != "已定稿"
+            validate(state == "待领取" or orphan)
             task["person"] = me
         else:
-            if task["person"] != me:
+            orphan = bool(task["person"]) and task["person"] not in p["members"]
+            if task["person"] != me and not (orphan and actor.can("anchor.change")):
                 raise No(403, "请由负责人操作")
+            if orphan and task["person"] != me:
+                task["person"] = me
             validate(state in ("待执行", "进行中", "需调整"))
         task["state"] = {"claim": "进行中", "progress": "进行中", "submit": "待审核",
                          "return": "需调整", "final": "已定稿"}[op]
