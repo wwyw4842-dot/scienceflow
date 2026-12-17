@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addMcp, fetchResearchTables } from '../api'
 import { setOwnBots } from '../src/domain/bots'
+import { runRedlines } from '../src/domain/checks'
+import { availableArtifacts, initialState } from '../src/domain/state'
 import { artifactOf, lookup, num, setLiveArtifacts } from '../src/domain/stats'
 import type { OwnId } from '../src/domain/types'
 import { Result } from '../src/screens/Result'
@@ -216,5 +218,24 @@ describe('DIY 权限与角标封装', () => {
     const missingHtml = renderToStaticMarkup(createElement(Result, { id: 'lt_missing' }))
     expect(missingHtml).toContain('未找到结果表')
     expect(missingHtml).toContain('lt_missing')
+  })
+
+  it('runRedlines 放行已注册的真实 lt* 引用，不误报无出处', () => {
+    setLiveArtifacts({
+      lt1: {
+        name: '表 lt1',
+        title: '实跑回归',
+        hash: '#live1',
+        by: 'Analyst',
+        fields: { b: { label: '系数', value: '0.418' } },
+      },
+    })
+    const avail = availableArtifacts(initialState())
+    const ok = runRedlines(['系数为 ', { ref: 'lt1.b' as never }, '，在 5% 水平上显著。'], avail)
+    expect(ok.find((c) => c.id === 'backlink')?.ok).toBe(true)
+
+    // 未注册的 lt9.b 仍应判为无出处
+    const bad = runRedlines(['系数为 ', { ref: 'lt9.b' as never }, '。'], avail)
+    expect(bad.find((c) => c.id === 'backlink')?.ok).toBe(false)
   })
 })

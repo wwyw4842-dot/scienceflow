@@ -15,18 +15,20 @@
 
 ## 如何挂载到 ScienceFlow
 
+> **重要**：`backend/agents/codex.py` 启动会话时会使用隔离/临时工作目录（`sf-empty-*` 或 `cwds/c-*`），因此 `command` 与 `args` 中的脚本路径**必须使用绝对路径**（将下面示例中的 `/ABS/PATH/TO/scienceflow` 替换为你的本机仓库绝对路径），不要写相对路径。
+
 ### 方式一：通过前端「资料库 → 自己做的 → 添加外部 MCP」
 - **异步作业 MCP**：
   - 名称：`sci-jobs`
   - 类型：`stdio`
-  - 命令：`python3`（或项目 `.venv/bin/python`）
-  - 参数：`backend/tools/sci_templates/async_job_mcp.py`
+  - 命令：`/ABS/PATH/TO/scienceflow/.venv/bin/python`（或 `python3`）
+  - 参数：`/ABS/PATH/TO/scienceflow/backend/tools/sci_templates/async_job_mcp.py`
 - **仪器网关 MCP**：
   - 名称：`sci-instruments`
   - 类型：`stdio`
-  - 命令：`python3`（或项目 `.venv/bin/python`）
-  - 参数：`backend/tools/sci_templates/instrument_gateway_mcp.py`
+  - 命令：`/ABS/PATH/TO/scienceflow/.venv/bin/python`（或 `python3`）
+  - 参数：`/ABS/PATH/TO/scienceflow/backend/tools/sci_templates/instrument_gateway_mcp.py`
 
 ### 方式二：直接让 Bot 调用 `add_mcp`
 在对话中告诉 Bot：
-> 帮我接上 `sci-jobs`（stdio），命令是 `.venv/bin/python`，参数 `["backend/tools/sci_templates/async_job_mcp.py"]`，用来提交 R/Stata/Slurm 异步计算任务。
+> 帮我接上 `sci-jobs`（stdio），命令是 `/ABS/PATH/TO/scienceflow/.venv/bin/python`，参数 `["/ABS/PATH/TO/scienceflow/backend/tools/sci_templates/async_job_mcp.py"]`，用来提交 R/Stata/Slurm 异步计算任务。

@@ -112,7 +112,7 @@ class Desk:
         provider = self.engine_of(who)
         if provider == "codebuddy":
             return f"codebuddy:{who}" if who else "codebuddy"
-        own = bool(who and (keys.current(who, provider) or keys.current_url(who, provider)))
+        own = bool(who and (keys.current(who, provider) or keys.current_url(who, provider) or keys.current_model(who, provider)))
         return who if own else ""
 
     def chats(self, whose: str) -> Chats:

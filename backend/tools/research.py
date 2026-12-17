@@ -421,11 +421,13 @@ class ResearchStore:
                 hits.append(f"样本行业范围与主样本锚点（{sample_anchor}）不一致")
         return hits
 
-    def tables_snapshot(self) -> dict[str, dict[str, Any]]:
-        """返回与前端 `stats.ts` `ArtifactDef` 对齐的实时结果表快照。"""
+    def tables_snapshot(self, who: str = "") -> dict[str, dict[str, Any]]:
+        """返回与前端 `stats.ts` `ArtifactDef` 对齐的实时结果表快照（过滤他人私有表）。"""
         out: dict[str, dict[str, Any]] = {}
         for tid, entry in self._tables().items():
             if not isinstance(entry, dict) or not isinstance(entry.get("fields"), dict):
+                continue
+            if entry.get("private") and who and entry.get("by") != who:
                 continue
             by = str(entry.get("by", ""))
             out[tid] = {
@@ -436,6 +438,19 @@ class ResearchStore:
                 "fields": entry["fields"],
             }
         return out
+
+    def import_table(self, entry: dict[str, Any]) -> None:
+        """从课题组同步事件合并远端公开结果表，不覆盖已有本地同编号表。"""
+        if not isinstance(entry, dict) or entry.get("private"):
+            return
+        tid = str(entry.get("id") or "").strip()
+        if not tid or not isinstance(entry.get("fields"), dict):
+            return
+        with self._lock:
+            tables = self._tables()
+            if tid not in tables:
+                tables[tid] = {**entry, "private": False}
+                self._save_tables(tables)
 
     def _has_supported_utest(self, shape: str = "倒U型", who: str = "") -> bool:
         results = self._results()
@@ -702,11 +717,24 @@ class ResearchStore:
                     break
             return Answer(hits, line=f"找到 {len(hits)} 条文献/笔记匹配", source="文献笔记")
 
+        def _scope_keys(p: Pass) -> tuple[str, str]:
+            root_run = p.run.split("/")[0]
+            return f"{p.who}:{p.bot}:{root_run}", f"{p.who}:{p.bot}"
+
         # 4. stats (6)
         @tools.on("probe_fields")
         def probe_fields(p: Pass, data: str) -> Answer:
+            rk, bk = _scope_keys(p)
             path = self._find_data_file(p.who, data)
             if not path:
+                with self._lock:
+                    res = self._results()
+                    last_map = res.get("_last_data_by_scope")
+                    if isinstance(last_map, dict):
+                        last_map.pop(rk, None)
+                        last_map.pop(bk, None)
+                        res["_last_data_by_scope"] = last_map
+                        self._save_results(res)
                 avail = sorted({f.name for d in self._user_dirs(p.who) for f in d.rglob("*") if f.is_file() and f.suffix.lower() in (".csv", ".tsv", ".xlsx", ".json")})[:10]
                 return Answer({"found": False, "data": data, "available_files": avail, "hint": f"未找到 {data}。可用数据文件：{avail or '无（请先上传或选文件夹）'}"}, line=f"未找到 {data}", source="统计计算")
             cols, rows = _load_table_rows(path)
@@ -721,11 +749,12 @@ class ResearchStore:
                 fields.append(info)
             with self._lock:
                 res = self._results()
-                last_map = res.get("_last_data_by_who")
+                last_map = res.get("_last_data_by_scope")
                 if not isinstance(last_map, dict):
                     last_map = {}
-                last_map[p.who] = str(path)
-                res["_last_data_by_who"] = last_map
+                last_map[rk] = str(path)
+                last_map[bk] = str(path)
+                res["_last_data_by_scope"] = last_map
                 self._save_results(res)
             out = {"found": True, "file": path.name, "rows": len(rows), "cols": len(cols), "fields": fields}
             return Answer(out, line=f"{path.name}：{len(rows)} 行，{len(cols)} 列", source="统计计算")
@@ -813,11 +842,13 @@ class ResearchStore:
         def run_regression(p: Pass, y: str, x: list[str], controls: list[str] | None = None, fixed: list[str] | None = None, cluster: str = "", where: str = "") -> Answer:
             controls = controls or []
             fixed = fixed or []
-            last_map = self._results().get("_last_data_by_who")
-            last_data = last_map.get(p.who, "") if isinstance(last_map, dict) else ""
-            path = Path(last_data) if last_data and Path(last_data).is_file() and self._path_allowed(Path(last_data), p.who) else self._find_data_file(p.who)
+            rk, bk = _scope_keys(p)
+            last_map = self._results().get("_last_data_by_scope")
+            last_data = (last_map.get(rk) or last_map.get(bk) or "") if isinstance(last_map, dict) else ""
+            path = Path(last_data) if last_data and Path(last_data).is_file() else None
             if not path:
-                return Answer({"ok": False, "hint": "当前没有可用数据文件，请先上传 CSV 并调用 probe_fields 或通过 run_code 生成数据"}, line="缺少数据文件", source="统计计算")
+                avail = sorted({f.name for d in self._user_dirs(p.who) for f in d.rglob("*") if f.is_file() and f.suffix.lower() in (".csv", ".tsv", ".xlsx", ".json")})[:10]
+                return Answer({"ok": False, "available_files": avail, "hint": f"当前会话尚未通过 probe_fields 选中有效数据文件。可用文件：{avail or '无（请先上传 CSV 并调用 probe_fields）'}"}, line="缺少已选数据文件", source="统计计算")
 
             X_mat, y_vec, groups, rhs, x_min, x_max = _prepare_matrix(path, y, x, controls, fixed, cluster, where)
             beta, vcov_mat, r2 = _ols_pure(X_mat, y_vec, groups)
@@ -978,7 +1009,10 @@ class ResearchStore:
             with self._lock:
                 rec = self._visible_result(self._results().get(result), p)
                 tables = self._tables()
-                tid = f"lt{len(tables) + 1}"
+                who_tag = re.sub(r"[^a-z0-9]", "", p.who.lower()) or "u"
+                tid = f"lt{who_tag}{secrets.token_hex(3)}"
+                while tid in tables:
+                    tid = f"lt{who_tag}{secrets.token_hex(3)}"
                 fields: dict[str, dict[str, Any]] = {}
                 kind = "general"
                 supported = False
@@ -1026,6 +1060,8 @@ class ResearchStore:
                 }
                 tables[tid] = entry
                 self._save_tables(tables)
+            if not p.private and self.log:
+                self.log.add("tables", "table", table=entry)
             return Answer(entry, line=f"已存为 {tid}（{entry['title']}，{len(fields)} 个可引用字段）", source=tid)
 
         @tools.on("read_table")
@@ -1124,4 +1160,4 @@ class ResearchStore:
                 box.setdefault("asks", []).append(rec)
                 self._save_msgs(box)
             target = PEOPLE.get(who, who)
-            return Answer(rec, line=f"已向 {target} 发出确认卡片", source="消息", waiting=target)
+            return Answer(rec, line=f"已记录待 {target} 确认事项至本地状态（尚未自动推送至实时审批弹窗）", source="消息", waiting=target)

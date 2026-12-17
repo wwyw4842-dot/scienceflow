@@ -1,5 +1,6 @@
 """页面用的几个接口：登录课题组服务器、同步动作、给大家发 key。挂在 backend/agents/page.py 上。"""
 import asyncio
+import re
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -91,7 +92,7 @@ def routes(local, who, body, opt, No) -> list[Route]:
             if r.method == "GET":
                 return JSONResponse(await link.ask("GET", "/keys"))
             b = await body(r, person=str)
-            if b["person"] not in PEOPLE:
+            if b["person"] not in PEOPLE and not re.fullmatch(r"\d{4,20}", b["person"]):
                 raise No(404, "没有这个人")
             if r.method == "DELETE":
                 return JSONResponse(await link.ask("DELETE", f"/keys/{b['person']}"))

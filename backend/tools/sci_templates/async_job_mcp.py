@@ -274,8 +274,16 @@ class AsyncJobManager:
         if meta["status"] in ("completed", "failed", "cancelled", "exited"):
             return meta
         if meta["engine"] == "slurm" and meta.get("slurm_id"):
-            if scancel := shutil.which("scancel"):
-                subprocess.run([scancel, meta["slurm_id"]], check=False)
+            scancel = shutil.which("scancel")
+            if not scancel:
+                return {**meta, "cancelled": False, "error": "本机未找到 Slurm scancel 命令，无法取消作业"}
+            try:
+                res = subprocess.run([scancel, meta["slurm_id"]], capture_output=True, text=True, check=False)
+            except FileNotFoundError as exc:
+                return {**meta, "cancelled": False, "error": f"执行 scancel 失败：{exc}"}
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or f"returncode={res.returncode}").strip()
+                return {**meta, "cancelled": False, "error": f"scancel 取消失败：{detail}"}
         else:
             proc = self._procs.get(job_id)
             pid = proc.pid if proc else meta.get("pid")
@@ -303,7 +311,7 @@ class AsyncJobManager:
         meta["status"] = "cancelled"
         meta["finished_at"] = _now()
         self._write_meta(job_id, meta)
-        return meta
+        return {**meta, "cancelled": True}
 
     def list_jobs(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = []
