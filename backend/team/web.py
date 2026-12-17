@@ -101,5 +101,6 @@ def routes(local, who, body, opt, No) -> list[Route]:
         except Down as e:
             raise No(502, str(e)) from None
 
-    return [Route("/api/team", state), *(Route(f"/api/team/{action}", login, methods=["POST"]) for action in ("group", "login", "register")), Route("/api/team/logout", logout, methods=["POST"]),
+    from .research import endpoint
+    return [Route("/api/research", endpoint(who, body, No), methods=["POST"]), Route("/api/team", state), *(Route(f"/api/team/{action}", login, methods=["POST"]) for action in ("group", "login", "register")), Route("/api/team/logout", logout, methods=["POST"]),
             Route("/api/team/profile", directory, methods=["GET", "PUT"]), Route("/api/team/members", directory), Route("/api/act", act, methods=["POST"]), Route("/api/team/keys", keys, methods=["GET", "PUT", "DELETE"])]

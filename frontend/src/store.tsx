@@ -90,6 +90,7 @@ interface Store {
   profile: api.Profile | null
   saveName: (name: string) => Promise<string>
   teamOut: () => void
+  research: typeof api.research
   teamMembers: typeof api.teamMembers
   teamKeys: (person?: Role, key?: string) => Promise<api.Got<{ keys: KeyRow[] }>>
   /** 地址里写了是谁。没写就先选身份，这时 role 不算数 */
@@ -618,7 +619,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, signedIn: !!who, team, profile, saveName, teamMembers: api.teamMembers, checkGroup: api.checkGroup, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
+    () => ({ s, role, signedIn: !!who, team, profile, saveName, research: api.research, teamMembers: api.teamMembers, checkGroup: api.checkGroup, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
     [s, role, who, team, profile, saveName, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, events, reels, tape, playReel, paper, view, look, bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

@@ -18,9 +18,16 @@ export interface Library { skills: Made[]; mcps: Made[]; plugins: Made[]; asks: 
 export interface Say { thread?: string; draft?: { n: number; text: string; part: string; id?: string }[]; part?: string; memory?: string }
 export type Got<T> = T | { error: string }
 
+function request(method: string, path: string, as: string, body?: object) {
+  return fetch(`/api/${path}${path.includes('?') ? '&' : '?'}as=${encodeURIComponent(as)}`, { method, cache: 'no-store', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+}
+
+export const research = (user: string, group: string, body: object) =>
+  request('POST', 'research?group=' + encodeURIComponent(group), user, body)
+
 async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, as: Role, body?: object): Promise<Got<T>> {
   try {
-    const r = await fetch(`/api/${path}${path.includes('?') ? '&' : '?'}as=${as}`, { method, cache: 'no-store', ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+    const r = await request(method, path, as, body)
     const x = await r.json()
     return x && typeof x === 'object' ? x : { error: '后端没开' }
   } catch {

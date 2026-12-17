@@ -124,6 +124,11 @@ function Side({ open, onClose }: { open: boolean; onClose: () => void }) {
             <Icon name={x.icon} /><span className="nav-t">{x.text}</span>{!!x.n && <span className="n" key={x.n}>{x.n}<span className="sr"> 条未读</span></span>}
           </a>
         ))}
+        {team?.on && (
+          <a href="?research" title="科研项目" aria-label="科研项目" style={{ color: 'var(--blue-ink)', background: 'var(--blue-soft)', fontWeight: 600 }}>
+            <Icon name="layers" /><span className="nav-t">科研项目 ↗</span>
+          </a>
+        )}
       </nav>
       {!team?.on && <details className="demo">
         <summary title="演示控制"><span className="nav-t">演示控制</span><Icon name="down" small /></summary>
