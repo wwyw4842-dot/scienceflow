@@ -117,14 +117,14 @@ def update(db, p, actor, me, people, data):
             actor.must("final.sign")
             validate(state == "待审核")
         elif op == "claim":
-            orphan = bool(task["person"]) and task["person"] not in p["members"] and state != "已定稿"
-            validate(state == "待领取" or orphan)
+            unassigned = (not task["person"] or task["person"] not in p["members"]) and state != "已定稿"
+            validate(state == "待领取" or unassigned)
             task["person"] = me
         else:
-            orphan = bool(task["person"]) and task["person"] not in p["members"]
-            if task["person"] != me and not (orphan and actor.can("anchor.change")):
+            unassigned = not task["person"] or task["person"] not in p["members"]
+            if task["person"] != me and not (unassigned and "anchor.change" in actor.can):
                 raise No(403, "请由负责人操作")
-            if orphan and task["person"] != me:
+            if unassigned and task["person"] != me:
                 task["person"] = me
             validate(state in ("待执行", "进行中", "需调整"))
         task["state"] = {"claim": "进行中", "progress": "进行中", "submit": "待审核",

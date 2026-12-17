@@ -721,23 +721,36 @@ class ResearchStore:
             root_run = p.run.split("/")[0]
             return f"{p.who}:{p.bot}:{root_run}", f"{p.who}:{p.bot}"
 
+        def _clear_scope(rk: str, bk: str) -> None:
+            with self._lock:
+                res = self._results()
+                last_map = res.get("_last_data_by_scope")
+                if not isinstance(last_map, dict):
+                    last_map = {}
+                last_map[rk] = ""
+                last_map.pop(bk, None)
+                res["_last_data_by_scope"] = last_map
+                self._save_results(res)
+
         # 4. stats (6)
         @tools.on("probe_fields")
         def probe_fields(p: Pass, data: str) -> Answer:
             rk, bk = _scope_keys(p)
             path = self._find_data_file(p.who, data)
             if not path:
-                with self._lock:
-                    res = self._results()
-                    last_map = res.get("_last_data_by_scope")
-                    if isinstance(last_map, dict):
-                        last_map.pop(rk, None)
-                        last_map.pop(bk, None)
-                        res["_last_data_by_scope"] = last_map
-                        self._save_results(res)
+                _clear_scope(rk, bk)
                 avail = sorted({f.name for d in self._user_dirs(p.who) for f in d.rglob("*") if f.is_file() and f.suffix.lower() in (".csv", ".tsv", ".xlsx", ".json")})[:10]
                 return Answer({"found": False, "data": data, "available_files": avail, "hint": f"未找到 {data}。可用数据文件：{avail or '无（请先上传或选文件夹）'}"}, line=f"未找到 {data}", source="统计计算")
-            cols, rows = _load_table_rows(path)
+            try:
+                cols, rows = _load_table_rows(path)
+            except Exception as e:
+                _clear_scope(rk, bk)
+                if isinstance(e, Refused):
+                    raise
+                raise Refused(f"无法读取数据 {path.name}：{e}") from None
+            if not cols:
+                _clear_scope(rk, bk)
+                raise Refused(f"数据 {path.name} 没有有效列名")
             fields = []
             for c in cols:
                 vals = [r.get(c) for r in rows]
@@ -844,7 +857,12 @@ class ResearchStore:
             fixed = fixed or []
             rk, bk = _scope_keys(p)
             last_map = self._results().get("_last_data_by_scope")
-            last_data = (last_map.get(rk) or last_map.get(bk) or "") if isinstance(last_map, dict) else ""
+            if isinstance(last_map, dict) and rk in last_map:
+                last_data = str(last_map[rk] or "")
+            elif isinstance(last_map, dict):
+                last_data = str(last_map.get(bk) or "")
+            else:
+                last_data = ""
             path = Path(last_data) if last_data and Path(last_data).is_file() else None
             if not path:
                 avail = sorted({f.name for d in self._user_dirs(p.who) for f in d.rglob("*") if f.is_file() and f.suffix.lower() in (".csv", ".tsv", ".xlsx", ".json")})[:10]
