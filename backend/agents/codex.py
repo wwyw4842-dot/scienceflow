@@ -57,10 +57,20 @@ class Kit:
     names: frozenset = frozenset()                 # 登记过的 MCP，包括插件带来的。别的一律不放行
 
 
+def split_command(value: str) -> list[str]:
+    # Windows 路径中的反斜杠是目录分隔符。
+    parser = shlex.shlex(value, posix=True)
+    parser.whitespace_split = True
+    parser.commenters = ""
+    if os.name == "nt":
+        parser.escape = ""
+    return list(parser)
+
+
 def adapter() -> list[str]:
     """怎么启动适配器"""
     if own := os.environ.get("SF_ACP_COMMAND"):
-        return shlex.split(own)
+        return split_command(own)
     return ["node", str(BUILT)] if BUILT.exists() else shlex.split(COMMAND)
 
 
@@ -82,7 +92,7 @@ class Codex(Client):
                  outside: Callable = lambda token, kind, **data: None):
         """who：是谁的，用他自己的 key。空着就用这台电脑上登录的账号。outside：用了外面的 MCP 就告诉它一声，见 Tools.outside"""
         self.mcp_url, self.home, self.plugins, self.who, self.outside = mcp_url, home, plugins or {}, who, outside
-        self.command = shlex.split(command) if command else adapter()
+        self.command = split_command(command) if command else adapter()
         self.model = os.environ.get("SF_MODEL") or None
         self.gone = asyncio.Event()                # 进程退出了
         self.strays: list[str] = []                # 它用过的、不是我们给的工具。正常应该是空的
@@ -187,7 +197,7 @@ class Codex(Client):
     def _setup(self, instructions: str, token: str, kit: Kit) -> dict:
         return dict(
             system_prompt=SystemPrompt(mode="append", content=_text(instructions)), additional_directories=list(kit.dirs),
-            mcp_servers=[_server({"name": SERVER, "url": self.mcp_url, "secret": token}), *map(_server, kit.servers)])
+            mcp_servers=[_server({"name": SERVER, "url": self.mcp_url, "secret": token}), *map(_server, kit.servers)] if self.mcp_url else [])
 
     # ---------- Codex 找我们的时候 ----------
 

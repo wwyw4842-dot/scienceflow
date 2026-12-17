@@ -60,6 +60,8 @@ def initialize():
             db.execute("INSERT INTO team VALUES(?)", (GROUP,))
         elif team["id"] != GROUP:
             raise RuntimeError("该数据目录属于其他课题组，请检查 SF_GROUP_ID 和 SF_SERVER_DATA")
+        db.execute("""CREATE TABLE IF NOT EXISTS research_ids (
+            person TEXT PRIMARY KEY, public_id TEXT UNIQUE NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS invites (
             digest TEXT PRIMARY KEY, team TEXT NOT NULL, expires_at TEXT NOT NULL, used_by TEXT)""")
         for id, (name, role) in config.PEOPLE.items():
@@ -286,17 +288,32 @@ def display_name(uid, name):
     return "成员 " + tag.translate(str.maketrans("0123456789abcdef", "ABCDEFGHIJKLMNOP"))
 
 
-def roster(me, token, group):
+def roster(me, token, group, research=False):
     with active_member(me, token, group) as db:
         rows = db.execute("SELECT id,name,role FROM people WHERE disabled=0 ORDER BY rowid").fetchall()
+        if research:
+            ids = dict(db.execute("SELECT person, public_id FROM research_ids"))
+            for row in rows:
+                uid = row["id"]
+                if uid not in ids:
+                    ids[uid] = secrets.token_hex(16)
+                    db.execute("INSERT INTO research_ids VALUES(?,?)", (uid, ids[uid]))
     members = []
     for row in rows:
         uid = row["id"]
         member = dict(name=display_name(uid, row["name"]), role=row["role"], me=uid == me)
-        if uid in config.PEOPLE:
+        if research:
+            member["id"] = ids[uid]
+        elif uid in config.PEOPLE:
             member["owner"] = uid
         members.append(member)
     return JSONResponse({"members": members}, headers=PRIVATE)
+
+
+async def research(r: Request):
+    p = await who(r)
+    return await asyncio.to_thread(roster, p.id, r.headers["authorization"].partition(" ")[2],
+                                   r.query_params.get("group"), True)
 
 
 async def members(r: Request):
@@ -310,6 +327,7 @@ async def group_info(_: Request):
 
 app = Starlette(exception_handlers=HANDLERS, routes=[
     Route("/auth/members", members),
+    Route("/auth/research", research),
     Route("/auth/group", group_info),
     Route("/health", health("auth", fake=False)),
     Route("/auth/register", register, methods=["POST"]),
