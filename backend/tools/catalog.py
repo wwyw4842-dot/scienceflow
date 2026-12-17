@@ -12,26 +12,69 @@ BOTS: dict = _DATA["bots"]          # 固定的五个。自己建的见 backend/
 WRITES = frozenset(_DATA["writes"])
 MCP_OF = {t: m for m, x in MCPS.items() for t in x["tools"]}
 PEOPLE = {"pi": "张老师", "jia": "甲", "yi": "乙"}
-NAMES = {"main": "总管", "write": "写作 Bot", "stat": "统计 Bot", "check": "检查 Bot", "gate": "把关 Bot"}
-OWNER = {"write": "jia", "stat": "yi", "gate": "pi"}     # 哪个 Bot 归谁。总管和检查 Bot 没有主人，自己建的归建它的人
+NAMES = {"main": "Orchestrator", "write": "Writer", "stat": "Analyst", "check": "Verifier", "gate": "Gate"}
+MARKS = {"main": "O", "write": "W", "stat": "A", "check": "V", "gate": "G"}
+JOBS = {
+    "main": "全局课题统筹、记忆锚点核对与跨模块调度",
+    "write": "文献引证、写作规范挑选与论文多版本撰稿",
+    "stat": "数据探测、统计/机器学习建模、独立复算与图表产物",
+    "check": "同行质检、数字出处回链、论断核查与旁注提醒",
+    "gate": "多版分歧证据比对、锚点仲裁与导师定稿准入",
+}
+OWNER = {"write": "jia", "stat": "yi", "gate": "pi"}     # 哪个 Bot 归谁。Orchestrator 和 Verifier 没有主人，自己建的归建它的人
+MODULE_IDS = tuple(m for m in MCPS if m != "toolbox")
 
 # Bot 自带的，不归哪个 MCP，由 crew 接。都是组长用的，子 Agent 用不了
 BUILT_IN = frozenset(_DATA["built_in"])
 DISPATCH, COLLECT, MERGE, READ, PARAGRAPH, NOTE = _DATA["built_in"]
 
 
-def tools_of(bot: str) -> frozenset:
-    """这个 Bot 挂了的 MCP 里的全部工具。自己建的和写作 Bot 一样多"""
-    return frozenset(t for m in BOTS.get(bot, BOTS["write"]) for t in MCPS[m]["tools"])
+def default_spec(bot: str) -> dict:
+    """5 个预置席位与自建席位的默认模块封装定义。"""
+    is_preset = bot in BOTS
+    mods = [m for m in BOTS.get(bot, BOTS["write"]) if m != "toolbox"]
+    return {
+        "id": bot,
+        "name": NAMES.get(bot, bot),
+        "mark": MARKS.get(bot, (bot[:1] or "B").upper()),
+        "job": JOBS.get(bot, ""),
+        "modules": mods,
+        "canWriteDraft": (bot in ("main", "write")) if is_preset else True,
+        "canSaveTable": bot == "stat",
+        "preset": is_preset,
+    }
 
 
-def for_lead(bot: str) -> frozenset:
-    return tools_of(bot) | BUILT_IN
+def normalize_modules(modules: list[str] | tuple[str, ...] | None, fallback_bot: str = "write") -> list[str]:
+    if modules is None:
+        return default_spec(fallback_bot)["modules"]
+    seen: list[str] = []
+    for m in modules:
+        if isinstance(m, str) and m in MODULE_IDS and m not in seen:
+            seen.append(m)
+    return seen
 
 
-def for_sub(bot: str) -> frozenset:
-    """子 Agent 只查不写，也不能找人、不能再往下派"""
-    return tools_of(bot) - WRITES - frozenset(MCPS["messages"]["tools"])
+def tools_of(bot: str, spec: dict | None = None) -> frozenset:
+    """根据 Bot 封装对象挂载的模块列表计算可用 MCP 工具（toolbox 始终内置挂载）。"""
+    mods = normalize_modules(spec.get("modules") if isinstance(spec, dict) and "modules" in spec else None, bot)
+    active_mcps = [*mods, "toolbox"]
+    return frozenset(t for m in active_mcps if m in MCPS for t in MCPS[m]["tools"])
+
+
+def for_lead(bot: str, spec: dict | None = None) -> frozenset:
+    """按 Bot 封装配置动态计算组长可用工具集（严格按挂载模块与 canWriteDraft / canSaveTable 放行）。"""
+    cfg = {**default_spec(bot), **(spec or {})}
+    can_write_draft = bool(cfg.get("canWriteDraft", (bot in ("main", "write") or bot not in BOTS)))
+    can_save_table = bool(cfg.get("canSaveTable", bot == "stat"))
+    built_in = BUILT_IN if can_write_draft else (BUILT_IN - {PARAGRAPH})
+    mcp_tools = tools_of(bot, cfg) - (frozenset() if can_save_table else {"save_table"})
+    return mcp_tools | built_in
+
+
+def for_sub(bot: str, spec: dict | None = None) -> frozenset:
+    """子 Agent 继承所属模块的分析/检索/代码计算工具及 read_draft 读稿权，不越界写入、不递归派活。"""
+    return (for_lead(bot, spec) - BUILT_IN - WRITES - {"draft_handoff"}) | {READ}
 
 
 def _obj(need: str = "", /, **props) -> dict:
@@ -92,7 +135,7 @@ INPUTS: dict[str, tuple[str, dict]] = {
     DISPATCH: (_about(DISPATCH), _obj(
         "why jobs", why=_s("打算怎么干，一句话，人看得到"),
         jobs=_list(_obj("name do", name=_s("几个字的名字"), do=_s("做什么，一两句话，给它需要的材料"), done=_s("怎样算做好，一句话"),
-                        bot=_s("交给哪个 Bot 的小组。只有总管能填，不填就是自己的子 Agent"),
+                        bot=_s("交给哪个 Bot 的小组，不填就是自己的子 Agent"),
                         n={"type": "integer", "description": "让第几个接着改。新的活不填"}), "一件一条，互不影响的一起派"))),
     COLLECT: (_about(COLLECT), _obj(wait={"type": "number", "description": "最多等几秒，不填就是 50"})),
     MERGE: (_about(MERGE), _obj(

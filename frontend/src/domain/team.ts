@@ -36,13 +36,13 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
   if (bot === 'stat') {
     const r = robust(s)
     if (!r.over) out.push({ what: '稳健性检验', from: 'yi', state: 'doing', note: `跑完 ${r.done} 组，还有 ${3 - r.done} 组${r.held ? `，其中 ${r.held} 组被叫停` : ''}` })
-    if (next === 'test') out.push({ what: '补倒 U 型检验', from: 'main', state: 'doing', note: '总管直接派来的' })
+    if (next === 'test') out.push({ what: '补倒 U 型检验', from: 'main', state: 'doing', note: 'Orchestrator 直接派来的' })
   }
   if (bot === 'write') {
-    if (next === 'test' || next === 'draft') out.push({ what: '用表 3 写新的一稿', from: 'main', state: next === 'draft' ? 'doing' : 'wait', note: next === 'draft' ? '初稿留着' : '等统计 Bot 算完' })
+    if (next === 'test' || next === 'draft') out.push({ what: '用表 3 写新的一稿', from: 'main', state: next === 'draft' ? 'doing' : 'wait', note: next === 'draft' ? '初稿留着' : '等 Analyst 算完' })
     if (next === 'note') out.push({ what: '照张老师的批注写新的一稿', from: 'gate', state: 'doing', note: '上一稿留着' })
   }
-  if (bot === 'check' && next) out.push({ what: '查新的一稿', from: 'main', state: 'wait', note: '等写作 Bot 写完' })
+  if (bot === 'check' && next) out.push({ what: '查新的一稿', from: 'main', state: 'wait', note: '等 Writer 写完' })
   // 支线和张老师派的任务：乙的归统计 Bot，甲的归写作 Bot
   const mine = { stat: 'yi', write: 'jia' }[bot as 'stat' | 'write']
   for (const n of s.nodes) if ((n.side || (n.task && s.messages.find((m) => m.id === n.task)?.task === 'open')) && n.owner === mine) out.push({ what: n.title, from: 'pi', state: 'wait', note: `${n.side ? '张老师另开的支线' : '张老师派的任务'}。演示版没有录制，先排着` })
@@ -54,8 +54,8 @@ export function queueOf(s: AppState, bot: BotId): Slot[] {
 }
 
 export const RULES = [
-  '派活不用先问谁。总管直接派，主人看得到，随时能叫停、改方向。',
-  '总管不排队。每个小组同时最多做 3 趟，多的排着。',
+  '派活不用先问谁。Orchestrator 直接派，主人看得到，随时能叫停、改方向。',
+  'Orchestrator 不排队。每个小组同时最多做 3 趟，多的排着。',
   '“问一句”不用排队，马上答。',
   '新算的、新写的都另存一份，旧的不动。',
   '锚点改了，手上的接着做，旧结果标上“按旧锚点算的”。',

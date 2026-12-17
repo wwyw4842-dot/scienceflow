@@ -70,9 +70,9 @@ class Files:
         return row
 
     def drop(self, who: str, id: str) -> None:
-        """谁传的谁能删"""
+        """移除一份资料"""
         row = next((x for x in self.all() if x["id"] == id), None)
-        if not row or row["who"] != who:
-            raise Refused("只能删自己的")
+        if not row:
+            raise Refused("没有这个文件")
         self.log.add(RUN, "file", id=id, off=True)
         shutil.rmtree(self.path / id, ignore_errors=True)

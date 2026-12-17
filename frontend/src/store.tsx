@@ -1,7 +1,7 @@
 import * as api from '../api'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { whoIn } from './domain/account'
-import { setOwnBots } from './domain/bots'
+import { DEFAULT_MODULES, isCore, setOwnBots } from './domain/bots'
 import { MEMBERS } from './domain/copy'
 import { fold, when, type Ev } from './domain/fold'
 import { publicMemory } from './domain/memory'
@@ -11,12 +11,14 @@ import { RESULT, carry, nowOf, paperOf, type Part } from './domain/paper'
 import { ahead, blank, counts, outgoing, ownSeq, step, take, type Shared, type Waiting } from './domain/sync'
 import { orderOf, runs, type Run } from './domain/runs'
 import { AUTO, SCHEMA, autoStep, isStopped, initialState, reduce, stateAt, type Action, type AutoStep } from './domain/state'
-import type { AppState, ArtifactId, BotId, KeyRow, NumRef, OwnBot, OwnId, Role, Show, TeamFile } from './domain/types'
+import { setLiveArtifacts, type ArtifactDef } from './domain/stats'
+import type { AppState, ArtifactId, BotId, KeyRow, NumRef, OwnBot, OwnId, PresetOverride, Role, Show, TeamFile } from './domain/types'
 import { gap, lengthOf, reel } from './replay/reel'
 
 const KEY = 'scienceflow-prototype'
-/** 没开后端时，自己建的 Bot 存在这里 */
+/** 没开后端时，自己建的 Bot 与预置覆盖存在这里 */
 const BOTS_KEY = 'scienceflow-bots'
+const PRESETS_KEY = 'sf-presets-v1'
 
 /** after：做完以后的状态，只在本机内存里；ids：这次会干的几趟活；tick：放到第几拍。ids 为空就只显示一句话。auto：总管自己接着做的，没人点 */
 export interface Job { title: string; after: AppState | null; ids: string[]; tick: number; auto?: AutoStep }
@@ -43,6 +45,9 @@ interface Store {
   skip: () => void
   /** 后端开着没有。codex 才真跑，其余照旧放录制 */
   agent: api.Agent
+  engine: api.Engine
+  canPackage: boolean
+  checkAgent: () => void
   /** 后端推来的事件，只在内存里，换人就清空。别人私下的活后端不会推过来 */
   events: Ev[]
   /** 录好的引言，放过的，和放到一半的 */
@@ -56,11 +61,12 @@ interface Store {
   look: (part: string, ver?: string) => void
   /** 自己建的 Bot，没删的。known：名单拿到了没有 */
   mine: OwnBot[]
+  presets: Record<string, PresetOverride>
   known: boolean
   /** 建一个，还回编号；不行就还回原因 */
-  makeBot: (x: { name: string; job: string; color?: string }) => Promise<{ id: OwnId } | { error: string }>
-  setBot: (x: { id: OwnId; name?: string; job?: string; soul?: string }) => Promise<boolean>
-  dropBot: (id: OwnId) => void
+  makeBot: (x: api.NewBotInput) => Promise<{ id: OwnId } | { error: string }>
+  setBot: (x: api.BotPatch) => Promise<boolean>
+  dropBot: (id: OwnId) => Promise<boolean>
   /** 正在往后端送的话，还没开工 */
   asking: { key: string; text: string }[]
   /** 把自己打的话交给 Codex。跟总管说的大家看得到，跟别的 Bot 说的只有自己看得到。没送到就是 false */
@@ -74,6 +80,7 @@ interface Store {
   lib: api.Library | null
   flip: (what: string, x: api.Made) => void
   allow: (id: string, yes: boolean) => void
+  addMcp: (x: api.AddMcpInput) => Promise<api.Got<api.AddMcpReply>>
   /** 全组的资料，新的在前。人传的、Bot 跑出来的都在，存在后端 */
   files: TeamFile[]
   share: (list: File[]) => void
@@ -123,10 +130,10 @@ export function useLive(): { r: Run; t: number }[] {
 
 /** 全部记录：录好的，加上真跑的。正在放的时候，手上那趟已经收尾的，先按收尾后的样子显示，免得看着像两趟一起做 */
 export function useRuns(): Run[] {
-  const { s, job, events, agent, reels, mine } = useStore()
-  // mine 变了也重来一遍：名字要跟着换
-  const real = useMemo(() => fold(events), [events, mine])
-  const tapes = useMemo(() => reels.flatMap((x) => fold(x.events).map((r) => ({ ...r, order: orderOf(x.show.id) + 0.3 }))), [reels, mine])
+  const { s, job, events, agent, reels, mine, presets } = useStore()
+  // mine 或 presets 变了也重来一遍：名字要跟着换
+  const real = useMemo(() => fold(events), [events, mine, presets])
+  const tapes = useMemo(() => reels.flatMap((x) => fold(x.events).map((r) => ({ ...r, order: orderOf(x.show.id) + 0.3 }))), [reels, mine, presets])
   return useMemo(() => {
     const then = job?.after ? runs(job.after) : []
     const now = runs(s).map((r) => (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r)
@@ -168,6 +175,14 @@ function readBots(): OwnBot[] {
     return []
   }
 }
+function readPresets(): Record<string, PresetOverride> {
+  try {
+    const x = JSON.parse(localStorage.getItem(PRESETS_KEY) ?? '{}')
+    return x && typeof x === 'object' && !Array.isArray(x) ? x : {}
+  } catch {
+    return {}
+  }
+}
 const readRoute = (): Route => {
   const [page, id, ...rest] = location.hash.replace(/^#\/?/, '').split('/')
   const sub = rest.length ? rest.join('/') : undefined
@@ -184,6 +199,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [source, showSource] = useState<Store['source']>(null)
   const [panel, setPanel] = useState<Panel>(null)
   const [local, setLocal] = useState(readBots)
+  const [localPresets, setLocalPresets] = useState(readPresets)
   const live = useRef(s)
   const me = useRef(who)
   const timer = useRef(0)
@@ -210,6 +226,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 同一浏览器开三个窗口时，状态互相同步
     const onStorage = (e: StorageEvent) => {
       if (e.key === BOTS_KEY) setLocal(readBots())
+      if (e.key === PRESETS_KEY) setLocalPresets(readPresets())
       if (e.key !== KEY || joined.current?.on) return
       const next = load()
       live.current = next
@@ -388,10 +405,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (job?.auto && job.auto !== next) { clearInterval(timer.current); ending.current = null; setJob(null) }
     else if (!job && next && who) start(AUTO[next], [{ type: 'auto', step: next }], undefined, next)
   }, [job, next, who, s.epoch, start])
-  /* ---------- 真跑：接本机的 Codex ---------- */
+  /* ---------- 真跑：接本机的 Codex / CodeBuddy ---------- */
   const [agent, setAgent] = useState<api.Agent | null>(null)
+  const [engine, setEngine] = useState<api.Engine>('codex')
+  const [canPackage, setCanPackage] = useState(false)
   // 写明是推给谁的：换人的那一下，也不会露出上一个人私下的活
-  const [got, setGot] = useState<{ who: Role | null; events: Ev[]; lib: api.Library | null; bots: OwnBot[] | null }>({ who, events: [], lib: null, bots: null })
+  const [got, setGot] = useState<{ who: Role | null; events: Ev[]; lib: api.Library | null; bots: OwnBot[] | null; presets: Record<string, PresetOverride>; tables: Record<string, ArtifactDef> }>({ who, events: [], lib: null, bots: null, presets: {}, tables: {} })
   const fresh = got.who === who
   const events = useMemo(() => (fresh ? got.events : []), [fresh, got.events])
   const lib = fresh ? got.lib : null
@@ -399,7 +418,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** 事件收到第几号 */
   const last = useRef(0)
   useEffect(() => {
-    setGot({ who, events: [], lib: null, bots: null })
+    setGot({ who, events: [], lib: null, bots: null, presets: {}, tables: {} })
+    setLiveArtifacts({})
     setAgent(null)
     if (!who || !team || (team.on && team.person?.id !== who)) return
     const from = team.on ? team.from ?? 0 : 0
@@ -412,6 +432,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const now = await api.hello(who)
       if (!on) return
       setAgent(now)
+      setEngine(api.currentEngine())
+      setCanPackage(api.hasLocalPackage())
       if (now !== 'off')
         stop = api.follow(who, last.current, (e) => { if (e.seq > last.current) { last.current = e.seq; if (!counts(e, team.on, from)) return; if (e.kind === 'act') return hear(e); setGot((x) => (x.who === who ? { ...x, events: [...x.events, e] } : x)) } }, () => { setAgent('off'); wait = window.setTimeout(() => void dial(true), 3000) })
       // 一开始就没开，就不再问；用着用着断了，隔几秒再问，通了从最后一号补齐
@@ -419,45 +441,80 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     void dial(false)
     // 去别处登录、填 key 回来，再问一次就变
-    const back = () => { if (document.visibilityState === 'visible') void api.hello(who).then((now) => on && setAgent((x) => (x && x !== 'off' && now !== 'off' ? now : x))) }
+    const back = () => { if (document.visibilityState === 'visible') void api.hello(who).then((now) => { if (!on) return; setAgent((x) => (x && x !== 'off' && now !== 'off' ? now : x)); setEngine(api.currentEngine()); setCanPackage(api.hasLocalPackage()) }) }
     addEventListener('focus', back)
     addEventListener('hashchange', back)
     return () => { on = false; stop(); clearTimeout(wait); removeEventListener('focus', back); removeEventListener('hashchange', back) }
     // 只在换人、登录、退出时重连，不跟着别的状态走
   }, [who, team?.on, team?.from, team?.person?.id, !team, hear])
+  const checkAgent = useCallback(() => {
+    const as = me.current
+    if (!as) return
+    void api.hello(as).then((now) => {
+      if (me.current !== as) return
+      setAgent((x) => (x && x !== 'off' && now !== 'off' ? now : x))
+      setEngine(api.currentEngine())
+      setCanPackage(api.hasLocalPackage())
+    })
+  }, [])
   const on = !!agent && agent !== 'off'
-  // 做完一趟活，工具箱里可能多了东西
-  const ended = events.findLast((e) => e.kind === 'end' || (e.kind === 'step' && e.data.mcp === 'toolbox'))?.seq
+  // 做完一趟活，工具箱与实跑结果表可能多了东西
+  const ended = events.findLast((e) => e.kind === 'end' || (e.kind === 'step' && (e.data.mcp === 'toolbox' || e.data.mcp === 'tables')))?.seq
   const reload = useCallback(async () => {
     const as = me.current
-    const x = as && (await api.library(as))
-    setGot((g) => (g.who === as ? { ...g, lib: x && 'skills' in x ? x : null } : g))
+    if (!as) return
+    const [x, tables] = await Promise.all([api.library(as), api.fetchResearchTables(as)])
+    if (me.current !== as) return
+    setLiveArtifacts(tables)
+    setGot((g) => (g.who === as ? { ...g, lib: x && 'skills' in x ? x : null, tables } : g))
   }, [])
   useEffect(() => { if (on) void reload() }, [on, who, ended, reload])
   const then = useCallback(async (x: Promise<api.Got<object>>) => { const r = await x; if ('error' in r && r.error) notify(String(r.error)); void reload() }, [notify, reload])
   const flip = useCallback<Store['flip']>((what, x) => void then(api.flip(role, what, x)), [role, then])
   const allow = useCallback<Store['allow']>((id, yes) => void then(api.allow(role, id, yes)), [role, then])
+  const addMcp = useCallback<Store['addMcp']>(async (x) => {
+    const r = await api.addMcp(role, x)
+    if (!('error' in r)) await reload()
+    return r
+  }, [role, reload])
 
-  /* ---------- 自己建的 Bot ---------- */
+  /* ---------- 自己建的 Bot 与预置覆盖 ---------- */
   // 开了后端听后端的；没开就用存在浏览器里的。用着用着断了，名单先留着
   const bots = useMemo(() => (fresh && got.bots ? got.bots : on || !agent ? [] : local.filter((b) => b.who === who && !b.off)), [fresh, got.bots, on, agent, local, who])
+  const presets = useMemo(() => (fresh && got.bots ? got.presets : on || !agent ? {} : localPresets), [fresh, got.bots, got.presets, on, agent, localPresets])
   const offline = !on && !(fresh && got.bots)
   const known = !!agent && (!on || !!(fresh && got.bots))
-  // 名字要在画之前就认得出来
-  useMemo(() => setOwnBots(bots), [bots])
+  // 名字、角标与挂载模块要在画之前就认得出来
+  useMemo(() => setOwnBots(bots, presets), [bots, presets])
   const listed = events.findLast((e) => e.kind === 'bots')?.seq
-  const takeBots = useCallback((as: Role, x: api.Got<{ bots: OwnBot[] }>) => { if ('bots' in x && Array.isArray(x.bots)) setGot((g) => (g.who === as ? { ...g, bots: x.bots } : g)) }, [])
+  const takeBots = useCallback((as: Role, x: api.Got<api.BotsReply>) => { if ('bots' in x && Array.isArray(x.bots)) setGot((g) => (g.who === as ? { ...g, bots: x.bots, presets: x.presets ?? {} } : g)) }, [])
   useEffect(() => { if (on && who) void api.bots(who).then((x) => takeBots(who, 'bots' in x ? x : { bots: [] })) }, [on, who, listed, takeBots])
   const keepBots = useCallback((change: (list: OwnBot[]) => OwnBot[]) => {
     const next = change(readBots())
     try { localStorage.setItem(BOTS_KEY, JSON.stringify(next)) } catch { /* 无痕模式下不能存，这次打开还能用 */ }
     setLocal(next)
   }, [])
+  const keepPresets = useCallback((change: (map: Record<string, PresetOverride>) => Record<string, PresetOverride>) => {
+    const next = change(readPresets())
+    try { localStorage.setItem(PRESETS_KEY, JSON.stringify(next)) } catch { /* 无痕模式下不能存，这次打开还能用 */ }
+    setLocalPresets(next)
+  }, [])
   const makeBot = useCallback<Store['makeBot']>(async (x) => {
     if (!offline && !on) return { error: '断开了，等一下再试' }
     if (offline) {
       const id = `b${Math.random().toString(16).slice(2, 10)}` as OwnId
-      keepBots((list) => [...list, { ...x, id, who: role, at: new Date().toISOString() }])
+      const name = x.name.trim()
+      keepBots((list) => [...list, {
+        ...x,
+        id,
+        name,
+        mark: (x.mark?.trim() || [...name][0] || 'B').toUpperCase(),
+        modules: x.modules ?? DEFAULT_MODULES.write,
+        canWriteDraft: x.canWriteDraft ?? true,
+        canSaveTable: x.canSaveTable ?? false,
+        who: role,
+        at: new Date().toISOString(),
+      }])
       return { id }
     }
     const r = await api.makeBot(role, x)
@@ -466,15 +523,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return { id: r.id }
   }, [on, offline, role, keepBots, takeBots])
   const setBot = useCallback<Store['setBot']>(async (x) => {
-    if (offline) { keepBots((list) => list.map((b) => (b.id === x.id && b.who === role ? { ...b, ...x } : b))); return true }
+    if (offline) {
+      if (isCore(x.id)) {
+        const coreId = x.id
+        keepPresets((map) => {
+          const next = { ...map }
+          if (x.reset) {
+            delete next[coreId]
+            return next
+          }
+          const prev = next[coreId] ?? { id: coreId }
+          const name = x.name?.trim()
+          const firstMark = x.mark !== undefined ? [...x.mark.trim()][0]?.toUpperCase() : undefined
+          const mark = x.mark !== undefined
+            ? (firstMark || (name ? [...name][0]?.toUpperCase() : prev.mark))
+            : (name ? [...name][0]?.toUpperCase() : prev.mark)
+          next[coreId] = {
+            ...prev,
+            id: coreId,
+            ...(name !== undefined && { name }),
+            ...(mark !== undefined && { mark }),
+            ...(x.job !== undefined && { job: x.job.trim() }),
+            ...(x.soul !== undefined && { soul: x.soul }),
+            ...(x.modules !== undefined && { modules: x.modules }),
+            ...(x.canWriteDraft !== undefined && { canWriteDraft: x.canWriteDraft }),
+            ...(x.canSaveTable !== undefined && { canSaveTable: x.canSaveTable }),
+          }
+          return next
+        })
+        return true
+      }
+      keepBots((list) => list.map((b) => {
+        if (b.id !== x.id || b.who !== role) return b
+        const name = x.name?.trim() ?? b.name
+        const firstMark = x.mark !== undefined ? [...x.mark.trim()][0]?.toUpperCase() : undefined
+        const mark = x.mark !== undefined ? (firstMark || [...name][0]?.toUpperCase() || 'B') : (x.name !== undefined ? [...name][0]?.toUpperCase() || b.mark : b.mark)
+        return {
+          ...b,
+          ...(x.name !== undefined && { name }),
+          ...(mark !== undefined && { mark }),
+          ...(x.job !== undefined && { job: x.job.trim() }),
+          ...(x.soul !== undefined && { soul: x.soul }),
+          ...(x.modules !== undefined && { modules: x.modules }),
+          ...(x.canWriteDraft !== undefined && { canWriteDraft: x.canWriteDraft }),
+          ...(x.canSaveTable !== undefined && { canSaveTable: x.canSaveTable }),
+        }
+      }))
+      return true
+    }
     const r = await api.setBot(role, x)
     if ('error' in r) { notify(r.error); return false }
     takeBots(role, r)
     return true
-  }, [offline, role, keepBots, takeBots, notify])
-  const dropBot = useCallback<Store['dropBot']>((id) => {
-    if (offline) return keepBots((list) => list.map((b) => (b.id === id && b.who === role ? { ...b, off: true } : b)))
-    void api.dropBot(role, id).then((r) => ('error' in r ? notify(r.error) : takeBots(role, r)))
+  }, [offline, role, keepBots, keepPresets, takeBots, notify])
+  const dropBot = useCallback<Store['dropBot']>(async (id) => {
+    if (offline) {
+      keepBots((list) => list.map((b) => (b.id === id && b.who === role ? { ...b, off: true } : b)))
+      return true
+    }
+    const r = await api.dropBot(role, id)
+    if ('error' in r) { notify(r.error); return false }
+    takeBots(role, r)
+    return true
   }, [offline, role, keepBots, takeBots, notify])
 
   /* ---------- 录好的引言，和右边的稿子 ---------- */
@@ -573,7 +683,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [role, notify])
   const login = useCallback(() => void api.login(role).then((r) => notify('error' in r && r.error ? String(r.error) : '登录页在浏览器里打开了')), [role, notify])
 
-  const skip = useCallback(() => ending.current?.end(), [])
+  const skip = useCallback(() => { ending.current?.end(); setTape(null) }, [])
 
   const go = useCallback((to: string) => {
     location.hash = '/' + to
@@ -619,8 +729,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit])
 
   const value = useMemo(
-    () => ({ s, role, signedIn: !!who, team, profile, saveName, research: api.research, teamMembers: api.teamMembers, checkGroup: api.checkGroup, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
-    [s, role, who, team, profile, saveName, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, events, reels, tape, playReel, paper, view, look, bots, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
+    () => ({ s, role, signedIn: !!who, team, profile, saveName, research: api.research, teamMembers: api.teamMembers, checkGroup: api.checkGroup, teamIn, teamOut, teamKeys, route, job, toast, source, panel, setPanel, act, play, skip, agent: agent ?? 'off', engine, canPackage, checkAgent, events, reels, playing: tape?.id ?? null, playReel, paper, view, look, mine: bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load: load_, folders, login, go, setRole, signOut, jump, notify, showSource }),
+    [s, role, who, team, profile, saveName, teamIn, teamOut, teamKeys, route, job, toast, source, panel, act, play, skip, agent, engine, canPackage, checkAgent, events, reels, tape, playReel, paper, view, look, bots, presets, known, makeBot, setBot, dropBot, asking, tell, dropChat, begin, steer, lib, flip, allow, addMcp, files, share, dropFile, load_, folders, login, go, setRole, signOut, jump, notify],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -151,7 +151,7 @@ describe('人来改记忆', () => {
   it('每次改动都在过程追溯里留一行，写明谁做的', () => {
     let s = add(initialState())
     s = apply(s, { type: 'memoDrop', as: 'jia', id: s.memos[0].id }, { type: 'memoRestore', as: 'jia', id: s.memos[0].id })
-    expect(s.trace.slice(-3).map((e) => `${e.by} ${e.title}`)).toEqual(['jia 让写作 Bot 记住一条', 'jia 让写作 Bot 忘掉一条', 'jia 恢复了写作 Bot 的一条记忆'])
+    expect(s.trace.slice(-3).map((e) => `${e.by} ${e.title}`)).toEqual(['jia 让Writer 记住一条', 'jia 让Writer 忘掉一条', 'jia 恢复了Writer 的一条记忆'])
   })
   it('聊天里说“记住”，就加一条；别人的 Bot 会说明为什么不行', () => {
     expect(toRemember('记住：表格都放到附录')).toBe('表格都放到附录')
@@ -209,7 +209,7 @@ describe('教过什么，别人试不出来', () => {
     expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'pi')).toBeNull()
     expect(whyNot(s, null, 'write', '张老师不喜欢长句', 'jia')).toContain('已经记着')
   })
-  it('记给总管的，回答里就写明大家都看得到；记给自己 Bot 的，写明只有自己', () => {
+  it('记给 Orchestrator 的，回答里就写明大家都看得到；记给自己 Bot 的，写明只有自己', () => {
     expect(answer('main', '记住：周会改到周五', initialState(), 'jia')).toContain('大家都看得到')
     expect(answer('write', '记住：周会改到周五', initialState(), 'jia')).toContain('只有你看得到')
   })
@@ -246,8 +246,8 @@ describe('检查只提醒，结果大家都能看', () => {
   })
 })
 
-describe('总管的计划', () => {
-  it.each(stages)('第 %i 步：前五件一件接一件，正在做的和总管自己接着做的对得上；后三件随时能做', (i) => {
+describe('Orchestrator 的计划', () => {
+  it.each(stages)('第 %i 步：前五件一件接一件，正在做的和 Orchestrator 自己接着做的对得上；后三件随时能做', (i) => {
     const s = stateAt(i)
     const list = plan(s)
     const now = list.filter((x) => x.state === 'now')

@@ -135,12 +135,37 @@ export interface TraceEvent {
 /** 这一段走到哪了。从稿子推出来，只用来显示，不用来拦人 */
 export type Phase = 'empty' | 'untested' | 'ready' | 'forked' | 'chosen' | 'final'
 
-/** 固定的五个，大家都有 */
+/** 固定的五个预置模块席位 */
 export type CoreBot = 'main' | 'write' | 'stat' | 'check' | 'gate'
+/** 可选挂载的 7 大业务能力模块（toolbox 始终内置挂载） */
+export type ModuleId = 'memory' | 'norms' | 'notes' | 'stats' | 'tables' | 'checks' | 'messages'
 /** 自己建的，编号由后端给。只有建它的人看得到 */
 export type OwnId = string & { readonly own: true }
 export type BotId = CoreBot | OwnId
-export interface OwnBot { id: OwnId; name: string; job: string; who: Role; at: string; color?: string; soul?: string; off?: boolean }
+export interface PresetOverride {
+  id: CoreBot
+  name?: string
+  mark?: string
+  job?: string
+  soul?: string
+  modules?: ModuleId[]
+  canWriteDraft?: boolean
+  canSaveTable?: boolean
+}
+export interface OwnBot {
+  id: OwnId
+  name: string
+  mark?: string
+  job: string
+  who: Role
+  at: string
+  color?: string
+  soul?: string
+  modules?: ModuleId[]
+  canWriteDraft?: boolean
+  canSaveTable?: boolean
+  off?: boolean
+}
 /** 能发消息的一方：人或 Bot */
 export type Party = Role | BotId
 

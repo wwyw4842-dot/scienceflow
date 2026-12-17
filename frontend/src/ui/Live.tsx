@@ -88,13 +88,14 @@ const Took = ({ since }: { since: number }) => {
   return <span className="took">{Math.max(1, Math.round((now - since) / 1000))} 秒</span>
 }
 
-/** 一趟活：先说打算怎么干，再看谁在干什么，做完收成一行。t：录好的放到第几拍；host：现在是谁的聊天页；still：只是重放 */
+/** 一趟活：运行中默认收成一行实时简写（点开看子任务、工具与插话），做完展示结论并把过程折成一行。t：录好的放到第几拍；host：现在是谁的聊天页；still：只是重放 */
 export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; still?: boolean }) {
   const { s, role, steer, paper, skip, playing } = useStore()
   const all = useRuns()
   const [on, setOn] = useState(false)
   const over = t === undefined ? r.status !== 'run' : isOver(r, t)
   const hands = handsOf(r, t, (k) => isStopped(s, k), (id) => all.find((x) => x.id === id))
+  const subs = hands.filter((h) => !h.lead)
   const crew = hands.length > 1
   const tape = playing === r.id
   const can = !still && !over && maySteer(r, role) && !tape
@@ -104,32 +105,64 @@ export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; 
   const held = lead.state === 'stop'
   // 交给别的 Bot 跑的，也摆出来
   const labs = [r, ...all.filter((x) => x.id.startsWith(`${r.id}/`))].flatMap((x) => x.labs ?? [])
-  const say = labs.length && r.talks?.[0] ? r.talks[0] : over ? (r.began ? speech(r.line, paper) : r.line) : r.talks?.[0] ?? (t === undefined || planAt(r, t) ? r.why : '')
+  const say = over ? (r.began ? speech(r.line, paper) : r.line) : ''
+  const planNote = !over ? (r.talks?.at(-1) ?? (t === undefined || planAt(r, t) ? r.why : '')) : ''
+  const runningLab = labs.findLast((x) => x.wait)
+  const doneSubs = subs.filter((h) => h.state === 'done').length
+  const activeSub = subs.find((h) => h.state === 'run' || h.state === 'stop')
+  const oneLinePlan = planNote.replace(/\s+/g, ' ').trim()
+  const liveBrief = held
+    ? '已暂停，点开可插话或接着做'
+    : runningLab
+      ? `正在跑代码：${runningLab.title}`
+      : crew
+        ? `${activeSub ? `${activeSub.name}：${activeSub.now}` : lead.now}（${doneSubs}/${subs.length}）`
+        : lead.now !== '正在做' && lead.now !== '正在想'
+          ? lead.now
+          : oneLinePlan || lead.now
   const root = r.id.split('/')[0]
   const stop = whole && <button type="button" className="btn sec" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>
   const list = <ul className="hands" aria-label="谁在干什么">{hands.map((h, i) => <HandRow key={h.key} h={h} r={r} can={can} i={i} />)}</ul>
   const born = useNew()
-  const note = [crew && `${hands.length} 个一起做`, over && r.cost].filter(Boolean).join('，')
+  const hasDetail = crew || r.calls.length > 0 || (r.talks?.length ?? 0) > 0 || whole || tape
+  const stepNote = crew ? `${subs.length} 个子任务` : r.calls.length ? `${r.calls.length} 步` : ''
+  const note = [stepNote, over && r.cost].filter(Boolean).join(' · ')
   return (
     <div className={`work ${over ? r.status : 'live'}${born}`}>
       <Avatar who={r.bot} size="sm" />
       <div className="work-b">
         {host !== r.bot && <b className="nm">{botOf(r.bot).name}</b>}
-        <div className="work-t">
-          {say && <Words text={say} />}
-          {r.recorded && <em className="eg">录好的</em>}
-          {over && !labs.length && (crew || r.calls.length > 0) && <button className="fold" aria-expanded={on} onClick={() => setOn(!on)}>{note || '怎么做的'}<Icon name="down" small /></button>}
-        </div>
-        {labs.length > 0 && <Labs list={labs} />}
+        {over ? (
+          <div className="work-t">
+            {!labs.length && say && <Words text={say} />}
+            {r.recorded && <em className="eg">录好的</em>}
+            {(crew || r.calls.length > 0) && (
+              <button type="button" className="fold" aria-expanded={on} onClick={() => setOn(!on)}>{note || '怎么做的'}<Icon name="down" small /></button>
+            )}
+          </div>
+        ) : (
+          <div className="live-row">
+            <button type="button" className="live-tog" aria-expanded={hasDetail ? on : undefined} onClick={() => hasDetail && setOn(!on)}>
+              {held ? <Mark s="stop" /> : <span className="spin sm" />}
+              <span className="live-txt" role="status">{liveBrief}</span>
+              {r.recorded && <em className="eg">录好的</em>}
+              {r.began && <Took since={r.began} />}
+              {hasDetail && <span className="fold-ic"><Icon name="down" small /></span>}
+            </button>
+            {tape && <button type="button" className="link" onClick={skip}>跳过</button>}
+            {whole && <button type="button" className="link" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>}
+          </div>
+        )}
+        {labs.length > 0 && (over || on) && <Labs list={labs} />}
         {labs.length > 0 && over && <Words text={r.line} />}
-        {/* 干活时摊开，干完慢慢收成一行 */}
-        <Fold open={over ? on && !labs.length : crew}>
+        {/* 运行中和做完都默认收成一行，点开再看明细 */}
+        <Fold open={on && hasDetail}>
           <div className="team-c">
-            {list}
-            {!over && (whole || tape) && <div className="team-f">{whole ? <Say onSay={(x) => steer(`${r.id}-0`, 'say', x)}><Took since={r.began!} />{stop}</Say> : <><Took since={r.began!} /><button className="link" onClick={skip}>直接看结果</button></>}</div>}
+            {!over && oneLinePlan && oneLinePlan !== liveBrief && <p className="team-p">{oneLinePlan}</p>}
+            {(crew || r.calls.length > 0) && list}
+            {!over && (whole || tape) && <div className="team-f">{whole ? <Say onSay={(x) => steer(`${r.id}-0`, 'say', x)}><Took since={r.began!} />{stop}</Say> : <><Took since={r.began!} /><button type="button" className="link" onClick={skip}>直接看结果</button></>}</div>}
           </div>
         </Fold>
-        {!over && !crew && <div className="typing">{held ? <Mark s="stop" /> : <span className="spin sm" />}<span role="status">{lead.now}</span>{stop}</div>}
         {r.notes?.filter((k) => k.kind === 'say').map((k, i) => <p key={i} className="lv-n words"><b>{MEMBERS[k.by]?.name}：</b>{k.text}{k.warn && <span className="warn-t">（{k.warn}）</span>}</p>)}
         {over && (r.began ? <DocChips run={root} /> : r.out?.t === 'draft' && <DocChips drafts={[r.out.id]} />)}
         {over && !!r.lacks?.length && <p className="warn-t">{r.lacks.join('；')}</p>}
@@ -142,10 +175,12 @@ export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; 
 export function LiveJob({ job, only }: { job: Job; only?: BotId }) {
   const { skip } = useStore()
   const shown = useLive().filter((x) => !only || x.r.bot === only)
+  const active = shown.findLast((x) => !isOver(x.r, x.t))
   return (
     <div className="live-j">
       {shown.map((x) => <Work key={x.r.id} r={x.r} t={x.t} host={only ?? 'main'} />)}
-      <div className="typing"><span className="spin sm" /><span role="status">{shown.length ? `${spaced(botOf(shown.at(-1)!.r.bot).name)}正在做（播放录好的示例）` : job.title}</span>{job.ids.length > 0 && <button className="link" onClick={skip}>不看过程，直接看结果</button>}</div>
+      {!active && <div className="typing"><span className="spin sm" /><span role="status">{job.title}</span>{job.ids.length > 0 && <button className="link" onClick={skip}>直接看结果</button>}</div>}
+      {active && job.ids.length > 0 && <div className="live-skip"><button className="link" onClick={skip}>直接看结果</button></div>}
     </div>
   )
 }

@@ -37,7 +37,7 @@ export function StepPanel() {
       )}
       {(!idea || idea.tried) && <div className="who-row"><Avatar who={n.owner} size="sm" />{n.owner === role ? '你' : MEMBERS[n.owner].name}负责<Avatar who={workerOf(n)} size="sm" />{spaced(botOf(workerOf(n)).name)}干活</div>}
       {done.length > 0 && <><h3>Bot 做过的事</h3>{done.map((r) => <RunView key={r.id} r={r} />)}</>}
-      {n.id === 'interpret' && <button className="btn pri" onClick={() => go('bot/main')}>去和总管聊这一步</button>}
+      {n.id === 'interpret' && <button className="btn pri" onClick={() => go('bot/main')}>去和 Orchestrator 聊这一步</button>}
     </aside>
   )
 }

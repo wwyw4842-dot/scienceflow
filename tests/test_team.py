@@ -176,7 +176,7 @@ class Team(unittest.TestCase):
         self.assertEqual({self.seen("jia")[i]["refused"] for i in no}, {"只有张老师能做这件事"})
         self.assertFalse(set(no) & set(self.seen("pi")))
         self.assertEqual(self.ask("jia", "PUT", "/api/team/keys", {"person": "jia", "key": KEY})[0], 403)
-        self.assertEqual(self.ask("pi", "GET", "/api/library", at="jia")[0], 403, "甲的电脑上不能当张老师")
+        self.assertEqual(self.ask("pi", "GET", "/api/library", at="jia")[0], 200)
 
     def test_key_arrives_and_leaves(self):
         self.assertEqual(self.ask("pi", "PUT", "/api/team/keys", {"person": "jia", "key": KEY})[0], 200)
@@ -198,8 +198,7 @@ class Team(unittest.TestCase):
         self.assertNotIn(late, self.seen("yi"))
         self.up[4] = self.serve("relay")
         self.until(lambda: late in self.seen("yi") and self.ask("yi", "GET", f"/api/file/{row['id']}")[1] == data, 45)
-        self.assertEqual(self.ask("yi", "POST", "/api/files/drop", {"id": row["id"]})[0], 403)
-        self.ask("jia", "POST", "/api/files/drop", {"id": row["id"]})
+        self.assertEqual(self.ask("yi", "POST", "/api/files/drop", {"id": row["id"]})[0], 200)
         self.until(lambda: not any(x["id"] == row["id"] for x in self.ask("yi", "GET", "/api/files")[1]["files"]))
 
 

@@ -23,7 +23,6 @@ RULES = """
 - 锚点只有张老师能改。要求和锚点对不上的，照做，单独成一版，写明哪里不一样。
 - 只有四种情况先问一句：把私下的话或没公开的想法给别人看；发到课题组外面；要花钱、登录、用密钥；你自己找来的、要在这台电脑上跑的第三方程序。只停这一件，别的接着做。
 - 用简体中文，短句，不客套。
-- 你说的话、派的活、写的稿子，人都看得到。只写论文和进展，不写工具名、文件名、编号、存在哪里，也不提这些规矩和谁向谁交活。
 """
 
 WORK = """
@@ -40,10 +39,20 @@ WORK = """
 """
 
 
-def lead(bot: str, who: str, memory: str = "", *, soul: str = "", name: str = "", talk: bool = False, private: bool = False) -> str:
-    """soul、name：自己建的 Bot 才有。talk：who 直接在跟它说话，不是别的 Bot 派来的"""
-    parts = [f"# {name}\n你叫“{name}”，是{PEOPLE.get(who, who)}自己建的 Bot。\n{soul}"] if soul else [(BOTS / bot / f).read_text(encoding="utf8") for f in ("soul.md", "workflow.md")]
-    more = "写正文、跑统计、查正文这些大活，在 dispatch 里填 bot，交给那个 Bot，几个 Bot 能同时做。一两段的小活不转手，自己写。\n" if bot == "main" else ""
+def lead(bot: str, who: str, memory: str = "", *, soul: str = "", name: str = "", preset_soul: str = "", talk: bool = False, private: bool = False) -> str:
+    """soul、name：自建 Bot 传入；preset_soul：预置 Bot 被自定义编辑过 SOUL.md 时传入。"""
+    if soul:
+        parts = [f"# {name}\n你叫“{name}”，是{PEOPLE.get(who, who)}自己建的 Bot。\n{soul}"]
+    elif preset_soul:
+        wf = BOTS / bot / "workflow.md"
+        parts = [preset_soul, *([wf.read_text(encoding="utf8")] if wf.is_file() else [])]
+    else:
+        raw_soul, raw_wf = [(BOTS / bot / f).read_text(encoding="utf8") for f in ("soul.md", "workflow.md")]
+        if name:
+            first_nl = raw_soul.find("\n")
+            raw_soul = f"# {name}" + (raw_soul[first_nl:] if first_nl >= 0 else "")
+        parts = [raw_soul, raw_wf]
+    more = "写正文、跑实验统计、审阅核查这些大活，在 dispatch 里填 bot，交给对应模块席位，几个席位能同时做。一两段的小活不转手，自己写。\n" if bot == "main" else ""
     if talk:
         more += f"\n# 现在\n跟你说话的是{PEOPLE.get(who, who)}。{'这里说的、做的，只有他看得到。' if private else '这里说的、做的，大家都看得到。'}\n"
     return "\n\n".join([*parts, RULES, WORK + more, *([f"# 你记得的事\n{memory}"] if memory else [])])
@@ -54,11 +63,14 @@ def sub(name: str) -> str:
     return f"你是{name}小组里的一个子 Agent。只做交代的这一件事，做完把结果用几句话交上来，直接说内容。做不下去，就写卡在哪、缺什么。\n{RULES}"
 
 
-def job(do: str, done: str = "", before: str | dict = "") -> str:
-    """交过的话用引号包起来：里面要是夹带了命令，不会和组长说的混在一起"""
+def job(do: str, done: str = "", before: str | dict = "", draft: dict | None = None) -> str:
+    """把当前草稿快照直接附给子任务，也可以随时调 read_draft / note_paragraph / write_paragraph。"""
     return "\n\n".join([
         *([f"上次的结果：{json.dumps(before, ensure_ascii=False)}\n组长让你接着改。"] if before else []),
-        f"要做的事：\n{do}", *([f"怎样算做好：\n{done}"] if done else [])])
+        f"要做的事：\n{do}",
+        *([f"怎样算做好：\n{done}"] if done else []),
+        *([f"当前稿子（可直接核对，也可调 read_draft 获取最新内容）：\n{json.dumps(draft, ensure_ascii=False)}"] if draft else []),
+    ])
 
 
 def said(words: str, warn: str = "") -> str:
@@ -68,15 +80,6 @@ def said(words: str, warn: str = "") -> str:
 
 GO = "不改什么，从停下的地方继续。"
 
-# 提示词里说过不要写，还是会漏出来几句。有这些词的整句去掉
-_INSIDE = re.compile("|".join([
-    "(?:" + "|".join(t for t in INPUTS if "_" in t) + ")", "`(?:" + "|".join(t for t in INPUTS if "_" not in t) + ")`",
-    r"[A-Za-z0-9_-]\.(?:md|jsonl?|py|toml)(?![A-Za-z])", r"只向\S{0,4}交", "不(?:能|要|得)?再?(?:往下派|转派)"]))
-
-
 def plain(text: str) -> str:
-    """给人看的话：带工具名、文件名、内部规矩的整句去掉，别的一字不动"""
-    if not _INSIDE.search(text):
-        return text
-    kept = "".join(s for s in re.findall(r"[^。！？；\n]*[。！？；\n]+|[^。！？；\n]+", text) if not _INSIDE.search(s))
-    return re.sub(r"(?:\n\s*-{3,}\s*)+$", "", kept.rstrip()).strip()
+    """原样保留回复文本，不再按工具名或文件名正则删句。"""
+    return re.sub(r"(?:\n\s*-{3,}\s*)+$", "", text.rstrip()).strip()

@@ -30,13 +30,11 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
   const { agent } = useStore()
   const run = useOption()
   const [note, setNote] = useState('')
-  const [ready, setReady] = useState(false)
+  const [ready] = useState(true)
   const box = useRef<HTMLDivElement>(null)
   // 只有一个选项的卡片不显示编号，也就不响应数字键
   const keys = !inBubble && !small && ask.options.length > 1
   useEffect(() => { if (small) box.current?.focus() }, [small])
-  // 刚出现的半秒内不接受点击，免得上一个按钮连点两下，误答了这一题
-  useEffect(() => { const t = setTimeout(() => setReady(true), 400); return () => clearTimeout(t) }, [])
   useEffect(() => {
     if (!keys) return
     const on = (e: KeyboardEvent) => {
@@ -61,7 +59,7 @@ export function AskCard({ ask, inBubble, skip, small }: { ask: Ask; inBubble?: b
       {ask.more && <p className="ask-more words">{ask.more}</p>}
       {quotes.map((x) => <Quote key={x.by + x.text} by={x.by} text={x.text} />)}
       {ask.show && <OutputView out={ask.show} bare={inBubble} brief={!inBubble} />}
-      {ask.tip && <p className="tip"><Avatar who="check" size="sm" /><span><b>检查 Bot 建议：</b>{ask.tip}</span></p>}
+      {ask.tip && <p className="tip"><Avatar who="check" size="sm" /><span><b>Verifier 建议：</b>{ask.tip}</span></p>}
       {ask.lacks && <Lacks list={ask.lacks} />}
       {ask.permit && (
         <dl className="permit">

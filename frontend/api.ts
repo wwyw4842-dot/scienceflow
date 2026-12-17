@@ -5,12 +5,14 @@
 import type { Ev } from './src/domain/fold'
 import type { Action } from './src/domain/state'
 import type { Waiting } from './src/domain/sync'
-import type { BotId, KeyRow, OwnBot, OwnId, Role, TeamMember } from './src/domain/types'
+import type { ArtifactDef } from './src/domain/stats'
+import type { BotId, KeyRow, ModuleId, OwnBot, OwnId, PresetOverride, Role, TeamMember } from './src/domain/types'
 
-/** off：后端没开；replay：开着，但只放录制；login：要真跑，还没登录；codex：真跑 */
+/** off：后端没开；replay：开着，但只放录制；login：要真跑，还没登录；codex：真跑（含 CodeBuddy） */
 export type Agent = 'off' | 'replay' | 'login' | 'codex'
+export type Engine = 'codex' | 'codebuddy'
 export type How = 'stop' | 'go' | 'say'
-export interface Made { name: string; when: string; by: Role; bot: BotId | ''; at: string; only: string; on: boolean; kind?: string; url?: string; command?: string; args?: string[]; source?: string; version?: string }
+export interface Made { name: string; when: string; by: Role; bot: BotId | ''; at: string; only: string; on: boolean; kind?: string; url?: string; command?: string; args?: string[]; source?: string; version?: string; key?: string; missingKey?: boolean }
 /** 等人点头的条子。may：我能不能点 */
 export interface Slip { id: string; what: string; line: string; by: Role; at: string; may: boolean }
 export interface Library { skills: Made[]; mcps: Made[]; plugins: Made[]; asks: Slip[] }
@@ -35,9 +37,19 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, 
   }
 }
 
+let lastEngine: Engine = 'codex'
+let lastCanPackage = false
+export const currentEngine = (): Engine => lastEngine
+export const hasLocalPackage = (): boolean => lastCanPackage
+
 export async function hello(as: Role): Promise<Agent> {
-  const x = await call<{ agent: Agent }>('GET', 'hello', as)
-  return 'agent' in x && ['codex', 'login', 'replay'].includes(x.agent) ? x.agent : 'off'
+  const x = await call<{ agent: Agent; engine?: Engine; canPackage?: boolean }>('GET', 'hello', as)
+  if ('agent' in x && ['codex', 'login', 'replay'].includes(x.agent)) {
+    lastEngine = x.engine === 'codebuddy' ? 'codebuddy' : 'codex'
+    lastCanPackage = !!x.canPackage
+    return x.agent
+  }
+  return 'off'
 }
 /** 说一句就是一趟活，马上返回编号，回答和过程都在事件里。跟总管说的大家看得到，跟别的 Bot 说的只有本人看得到。open：张老师派的任务，交给哪个 Bot 都大家看得到 */
 export const say = (as: Role, bot: BotId, text: string, more: Say, open = bot === 'main') => call<{ run: string; ahead: number; warn?: string }>('POST', open ? 'say' : 'chat', as, { bot, text, ...more })
@@ -48,11 +60,21 @@ export const steer = (as: Role, run: string, n: number, how: How, words?: string
 export const library = (as: Role) => call<Library>('GET', 'library', as)
 export const flip = (as: Role, what: string, x: Made) => call<object>('POST', 'library/switch', as, { what, name: x.name, only: x.only, on: !x.on })
 export const allow = (as: Role, id: string, yes: boolean) => call<object>('POST', 'library/allow', as, { id, yes })
-/** 自己建的 Bot。改动以后都还回最新的名单 */
-export const bots = (as: Role) => call<{ bots: OwnBot[] }>('GET', 'bots', as)
-export const makeBot = (as: Role, x: { name: string; job: string; color?: string }) => call<{ id: OwnId; bots: OwnBot[] }>('POST', 'bots', as, x)
-export const setBot = (as: Role, x: { id: BotId; name?: string; job?: string; soul?: string }) => call<{ bots: OwnBot[] }>('POST', 'bots/set', as, x)
-export const dropBot = (as: Role, id: BotId) => call<{ bots: OwnBot[] }>('POST', 'bots/drop', as, { id })
+export interface AddMcpInput { name: string; kind: 'http' | 'stdio'; url?: string; command?: string; args?: string[]; key?: string; scope: 'team' | 'self' }
+export interface AddMcpReply { ok?: boolean; name?: string; warn?: string; mcp?: { name?: string; key?: string; missingKey?: boolean }; library?: Library }
+export const addMcp = (as: Role, x: AddMcpInput) => call<AddMcpReply>('POST', 'tools/mcp/add', as, { who: as, ...x })
+export async function fetchResearchTables(as: Role): Promise<Record<string, ArtifactDef>> {
+  const x = await call<{ tables?: Record<string, ArtifactDef> }>('GET', 'research/tables', as)
+  return 'tables' in x && x.tables && typeof x.tables === 'object' ? x.tables : {}
+}
+/** 封装的 Bot（含自建列表与预置覆盖）。改动以后都还回最新状态 */
+export interface BotsReply { bots: OwnBot[]; presets?: Record<string, PresetOverride> }
+export interface BotPatch { id: BotId; name?: string; mark?: string; job?: string; soul?: string; modules?: ModuleId[]; canWriteDraft?: boolean; canSaveTable?: boolean; reset?: boolean }
+export interface NewBotInput { name: string; mark?: string; job: string; color?: string; modules?: ModuleId[]; canWriteDraft?: boolean; canSaveTable?: boolean }
+export const bots = (as: Role) => call<BotsReply>('GET', 'bots', as)
+export const makeBot = (as: Role, x: NewBotInput) => call<BotsReply & { id: OwnId }>('POST', 'bots', as, x)
+export const setBot = (as: Role, x: BotPatch) => call<BotsReply>('POST', 'bots/set', as, x)
+export const dropBot = (as: Role, id: BotId) => call<BotsReply>('POST', 'bots/drop', as, { id })
 
 /* ---------- 课题组服务器 ---------- */
 /** on：在这台电脑上登录了。waiting：还没送上去的动作 */

@@ -128,7 +128,7 @@ function Viewer({ doc }: { doc: Doc }) {
 
 /** 全组的资料：谁的、哪天、第几版。点一下在右边打开 */
 function Shelf({ onClose }: { onClose: () => void }) {
-  const { files, load, dropFile, role } = useStore()
+  const { files, load, dropFile } = useStore()
   const box = useRef<HTMLDivElement>(null)
   const [sure, setSure] = useState('')
   useEffect(() => {
@@ -143,7 +143,7 @@ function Shelf({ onClose }: { onClose: () => void }) {
       <ul>{files.map((x) => (
         <li key={x.id}>
           <button onClick={() => void load(x.src, x.name).then((f) => { if (f) { openFiles([f]); onClose() } })}><Avatar who={x.who} size="sm" /><span><b>{x.name}{x.v > 1 && <em>第 {x.v} 版</em>}</b><span>{MEMBERS[x.who].name}{x.bot && `的${botOf(x.bot).name}`}，{x.at}，{size(x.size)}</span></span></button>
-          {x.who === role && <button className="link" onClick={() => (sure === x.id ? dropFile(x.id) : setSure(x.id))}>{sure === x.id ? '确定删掉' : '删掉'}</button>}
+          <button className="link" onClick={() => (sure === x.id ? dropFile(x.id) : setSure(x.id))}>{sure === x.id ? '确定删掉' : '删掉'}</button>
         </li>
       ))}</ul>
     </div>

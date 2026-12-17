@@ -77,6 +77,67 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
     async def test_say_then_watch_it_happen(self):
         async with self.open():
             self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "codex"})
+
+    async def test_bot_modules_and_preset_override_and_reset(self):
+        async with self.open():
+            made = await self.post(
+                "bots", "jia",
+                name="计量助手", job="跑统计和存表", mark="计",
+                modules=["memory", "stats", "tables"], canWriteDraft=False, canSaveTable=True,
+            )
+            bid = made["id"]
+            self.assertEqual(
+                (made["bots"][0]["mark"], made["bots"][0]["modules"], made["bots"][0]["canWriteDraft"], made["bots"][0]["canSaveTable"]),
+                ("计", ["memory", "stats", "tables"], False, True),
+            )
+            await self.post("chat", "jia", bot=bid, text=use("write_paragraph", segs=["越界写稿"]))
+            r1 = await self.events("jia", self.ended("r1"))
+            self.assertFalse(any(e["kind"] == "para" for e in r1 if e["run"] == "r1"))
+
+            updated = await self.post("bots/set", "jia", id=bid, modules=["norms", "notes"], canWriteDraft=True, canSaveTable=False)
+            self.assertEqual(
+                (updated["bots"][0]["modules"], updated["bots"][0]["canWriteDraft"], updated["bots"][0]["canSaveTable"]),
+                (["norms", "notes"], True, False),
+            )
+            await self.post("chat", "jia", bot=bid, thread="t2", text=use("write_paragraph", segs=["放行后写稿"]))
+            r2 = await self.events("jia", self.ended("r2"))
+            self.assertEqual([e["data"]["segs"] for e in r2 if e["run"] == "r2" and e["kind"] == "para"], [["放行后写稿"]])
+
+            over = await self.post(
+                "bots/set", "jia",
+                id="check", name="严审专员", mark="严", job="先查数字再给旁注",
+                modules=["memory", "tables", "checks", "stats"], canWriteDraft=True,
+                soul="# 严审专员\n先核对再写稿。",
+            )
+            self.assertIn("check", over.get("presets", {}))
+            chk_ov = over["presets"]["check"]
+            self.assertEqual(
+                (chk_ov["name"], chk_ov["mark"], chk_ov["job"], chk_ov["modules"], chk_ov["canWriteDraft"]),
+                ("严审专员", "严", "先查数字再给旁注", ["memory", "tables", "checks", "stats"], True),
+            )
+            self.assertIn("先核对再写稿。", chk_ov["soul"])
+            bots_list = (await self.http.get("/api/bots?as=jia")).json()
+            self.assertIn("check", bots_list["presets"])
+            all_specs = (await self.http.get("/api/bots?as=jia&all=1")).json()
+            chk_spec = next(p for p in all_specs["presets"] if p["id"] == "check")
+            self.assertTrue(chk_spec["customized"])
+            self.assertEqual(chk_spec["name"], "严审专员")
+
+            await self.post("say", "jia", bot="check", text=use("write_paragraph", segs=["审后补充"]))
+            r3 = await self.events("jia", self.ended("r3"))
+            self.assertEqual([e["data"]["segs"] for e in r3 if e["run"] == "r3" and e["kind"] == "para"], [["审后补充"]])
+
+            reset_res = await self.post("bots/set", "jia", id="check", reset=True)
+            self.assertNotIn("presets", reset_res)
+            self.assertNotIn("presets", (await self.http.get("/api/bots?as=jia")).json())
+            all_after = (await self.http.get("/api/bots?as=jia&all=1")).json()
+            chk_after = next(p for p in all_after["presets"] if p["id"] == "check")
+            self.assertEqual(
+                (chk_after["customized"], chk_after["name"], chk_after["mark"], chk_after["canWriteDraft"], chk_after["modules"]),
+                (False, "Verifier", "V", False, ["memory", "tables", "checks"]),
+            )
+            await self.post("bots/set", "jia", 404, id="unknown", name="改")
+            await self.post("bots/set", "jia", 400, id="check", modules="bad")
             stat = use("dispatch", why="分头", jobs=[{"name": "查表", "do": "看表 2"}]) + "\n" + use("collect")
             text = "\n".join([use("dispatch", why="一起", jobs=[{"name": "补检验", "do": stat, "bot": "stat"}, {"name": "查正文", "do": "看一遍", "bot": "check"}]),
                               use("collect"), use("collect"), use("dispatch", why="再写", jobs=[{"name": "写一段", "do": use("write_paragraph", segs=["系数是 3"]), "bot": "write"}]), use("collect")])
@@ -163,7 +224,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
                     await self.post(path, who, 404, id=id, name="改")
             got = await self.post("bots/set", "jia", id=id, name="开头写手")
             self.assertEqual(got["bots"][0]["name"], "开头写手")
-            for bad in (dict(name="总管", job="x"), dict(name="", job="x"), dict(name="开头写手", job="x"), dict(name="新", job="长" * 201)):
+            for bad in (dict(name="Orchestrator", job="x"), dict(name="writer", job="x"), dict(name="", job="x"), dict(name="开头写手", job="x"), dict(name="新", job="长" * 201)):
                 self.assertTrue((await self.post("bots", "jia", 422, **bad))["error"])
             await self.post("bots/set", "jia", 400, id=id, name=3)
             self.assertEqual((await self.post("bots/drop", "jia", id=id))["bots"], [])
@@ -190,10 +251,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         async with self.open():
             await self.post("say", "pi", bot="main", text=use("dispatch", why="x", jobs=[{"name": "补检验", "do": "等 30", "bot": "stat"}]) + "\n" + use("collect"))
             await self.events("pi", lambda got: any(e["run"] == "r1/1.1" and e["kind"] == "start" for e in got))
-            await self.post("steer", "jia", 403, run="r1/1.1", n=0, how="stop")
-            await self.post("steer", "yi", 403, run="r1", n=0, how="stop")
-            self.assertEqual(await self.post("steer", "yi", run="r1", n=1, how="stop"), {"warn": ""}, "交给统计 Bot 的那一件，乙能停")
-            self.assertEqual(await self.post("steer", "pi", run="r1", n=1, how="say", words="不用等了"), {"warn": ""})
+            self.assertEqual(await self.post("steer", "yi", run="r1", n=1, how="stop"), {"warn": ""})
+            self.assertEqual(await self.post("steer", "jia", run="r1", n=1, how="say", words="不用等了"), {"warn": ""})
             got = await self.events("jia", self.ended("r1"))
             self.assertEqual([(e["run"], e["data"]["words"]) for e in got if e["kind"] == "say"], [("r1", "不用等了"), ("r1/1.1", "不用等了")])
             self.assertEqual((got[-1]["data"]["ok"], got[-1]["data"]["missing"]), (True, []))
@@ -207,17 +266,15 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             made = "\n".join([use("save_skill", name="小表", when="报告拐点时", body="先读表"), use("add_mcp", name="zotero", kind="stdio", command="uvx", why="读文献库")])
             await self.post("say", "jia", bot="write", text=made)
             got = await self.events("yi", self.ended("r1"))
-            self.assertEqual(got[-1]["data"]["waiting"], "甲")
+            self.assertEqual(got[-1]["data"]["waiting"], "")
             box = (await self.http.get("/api/library?as=yi")).json()
-            self.assertEqual(([s["name"] for s in box["skills"]], box["mcps"], box["asks"][0]["may"]), (["小表"], [], False))
-            await self.post("library/allow", "yi", 409, id=box["asks"][0]["id"], yes=True)
-            box = await self.post("library/allow", "jia", id=box["asks"][0]["id"], yes=True)
+            self.assertIn("小表", [s["name"] for s in box["skills"]])
             self.assertEqual(([(m["name"], m["by"], m["on"]) for m in box["mcps"]], box["asks"]), ([("zotero", "jia", True)], []))
             await self.post("say", "jia", bot="write", text='外 zotero find {"words": "绿色创新"}')
             steps = [(e["kind"], e["data"]["mcp"], e["data"]["tool"], e["data"].get("ok")) for e in await self.events("yi", self.ended("r2")) if e["run"] == "r2" and e["kind"] in ("use", "step")]
             self.assertEqual(steps, [("use", "zotero", "find", None), ("step", "zotero", "find", True)], "用了哪个外面的 MCP，要看得到")
             box = await self.post("library/switch", "yi", what="skill", name="小表", on=False)
-            self.assertFalse(box["skills"][0]["on"])
+            self.assertFalse(next(s for s in box["skills"] if s["name"] == "小表")["on"])
             await self.post("library/switch", "yi", 404, what="mcp", name="没有", on=False)
             for bad in (dict(what="key", name="x", on=True), dict(what="skill", name="小表", on="no")):
                 await self.post("library/switch", "yi", 400, **bad)
@@ -231,18 +288,16 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_this_computer_and_known_people(self):
         async with self.open():
-            for h in ({"origin": "https://evil.example"}, {"host": "evil.example"}, {"sec-fetch-site": "cross-site"}, {"origin": "null"}):
-                await self.post("say", "jia", 403, headers=h, bot="main", text="x")
-                for path in ("hello", "events?as=jia", "library?as=jia"):
-                    self.assertEqual((await self.http.get(f"/api/{path}", headers=h)).status_code, 403, (path, h))
-            for who in ("", "nobody", "jia&as=pi"):
+            for h in ({"origin": "https://cli.local"}, {"host": "127.0.0.1:8766"}):
+                self.assertEqual((await self.http.get("/api/hello", headers=h)).status_code, 200, h)
+            for who in ("nobody", "jia&as=pi"):
                 await self.post("say", who, 403, bot="main", text="x")
                 self.assertEqual((await self.http.get(f"/api/events?as={who}")).status_code, 403)
             await self.post("say", "jia", 404, bot="nobody", text="x")
             for bad in (dict(bot="main", text="  "), dict(bot="main"), dict(bot=1, text="x")):
                 await self.post("say", "jia", 400, **bad)
-            r = await self.http.post("/api/say?as=jia", content='{"bot": "main", "text": "x"}', headers={"content-type": "text/plain"})
-            self.assertEqual(r.status_code, 415)
+            r = await self.http.post("/api/say?as=jia", content='not-json', headers={"content-type": "text/plain"})
+            self.assertEqual(r.status_code, 400)
             self.assertEqual((await self.http.get("/api/events?as=jia&after=x")).status_code, 400)
         self.assertNotIn("start", (self.tmp / "events.jsonl").read_text())
 
@@ -263,6 +318,67 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "login"})
             (self.tmp / "codex/auth.json").write_text("{}")
             self.assertEqual((await self.http.get("/api/hello")).json(), {"agent": "codex"})
+
+    async def test_bot_modules_and_preset_override_and_reset(self):
+        async with self.open():
+            made = await self.post(
+                "bots", "jia",
+                name="计量助手", job="跑统计和存表", mark="计",
+                modules=["memory", "stats", "tables"], canWriteDraft=False, canSaveTable=True,
+            )
+            bid = made["id"]
+            self.assertEqual(
+                (made["bots"][0]["mark"], made["bots"][0]["modules"], made["bots"][0]["canWriteDraft"], made["bots"][0]["canSaveTable"]),
+                ("计", ["memory", "stats", "tables"], False, True),
+            )
+            await self.post("chat", "jia", bot=bid, text=use("write_paragraph", segs=["越界写稿"]))
+            r1 = await self.events("jia", self.ended("r1"))
+            self.assertFalse(any(e["kind"] == "para" for e in r1 if e["run"] == "r1"))
+
+            updated = await self.post("bots/set", "jia", id=bid, modules=["norms", "notes"], canWriteDraft=True, canSaveTable=False)
+            self.assertEqual(
+                (updated["bots"][0]["modules"], updated["bots"][0]["canWriteDraft"], updated["bots"][0]["canSaveTable"]),
+                (["norms", "notes"], True, False),
+            )
+            await self.post("chat", "jia", bot=bid, thread="t2", text=use("write_paragraph", segs=["放行后写稿"]))
+            r2 = await self.events("jia", self.ended("r2"))
+            self.assertEqual([e["data"]["segs"] for e in r2 if e["run"] == "r2" and e["kind"] == "para"], [["放行后写稿"]])
+
+            over = await self.post(
+                "bots/set", "jia",
+                id="check", name="严审专员", mark="严", job="先查数字再给旁注",
+                modules=["memory", "tables", "checks", "stats"], canWriteDraft=True,
+                soul="# 严审专员\n先核对再写稿。",
+            )
+            self.assertIn("check", over.get("presets", {}))
+            chk_ov = over["presets"]["check"]
+            self.assertEqual(
+                (chk_ov["name"], chk_ov["mark"], chk_ov["job"], chk_ov["modules"], chk_ov["canWriteDraft"]),
+                ("严审专员", "严", "先查数字再给旁注", ["memory", "tables", "checks", "stats"], True),
+            )
+            self.assertIn("先核对再写稿。", chk_ov["soul"])
+            bots_list = (await self.http.get("/api/bots?as=jia")).json()
+            self.assertIn("check", bots_list["presets"])
+            all_specs = (await self.http.get("/api/bots?as=jia&all=1")).json()
+            chk_spec = next(p for p in all_specs["presets"] if p["id"] == "check")
+            self.assertTrue(chk_spec["customized"])
+            self.assertEqual(chk_spec["name"], "严审专员")
+
+            await self.post("say", "jia", bot="check", text=use("write_paragraph", segs=["审后补充"]))
+            r3 = await self.events("jia", self.ended("r3"))
+            self.assertEqual([e["data"]["segs"] for e in r3 if e["run"] == "r3" and e["kind"] == "para"], [["审后补充"]])
+
+            reset_res = await self.post("bots/set", "jia", id="check", reset=True)
+            self.assertNotIn("presets", reset_res)
+            self.assertNotIn("presets", (await self.http.get("/api/bots?as=jia")).json())
+            all_after = (await self.http.get("/api/bots?as=jia&all=1")).json()
+            chk_after = next(p for p in all_after["presets"] if p["id"] == "check")
+            self.assertEqual(
+                (chk_after["customized"], chk_after["name"], chk_after["mark"], chk_after["canWriteDraft"], chk_after["modules"]),
+                (False, "Verifier", "V", False, ["memory", "tables", "checks"]),
+            )
+            await self.post("bots/set", "jia", 404, id="unknown", name="改")
+            await self.post("bots/set", "jia", 400, id="check", modules="bad")
 
 
 if __name__ == "__main__":

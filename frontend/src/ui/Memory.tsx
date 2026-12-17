@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { botOf, OWN_RIGHTS, RIGHTS, STOPS, isCore, spaced } from '../domain/bots'
+import { ALL_MODULES, botOf, OWN_RIGHTS, RIGHTS, STOPS, isCore, spaced } from '../domain/bots'
 import { partyName } from '../domain/feed'
 import { allMemos, mayDrop, mayRestore, maySee, mayTeach, toRemember, whyNot, type Memo } from '../domain/memory'
 import type { BotId, Role } from '../domain/types'
@@ -87,9 +87,44 @@ export function MemoryList({ id }: { id: BotId }) {
   )
 }
 
-/** permissions.md：什么自己做，什么先问一句，什么不做 */
+/** 按当前 Bot 真实封装配置推导权限与挂载模块 */
+export function permissionsOf(id: BotId) {
+  const cur = botOf(id)
+  const base = isCore(id) ? RIGHTS[id] : OWN_RIGHTS
+  const mods = ALL_MODULES.filter((m) => cur.modules.includes(m.id)).map((m) => `${m.name}：${m.desc}`)
+  const hasTables = cur.modules.includes('tables')
+  const maySaveTable = cur.canSaveTable && hasTables
+  const tableWrite = maySaveTable
+    ? '允许存统计结果表（旧表自动保留，不覆盖）'
+    : cur.canSaveTable && !hasTables
+      ? '已勾选存表权限，但未挂载「结果表与溯源」模块，当前无法存表'
+      : hasTables
+        ? '只读统计结果表，不能直接存表'
+        : '未挂载「结果表与溯源」模块，不能读写统计结果表'
+  const writes: string[] = [
+    cur.canWriteDraft ? '允许写论文正文（旧稿自动保留，不覆盖）' : '只读论文正文，不能直接改写正文',
+    tableWrite,
+  ]
+  const free = base.free.filter((t) => cur.canWriteDraft || !/^写稿、改稿/.test(t))
+  const never = [
+    ...base.never,
+    ...(!cur.canWriteDraft && !base.never.some((x) => x.includes('正文')) ? ['直接改写论文正文（未开启写正文权限）'] : []),
+    ...(!maySaveTable && !base.never.some((x) => x.includes('结果表')) ? ['直接写入统计结果表（未开启存表权限或未挂载结果表模块）'] : []),
+  ]
+  return { mods, writes, free, stops: STOPS, never }
+}
+
+/** permissions.md：挂载模块、写入权限、什么自己做、什么先问一句、什么不做 */
 export function Permissions({ id }: { id: BotId }) {
-  const r = isCore(id) ? RIGHTS[id] : OWN_RIGHTS
+  const p = permissionsOf(id)
   const list = (title: string, x: string[]) => <><h2>{title}</h2><ul>{x.map((t) => <li key={t}>{t}</li>)}</ul></>
-  return <div className="md">{list('自己就能做', r.free)}{list('先问你一句', STOPS)}{list('不能做', r.never)}</div>
+  return (
+    <div className="md">
+      {list('已挂载能力模块', p.mods.length ? p.mods : ['未挂载任何业务模块'])}
+      {list('写入权限', p.writes)}
+      {list('自己就能做', p.free)}
+      {list('先问你一句', p.stops)}
+      {list('不能做', p.never)}
+    </div>
+  )
 }

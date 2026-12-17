@@ -13,7 +13,7 @@
 ## 2. 技术选型（已定，不要另起一套）
 
 - **后端只用 Python**，放在 `backend/`，以 PR #11 那套为底子；不写 PHP，不再加第二套后端。怎么搬见 `docs/ScienceFlow_架构与交接.md` 第 6 节。
-- **Agent 只走 Codex 桥**（`backend/agents/`），不另接别的模型或 Agent 框架。
+- **Agent 只走 ACP 桥**（`backend/agents/`，支持 Codex 与 CodeBuddy），不另起第二套 Agent 框架。
 - **产品总原则：能不挡就不挡**。检查只提醒，错了靠后续对话改；不加审批、必填理由和灰按钮。全文在 `docs/ScienceFlow_后端功能需求_给队员.md` 最前面，别的说明和它对不上时以它为准。
 - 课题组服务器在 `services/`：五个小服务，各自一个进程、一份数据，互相不 import，接口约定见 `services/README.md`。**服务器不跑 Agent、不收私下的对话**；权限只在 `services/common/identity.py` 定一次。登录由队员照 `services/auth/README.md` 写。
 - 启动只有两个入口：每个人的电脑用 `start.py`，服务器用 `server.py`。`codex/` 是原样放进来的 Codex 源码（用户定的，唯一的例外），需要时可以读、可以搜，但**不改**；它里面的 `AGENTS.md` 不是本仓库的规则；换版本见 `codex/README.md`。

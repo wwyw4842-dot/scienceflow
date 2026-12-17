@@ -14,7 +14,7 @@ from ..tools import Tools, serve
 from ..tools.paper import Draft
 from . import keys, lock
 from .chats import Chats, below, place
-from .codex import Codex, NotReady, cli
+from .codex import Codex, NotReady, authenticate_codebuddy, cli
 from .crew import Crew, Failed, Order, said
 from .events import Log
 from .files import Files
@@ -25,18 +25,32 @@ from .toolbox import Toolbox
 log_ = logging.getLogger(__name__)
 
 
+def _split_slot(slot: str) -> tuple[str, str]:
+    """实例槽位编码：Codex 保持 "" / "<who>"，CodeBuddy 用 "codebuddy" / "codebuddy:<who>"。"""
+    if slot == "codebuddy":
+        return "codebuddy", ""
+    if slot.startswith("codebuddy:"):
+        return "codebuddy", slot.split(":", 1)[1]
+    return "codex", slot
+
+
 class _Engine:
-    """一套正在跑的 Codex：适配器进程、工具服务、Crew。whose：是谁的，空着是这台电脑上登录的账号"""
+    """一套正在跑的 Agent：适配器进程、工具服务、Crew。whose：实例槽位"""
 
     def __init__(self, crew: Crew, stack: AsyncExitStack, whose: str):
         self.crew, self._stack, self.whose, self.uses, self.bad, self.closed = crew, stack, whose, 0, False, False
-        self._login = any(keys.mark(whose))
+        self.provider, self.owner = _split_slot(whose)
+        self._login = any(keys.mark(self.owner, self.provider))
 
     @property
     def fresh(self) -> bool:
-        """还能接新活。断开了、没登录、刚登录、换过 key、插件变了，都要重新起一套"""
+        """还能接新活。断开了、没登录、刚登录、换过 key 或请求地址、插件变了，都要重新起一套"""
         agent = self.crew.agent
-        return not self.bad and self._login == any(keys.mark(self.whose)) and not agent.gone.is_set() and agent.key == keys.current(self.whose) and agent.plugins == self.crew.toolbox.plugins()
+        return (not self.bad and self._login == any(keys.mark(self.owner, self.provider)) and not agent.gone.is_set()
+                and agent.key == keys.current(self.owner, self.provider)
+                and getattr(agent, "url", None) == keys.current_url(self.owner, self.provider)
+                and getattr(agent, "model", None) == keys.current_model(self.owner, self.provider)
+                and (self.provider == "codebuddy" or agent.plugins == self.crew.toolbox.plugins()))
 
     async def close(self) -> None:
         await self._stack.aclose()
@@ -50,15 +64,15 @@ class Desk:
 
     def __init__(self, tools: Tools, log: Log, recordings: Path | str, *, mode: str | None = None, pace: float = 0.25, **crew):
         self.mode = mode or os.environ.get("SF_AGENT") or "replay"
-        if self.mode not in ("replay", "codex"):
-            raise ValueError(f"SF_AGENT 只能是 replay 或 codex，现在是 {self.mode}")
+        if self.mode not in ("replay", "codex", "codebuddy"):
+            raise ValueError(f"SF_AGENT 只能是 replay、codex 或 codebuddy，现在是 {self.mode}")
         self.tools, self.log = tools, log
         self.toolbox = Toolbox()
         self.toolbox.plug_into(tools)
         self.files = Files(log)
         self.lab = Lab(tools, self.files)
         self.lab.plug_into(tools)
-        self._crew_args = {"toolbox": self.toolbox, **crew}
+        self._crew_args = {"toolbox": self.toolbox, "lab": self.lab, **crew}
         self._chats: dict[str, Chats] = {}           # 会话存在各自的 Codex 里，编号也各记各的
         self.replay = Replay(recordings, log, pace, **({"guard": crew["guard"]} if "guard" in crew else {}))
         self._now: dict[str, _Engine] = {}           # 每个人一套。没填自己的 key 的，用这台电脑上登录的那一套
@@ -68,10 +82,11 @@ class Desk:
         self._jobs: dict[asyncio.Task, Order] = {}   # 在后台做的
         self._refused: dict[str, tuple] = {}         # 用这个登录试过，Codex 说没登录
         self._login: asyncio.subprocess.Process | None = None
+        self._login_task: asyncio.Task | None = None
 
     async def __aenter__(self):
-        if self.mode == "codex":
-            await self._engine()                     # 先起好，第一趟活不用等。填了 key 的人，打开页面时再起
+        if self.mode in ("codex", "codebuddy"):
+            await self._engine("codebuddy" if self.mode == "codebuddy" else "")   # 先起好默认那套，第一趟活不用等
         return self
 
     async def __aexit__(self, *_):
@@ -84,18 +99,29 @@ class Desk:
         await self._stop_login()
         await asyncio.gather(*self._closing, return_exceptions=True)
 
-    # ---------- 起 Codex、换 Codex ----------
+    # ---------- 起 Agent、换 Agent ----------
 
-    @staticmethod
-    def _whose(who: str) -> str:
-        """他说话用哪一套：填了自己的 key 就用自己的，不然用这台电脑上登录的"""
-        return who if who and keys.current(who) else ""
+    def engine_of(self, who: str = "") -> str:
+        """这个人当前用哪个引擎（codex 或 codebuddy）"""
+        if self.mode == "codebuddy" and not (who and keys._raw_doc(who).get("agent") in keys.PROVIDERS):
+            return "codebuddy"
+        return keys.active_agent(who)
+
+    def _whose(self, who: str) -> str:
+        """他说话用哪一套槽位：Codex 保持 "" / "<who>"，CodeBuddy 按成员隔离为 "codebuddy:<who>"（无名时 "codebuddy"）"""
+        provider = self.engine_of(who)
+        if provider == "codebuddy":
+            return f"codebuddy:{who}" if who else "codebuddy"
+        own = bool(who and (keys.current(who, provider) or keys.current_url(who, provider)))
+        return who if own else ""
 
     def chats(self, whose: str) -> Chats:
         if "chats" in self._crew_args:
             return self._crew_args["chats"]
         if whose not in self._chats:
-            self._chats[whose] = Chats(lock.home(whose).parent / "chats.json")
+            provider, owner = _split_slot(whose)
+            name = "chats-codebuddy.json" if provider == "codebuddy" else "chats.json"
+            self._chats[whose] = Chats(lock.home(owner).parent / name)
         return self._chats[whose]
 
     async def _engine(self, whose: str = "") -> _Engine | None:
@@ -106,13 +132,16 @@ class Desk:
             old = self._now.pop(whose, None)
             if old and (not old.uses or old.crew.agent.gone.is_set()):
                 self._put_away(old)                  # 还有人在用的，等用完再关，见 _using
+            provider, owner = _split_slot(whose)
             stack = AsyncExitStack()
             try:
                 url = await stack.enter_async_context(serve(self.tools))
-                agent = await stack.enter_async_context(Codex(url, who=whose, plugins=self.toolbox.plugins(), outside=self.tools.outside))
+                agent = await stack.enter_async_context(Codex(url, who=owner, plugins=self.toolbox.plugins(), outside=self.tools.outside, provider=provider))
             except BaseException as e:
                 await stack.aclose()
                 if isinstance(e, NotReady):
+                    if e.login:
+                        self._refused[whose] = keys.mark(owner, provider)
                     log_.warning("%s", e)
                     return None
                 raise
@@ -136,7 +165,7 @@ class Desk:
         except NotReady as bad:
             e.bad |= bad.broken
             if bad.login:
-                self._refused[e.whose] = keys.mark(e.whose)
+                self._refused[e.whose] = keys.mark(e.owner, e.provider)
             raise
         finally:
             e.uses -= 1
@@ -144,24 +173,52 @@ class Desk:
                 self._put_away(e)
 
     async def state(self, who: str = "") -> str:
-        """他现在是什么样：codex 能真跑，login 没登录，replay 只放录制或者 Codex 起不来。每次现查"""
-        if self.mode != "codex":
+        """他现在是什么样：codex 能真跑（含 CodeBuddy），login 没登录，replay 只放录制或者引擎起不来。每次现查"""
+        if self.mode not in ("codex", "codebuddy"):
             return "replay"
         whose = self._whose(who)
-        now = keys.mark(whose)
+        provider, owner = _split_slot(whose)
+        if provider == "codebuddy" and not (keys.codebuddy_bin() or (os.environ.get("SF_CODEBUDDY_COMMAND") or "").strip()):
+            return "replay"
+        now = keys.mark(owner, provider)
         if not any(now) or now == self._refused.get(whose):
             return "login"
-        return "codex" if await self._engine(whose) else "replay"
+        if await self._engine(whose):
+            return "codex"
+        return "login" if now == self._refused.get(whose) else "replay"
 
-    async def login(self) -> None:
-        """在这台电脑上打开浏览器，登录 ChatGPT 账号。登好了 state 自己会变。只给自己电脑用；云服务器上一律用各人自己的 key"""
+    async def login(self, who: str = "") -> None:
+        """在这台电脑上打开登录流程（Codex 走 CLI 浏览器登录；CodeBuddy 走 ACP authenticate("internal") 拉起浏览器 OAuth）"""
         await self._stop_login()
+        if self.engine_of(who) == "codebuddy":
+            if not (keys.codebuddy_bin() or (os.environ.get("SF_CODEBUDDY_COMMAND") or "").strip()):
+                return
+            cb_home = lock.codebuddy_home()
+            use_host = not os.environ.get("SF_CODEX_HOME")
+
+            async def _run_cb_login() -> None:
+                try:
+                    await authenticate_codebuddy(cb_home, use_host_login=use_host)
+                    for k in [k for k in self._refused if _split_slot(k)[0] == "codebuddy"]:
+                        self._refused.pop(k, None)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log_.warning("CodeBuddy 登录没完成：%s", exc)
+
+            self._login_task = asyncio.create_task(_run_cb_login())
+            return
         home = lock.home()
         self._login = await asyncio.create_subprocess_exec(*cli(), "login", env=lock.base(home), cwd=home, start_new_session=True,
                                                            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
 
     async def _stop_login(self) -> None:
         """没登完又点一次，或者要关了"""
+        t, self._login_task = self._login_task, None
+        if t and not t.done():
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
         p, self._login = self._login, None
         if p and p.returncode is None:
             lock.kill(p.pid)
@@ -199,7 +256,7 @@ class Desk:
         self._where[o.run] = self.replay             # 先占住编号，再去等 Codex 起来
         started = False
         try:
-            if self.mode == "codex" and (e := await self._engine(self._whose(o.who))):
+            if self.mode in ("codex", "codebuddy") and (e := await self._engine(self._whose(o.who))):
                 self._where[o.run] = e.crew
                 try:
                     async with self._using(e) as crew:
@@ -239,10 +296,11 @@ class Desk:
             job.cancel()
         await asyncio.gather(*mine, return_exceptions=True)
         places = [place(bot, thread), place(bot, thread, private=False)]
-        for whose in dict.fromkeys(("", who)):               # 后来才填 key 的，前后两套里都可能有
+        slots = ("", who, "codebuddy", *(f"codebuddy:{who}" for _ in (1,) if who))
+        for whose in dict.fromkeys(slots):                   # 后来换过 key 或切过引擎的，几套里都可能有
             if not any(self.chats(whose).of(who, p) for where in places for p in (where, below(where))):
                 continue
-            if self.mode != "codex" or not (e := await self._engine(whose)):
-                raise Failed("现在连不上 Codex，还没删掉")
+            if self.mode not in ("codex", "codebuddy") or not (e := await self._engine(whose)):
+                raise Failed("现在连不上 Agent，还没删掉")
             async with self._using(e) as crew:
                 await crew.forget(bot, who, thread)

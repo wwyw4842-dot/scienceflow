@@ -41,9 +41,9 @@ function Card({ x }: { x: Got }) {
 }
 
 function One({ x }: { x: Lab }) {
-  const [on, setOn] = useState<boolean | null>(null)
+  const [on, setOn] = useState(false)
   const born = useNew()
-  const open = on ?? !!x.wait                                       // 正在跑的摊开，跑完收起来，点过的听人的
+  const open = on                                                   // 默认收成一行简写，点开再看代码
   return (
     <li className={(x.wait ? 'lab run-now' : 'lab') + born}>
       <button className="lab-h" aria-expanded={open} onClick={() => setOn(!open)}>

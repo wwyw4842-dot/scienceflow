@@ -19,7 +19,7 @@
   },
   "built_in": ["dispatch", "collect", "merge_results", "read_draft", "write_paragraph", "note_paragraph"],
   "about": {
-    "dispatch": { "name": "派活", "does": "派出几件活，马上返回编号，同时做。随时能派，能派多次。总管还能交给别的 Bot" },
+    "dispatch": { "name": "派活", "does": "派出几件活，马上返回编号，同时做。随时能派，能派多次，也能交给别的 Bot" },
     "collect": { "name": "收活", "does": "看谁交了。有人交就返回，没人交最多等 50 秒" },
     "merge_results": { "name": "合并结果", "does": "记下哪几份能用、哪份不能用、为什么。可以不调" },
     "read_draft": { "name": "看稿子", "does": "看现在这份稿子，带段号。人可能刚改过，要改之前先看一眼" },

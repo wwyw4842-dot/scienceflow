@@ -22,7 +22,7 @@ function Account() {
   const [rows, setRows] = useState<TeamMember[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
-  const { s, role, notify, agent, mine, login, team, teamOut } = useStore()
+  const { s, role, notify, agent, engine, canPackage, mine, login, team, teamOut } = useStore()
   const copy = (r: Role) => navigator.clipboard.writeText(linkOf(r, location.href)).then(() => notify(r === role ? '已复制' : `已复制，发给${MEMBERS[r].name}就行`), () => notify('浏览器不让复制，请手动选中'))
   const home = homeOf(role)
   const group = team?.on && team.person?.id === role ? team.group : undefined
@@ -94,9 +94,9 @@ function Account() {
         </section>}
         {agent !== 'off' && (
           <section aria-labelledby="codex-h">
-            <h2 id="codex-h">Codex</h2>
+            <h2 id="codex-h">{engine === 'codebuddy' ? 'CodeBuddy' : 'Codex'}</h2>
             <div className="acct-card">
-              <div className="key-now"><i className={agent === 'codex' ? 'dot g' : 'dot a'} /><b>{{ codex: '接上了', login: '没登录', replay: '只放录好的' }[agent]}</b>{agent === 'login' && <span className="key-ops"><button className="btn pri" onClick={login}>用 ChatGPT 登录</button></span>}</div>
+              <div className="key-now"><i className={agent === 'codex' ? 'dot g' : 'dot a'} /><b>{{ codex: '接上了', login: '没登录', replay: '只放录好的' }[agent]}</b>{agent === 'login' && <span className="key-ops"><button className="btn pri" onClick={login}>{engine === 'codebuddy' ? '登录 CodeBuddy' : '用 ChatGPT 登录'}</button></span>}</div>
             </div>
           </section>
         )}
@@ -104,6 +104,20 @@ function Account() {
           <h2 id="key-h">我的 API key</h2>
           <div className="acct-card"><KeyCard key={role} /></div>
         </section>
+        {agent !== 'off' && canPackage && (
+          <section aria-labelledby="pkg-h">
+            <h2 id="pkg-h">下载桌面安装包</h2>
+            <div className="acct-card">
+              <div className="key-now">
+                <b>解开双击「启动」即可在本机运行</b>
+                <span className="key-ops">
+                  <a className="btn pri" href="/download/mac" download>下载 macOS 版</a>
+                  <a className="btn sec" href="/download/windows" download>下载 Windows 版</a>
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
         <section aria-labelledby="all-h">
           <h2 id="all-h">课题组成员</h2>
           {!team ? <p>正在确认登录状态…</p> : team.on ? (

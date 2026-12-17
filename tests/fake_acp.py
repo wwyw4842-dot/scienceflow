@@ -10,6 +10,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import urllib.request
@@ -20,7 +21,29 @@ from acp.schema import (
     AgentMessageChunk, PermissionOption, ResumeSessionResponse, SessionMode, SessionModeState, TextContentBlock, ToolCallProgress, ToolCallStart, ToolCallUpdate,
 )
 
-MODE = os.environ.get("INITIAL_AGENT_MODE") if "wrong-mode" not in sys.argv else "agent"
+MODE = "default" if "codebuddy-mode" in sys.argv else (os.environ.get("INITIAL_AGENT_MODE") if "wrong-mode" not in sys.argv else "agent")
+
+
+def _cb_ext_auth_dir() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or (Path(os.environ["HOME"]) / "AppData/Local")) / "CodeBuddyExtension/Data/Public/auth"
+    home = Path(os.environ["HOME"])
+    if sys.platform == "darwin":
+        return home / "Library/Application Support/CodeBuddyExtension/Data/Public/auth"
+    return home / ".local/share/CodeBuddyExtension/Data/Public/auth"
+
+
+def _has_valid_cb_auth() -> bool:
+    ext = _cb_ext_auth_dir()
+    candidates = [*(ext.glob("*.info") if ext.is_dir() else ()), Path(os.environ["CODEBUDDY_CONFIG_DIR"]) / "auth.json"]
+    for f in candidates:
+        try:
+            d = json.loads(f.read_text(encoding="utf8"))
+            if isinstance(d, dict) and ((isinstance(d.get("auth"), dict) and any(d["auth"].values())) or d.get("accessToken")):
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
 
 
 class Fake(Agent):
@@ -31,17 +54,30 @@ class Fake(Agent):
         self.conn = conn
 
     async def initialize(self, protocol_version, **_):
+        if "codebuddy-mode" in sys.argv:
+            # 模拟真实 CodeBuddy 启动即写入非登录 ab_test 缓存，验证不会误判为已登录
+            ls = Path(os.environ["CODEBUDDY_CONFIG_DIR"]) / "local_storage"
+            ls.mkdir(parents=True, exist_ok=True)
+            (ls / "entry_ab_cache.info").write_text(json.dumps({"ab_test_snapshot": True}), encoding="utf8")
         return InitializeResponse(protocol_version=PROTOCOL_VERSION)
 
     def set_up(self, sid, cwd, mcp_servers, system_prompt, additional_directories):
+        if "codebuddy-mode" in sys.argv:
+            assert not self.stopped, "真实 CodeBuddy 单进程不能复用多会话"
         self.stopped[sid], self.steered[sid] = asyncio.Event(), None
         ours, *more = mcp_servers
+        # 真实 CodeBuddy 忽略 new_session(cwd=...)，只从进程启动工作目录读取 CODEBUDDY.local.md
+        actual_cwd = Path.cwd() if "codebuddy-mode" in sys.argv else Path(cwd)
+        local_md = actual_cwd / "CODEBUDDY.local.md"
         self.setups[sid] = {
-            "cwd": os.listdir(cwd), "token": ours.headers[0].value, "prompt": system_prompt.content[0].text, "url": ours.url, "dirs": additional_directories,
+            "cwd": sorted(os.listdir(actual_cwd)), "token": ours.headers[0].value, "prompt": system_prompt.content[0].text, "url": ours.url, "dirs": additional_directories,
+            **({"local_md": local_md.read_text(encoding="utf8"), "cwd_path": str(actual_cwd), "pid": os.getpid()} if "codebuddy-mode" in sys.argv else {}),
             "outside": [m.model_dump(by_alias=True, exclude_none=True) for m in more]}
 
     async def new_session(self, cwd, mcp_servers=None, system_prompt=None, additional_directories=None, **_):
         if "no-login" in sys.argv:
+            raise RequestError(-32000, "Authentication required")
+        if "codebuddy-mode" in sys.argv and not os.environ.get("CODEBUDDY_API_KEY") and not _has_valid_cb_auth():
             raise RequestError(-32000, "Authentication required")
         if "hang" in sys.argv:
             await asyncio.sleep(60)
@@ -51,12 +87,21 @@ class Fake(Agent):
         return NewSessionResponse(session_id=sid, modes=modes)
 
     async def authenticate(self, method_id, **_):
+        if "codebuddy-mode" in sys.argv:
+            assert method_id == "internal" and os.environ.get("NO_BROWSER") != "1"
+            ext = _cb_ext_auth_dir()
+            ext.mkdir(parents=True, exist_ok=True)
+            (ext / "Tencent-Cloud.coding-copilot.info").write_text(json.dumps({"auth": {"accessToken": "ok"}}), encoding="utf8")
+            return
         assert method_id == "api-key" and os.environ["CODEX_API_KEY"]
 
     async def delete_session(self, session_id, **_):
+        if "codebuddy-mode" in sys.argv:
+            raise RequestError(-32601, "Method not found")
         if "busy" in sys.argv:
             raise RequestError(-32603, "busy")
-        with open(os.path.join(os.environ["CODEX_HOME"], "deleted"), "a") as f:
+        home = os.environ.get("CODEX_HOME") or os.environ.get("CODEBUDDY_CONFIG_DIR")
+        with open(os.path.join(home, "deleted"), "a") as f:
             f.write(session_id + "\n")
 
     async def resume_session(self, session_id, cwd, mcp_servers=None, system_prompt=None, additional_directories=None, **_):
@@ -70,16 +115,40 @@ class Fake(Agent):
             session_update="agent_message_chunk", content=TextContentBlock(type="text", text=words)))
 
     async def use(self, sid, server, tool, n, args=None):
-        """用一个工具：先说开始用，再来问能不能用"""
+        """用一个工具：先说开始用，再来问能不能用。codebuddy-mode 下模拟真实 CodeBuddy 的 ToolSearch + 两阶段 DeferExecuteTool"""
+        opts = [PermissionOption(option_id="yes", name="Allow", kind="allow_once"), PermissionOption(option_id="no", name="No", kind="reject_once")]
+        if "codebuddy-mode" in sys.argv:
+            ts_meta = {"codebuddy.ai/toolName": "ToolSearch", "codebuddy.ai/toolArgumentsComplete": True}
+            await self.conn.session_update(session_id=sid, update=ToolCallStart(
+                session_update="tool_call", tool_call_id=f"ts-{n}", title="ToolSearch", raw_input={"query": tool}, field_meta=ts_meta))
+            ts_r = await self.conn.request_permission(session_id=sid, tool_call=ToolCallUpdate(tool_call_id=f"ts-{n}", raw_input={"query": tool}, field_meta=ts_meta), options=opts)
+            assert getattr(ts_r.outcome, "option_id", "") == "yes"
+
+            target = f"mcp__{server}__{tool}" if server else tool
+            m1 = {"codebuddy.ai/toolName": "DeferExecuteTool", "codebuddy.ai/toolArgumentsComplete": False}
+            m2 = {"codebuddy.ai/toolName": "DeferExecuteTool", "codebuddy.ai/toolArgumentsComplete": True}
+            payload = {"toolName": target, "params": args or {}}
+            await self.conn.session_update(session_id=sid, update=ToolCallStart(
+                session_update="tool_call", tool_call_id=n, title="DeferExecuteTool", raw_input={}, field_meta=m1))
+            await self.conn.session_update(session_id=sid, update=ToolCallStart(
+                session_update="tool_call", tool_call_id=n, title="DeferExecuteTool", raw_input=payload, field_meta=m2))
+            r = await self.conn.request_permission(session_id=sid, tool_call=ToolCallUpdate(tool_call_id=n, raw_input=payload, field_meta=m2), options=opts)
+            return getattr(r.outcome, "option_id", "cancelled")
         await self.conn.session_update(session_id=sid, update=ToolCallStart(
             session_update="tool_call", tool_call_id=n, title=f"{server}: {tool}", raw_input={"server": server, "tool": tool, "arguments": args or {}}))
-        r = await self.conn.request_permission(session_id=sid, tool_call=ToolCallUpdate(tool_call_id=n), options=[
-            PermissionOption(option_id="yes", name="Allow", kind="allow_once"), PermissionOption(option_id="no", name="No", kind="reject_once")])
+        r = await self.conn.request_permission(session_id=sid, tool_call=ToolCallUpdate(tool_call_id=n), options=opts)
         return getattr(r.outcome, "option_id", "cancelled")
 
     async def prompt(self, session_id, prompt, **_):
         words = prompt[0].text
-        notes = Path(os.environ["CODEX_HOME"]) / f"heard-{session_id}"
+        if "codebuddy-mode" in sys.argv:
+            slug = re.sub(r"[^A-Za-z0-9-]", "-", str(Path.cwd()))
+            proj = Path(os.environ["CODEBUDDY_CONFIG_DIR"]) / "projects" / slug
+            proj.mkdir(parents=True, exist_ok=True)
+            notes = proj / f"{session_id}.jsonl"
+        else:
+            home = os.environ.get("CODEX_HOME") or os.environ.get("CODEBUDDY_CONFIG_DIR")
+            notes = Path(home) / f"heard-{session_id}"
         before = notes.read_text() if notes.exists() else ""
         notes.write_text(before + words + "\n")
         if words == "记得":
@@ -109,6 +178,9 @@ class Fake(Agent):
         if words == "tools":
             await self.say(sid, "我先去查……")
             ours, other = await self.use(sid, "scienceflow", "read_table", "a"), await self.use(sid, "shell", "exec", "b")
+            if "codebuddy-mode" in sys.argv:
+                raw_builtin = await self.use(sid, "", "Bash", "c")
+                return await self.say(sid, f"{ours} {other} {raw_builtin}")
             return await self.say(sid, f"{ours} {other}")
         if words == "wait":
             while not self.stopped[sid].is_set() and self.steered[sid] is None:

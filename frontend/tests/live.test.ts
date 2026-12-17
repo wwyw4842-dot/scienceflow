@@ -83,7 +83,7 @@ describe('打断和引导子 Agent', () => {
     const n = reduce(s, { type: 'subSay', as: 'yi', key: K, text: '只去掉头尾两年！' })
     expect(one(n).state).toBe('run')
     expect(talkOf(one(n), n.steer[K]).filter((l) => l.who === 'man').map((l) => l.text)).toEqual(['先停一下。', '只去掉头尾两年！'])
-    expect(n.trace.slice(-2).map((e) => e.title)).toEqual(['打断了统计 Bot 的子 Agent 2', '引导了统计 Bot 的子 Agent 2'])
+    expect(n.trace.slice(-2).map((e) => e.title)).toEqual(['打断了Analyst 的子 Agent 2', '引导了Analyst 的子 Agent 2'])
   })
   it('不打断也能直接插话；和锚点对不上的也照做，附一句提醒，锚点不动', () => {
     const s = reduce(stateAt(0), { type: 'subSay', as: 'yi', key: K, text: '表头用中文' })

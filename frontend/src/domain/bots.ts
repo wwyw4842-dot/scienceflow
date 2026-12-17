@@ -3,16 +3,44 @@
  * 每个技能都归进至少一条配方的某一步；配方的每一步都写明由哪个 Bot 做。
  */
 import { MEMBERS, REDLINES, SNIPPETS } from './copy'
-import type { BotId, CoreBot, OwnBot, Party, Role, SnippetId } from './types'
+import type { BotId, CoreBot, ModuleId, OwnBot, Party, PresetOverride, Role, SnippetId } from './types'
 
-export interface Bot { name: string; mark: string; owner: Role | null; job: string; mine?: string; color?: string }
+export interface Bot {
+  name: string
+  mark: string
+  owner: Role | null
+  job: string
+  mine?: string
+  color?: string
+  soul?: string
+  modules: ModuleId[]
+  canWriteDraft: boolean
+  canSaveTable: boolean
+  customized?: boolean
+}
 export const BOT_IDS: CoreBot[] = ['main', 'write', 'stat', 'check', 'gate']
+export const ALL_MODULES: { id: ModuleId; name: string; desc: string }[] = [
+  { id: 'memory', name: '课题记忆', desc: '读写课题记忆、锚点核对、批注与双方证据收集' },
+  { id: 'norms', name: '规范库', desc: '检索与筛选适用的学术写作与报告规范' },
+  { id: 'notes', name: '文献笔记', desc: '检索课题文献笔记与已有研究结论' },
+  { id: 'stats', name: '统计与实验计算', desc: '字段探测、模型/回归计算、假设检验与独立复算' },
+  { id: 'tables', name: '结果表与溯源', desc: '读取结果表引用、数字回链溯源与统计表归档' },
+  { id: 'checks', name: '质检与红线', desc: '强论断检验核查、单位口径核查与原话遵从检查' },
+  { id: 'messages', name: '协作与裁决卡', desc: '起草跨成员交接单、发送通知与发起拍板裁决卡' },
+]
+export const DEFAULT_MODULES: Record<CoreBot, ModuleId[]> = {
+  main: ['memory', 'messages'],
+  write: ['memory', 'norms', 'notes', 'tables'],
+  stat: ['memory', 'norms', 'stats', 'tables', 'messages'],
+  check: ['memory', 'tables', 'checks'],
+  gate: ['memory', 'messages'],
+}
 export const BOTS: Record<CoreBot, Bot> = {
-  main: { name: '总管', mark: '总', owner: null, job: '听你说怎么写，派活，告诉你结果' },
-  write: { name: '写作 Bot', mark: '写', owner: 'jia', job: '照甲的原话写正文', mine: '照你的原话写正文' },
-  stat: { name: '统计 Bot', mark: '统', owner: 'yi', job: '跑回归和检验，再算一遍核对' },
-  check: { name: '检查 Bot', mark: '查', owner: null, job: '查三条红线，看有没有偏离原话' },
-  gate: { name: '把关 Bot', mark: '关', owner: 'pi', job: '把要决定的事摆齐，送给张老师', mine: '把要你决定的事摆齐，送到你这里' },
+  main: { name: 'Orchestrator', mark: 'O', owner: null, job: '全局课题统筹、记忆锚点核对与跨模块调度', modules: DEFAULT_MODULES.main, canWriteDraft: true, canSaveTable: false },
+  write: { name: 'Writer', mark: 'W', owner: 'jia', job: '文献引证、写作规范挑选与论文多版本撰稿', mine: '按你的意图选规范、引数据、写正文', modules: DEFAULT_MODULES.write, canWriteDraft: true, canSaveTable: false },
+  stat: { name: 'Analyst', mark: 'A', owner: 'yi', job: '数据探测、统计/机器学习建模、独立复算与图表产物', modules: DEFAULT_MODULES.stat, canWriteDraft: false, canSaveTable: true },
+  check: { name: 'Verifier', mark: 'V', owner: null, job: '同行质检、数字出处回链、论断核查与旁注提醒', modules: DEFAULT_MODULES.check, canWriteDraft: false, canSaveTable: false },
+  gate: { name: 'Gate', mark: 'G', owner: 'pi', job: '多版分歧证据比对、锚点仲裁与导师定稿准入', mine: '把分歧证据与待裁决事项摆齐交给你', modules: DEFAULT_MODULES.gate, canWriteDraft: false, canSaveTable: false },
 }
 /** 名字以英文结尾时，和后面的汉字之间留一个空格 */
 export const spaced = (name: string) => (/[A-Za-z]$/.test(name) ? `${name} ` : name)
@@ -20,31 +48,71 @@ export const isCore = (b: string): b is CoreBot => b in BOTS
 /** 不是人，就是 Bot */
 export const isBot = (p: Party): p is BotId => !(p in MEMBERS)
 
-/* ---------- 自己建的 ---------- */
+/* ---------- 统一的封装实例（预置覆盖 + 自建） ---------- */
 
-/** 做新 Bot 时能直接用的。tries：建好以后，聊天页上可点的开头 */
-export const TEMPLATES: { name: string; job: string; color: string; tries: string[] }[] = [
-  { name: '引言写手', job: '帮我写论文引言', color: '#c0394f', tries: ['写一段数字经济和绿色创新的引言', '先给三个切入点', '看看引言哪里太平'] },
-  { name: '数据分析', job: '帮我分析数据，出表和图', color: '#2f6db3', tries: ['分析混凝土强度数据，看哪个因素最要紧', '先看看数据干不干净', '画一张预测和实测的对比图'] },
-  { name: '文献综述', job: '帮我梳理已有研究，写成综述', color: '#0f7c8a', tries: ['数字经济和绿色创新有哪些研究', '列一个综述提纲', '写综述的第一段'] },
-  { name: '润色改写', job: '帮我把句子改顺，意思不变', color: '#7a5bd0', tries: ['把第一段改顺一点', '找出太长的句子', '看看稿子哪里太平'] },
-  { name: '审稿人', job: '帮我挑毛病，指出哪里站不住', color: '#5b6b2f', tries: ['挑出最站不住的三处', '第一段说服力够吗', '审稿人会怎么问'] },
+/** 做新 Bot 时能直接用的预设封装模板（自带推荐能力模块与写权限） */
+export const TEMPLATES: { name: string; job: string; color: string; modules: ModuleId[]; canWriteDraft: boolean; canSaveTable: boolean; tries: string[] }[] = [
+  { name: 'Literature', job: '帮我梳理已有研究，提炼空白并写成综述', color: '#0f7c8a', modules: ['memory', 'norms', 'notes', 'tables'], canWriteDraft: true, canSaveTable: false, tries: ['数字经济和绿色创新有哪些研究', '列一个综述提纲', '写综述的第一段'] },
+  { name: 'IntroWriter', job: '帮我构思并撰写论文引言', color: '#c0394f', modules: ['memory', 'norms', 'notes', 'tables'], canWriteDraft: true, canSaveTable: false, tries: ['写一段数字经济和绿色创新的引言', '先给三个切入点', '看看引言哪里太平'] },
+  { name: 'Experiment', job: '帮我分析实验数据、交叉复算并出表和图', color: '#2f6db3', modules: ['memory', 'norms', 'stats', 'tables'], canWriteDraft: false, canSaveTable: true, tries: ['分析混凝土强度数据，看哪个因素最要紧', '先看看数据干不干净', '画一张预测和实测的对比图'] },
+  { name: 'Polisher', job: '帮我润色学术语言，压缩冗余且原意不变', color: '#7a5bd0', modules: ['memory', 'norms', 'tables'], canWriteDraft: true, canSaveTable: false, tries: ['把第一段改顺一点', '找出太长的句子', '看看稿子哪里太平'] },
+  { name: 'Reviewer', job: '以审稿人视角挑逻辑漏洞与缺出处论断', color: '#5b6b2f', modules: ['memory', 'notes', 'tables', 'checks'], canWriteDraft: false, canSaveTable: false, tries: ['挑出最站不住的三处', '第一段说服力够吗', '审稿人会怎么问'] },
 ]
 export const COLORS = [...TEMPLATES.map((t) => t.color), '#b3541e', '#2f6db3']
 export const triesOf = (b: Bot) => TEMPLATES.find((t) => t.name === b.name)?.tries ?? ['先列个提纲', '写一段给我看看', '看看稿子哪里太平']
 let own = new Map<string, Bot>()
-/** 名单由 store 给：开了后端听后端的，没开就是存在浏览器里的 */
-export const setOwnBots = (list: OwnBot[]) => {
-  own = new Map(list.map((b) => [b.id, { name: b.name, mark: [...b.name][0]?.toUpperCase() ?? 'B', owner: b.who, job: b.job, color: /^#[0-9a-f]{6}$/i.test(b.color ?? '') ? b.color : (TEMPLATES.find((t) => t.name === b.name)?.color ?? COLORS[[...b.id].reduce((n, c) => n + c.charCodeAt(0), 0) % COLORS.length]) }]))
+let presets = new Map<CoreBot, PresetOverride>()
+/** 名单与预置覆盖由 store 给：开了后端听后端的，没开就是存在浏览器里的 */
+export const setOwnBots = (list: OwnBot[], presetMap?: Record<string, PresetOverride>) => {
+  own = new Map(list.map((b) => [b.id, {
+    name: b.name,
+    mark: (b.mark?.trim() || [...b.name][0] || 'B').toUpperCase(),
+    owner: b.who,
+    job: b.job,
+    soul: b.soul,
+    modules: b.modules ?? DEFAULT_MODULES.write,
+    canWriteDraft: b.canWriteDraft ?? true,
+    canSaveTable: b.canSaveTable ?? false,
+    color: /^#[0-9a-f]{6}$/i.test(b.color ?? '') ? b.color : (TEMPLATES.find((t) => t.name === b.name)?.color ?? COLORS[[...b.id].reduce((n, c) => n + c.charCodeAt(0), 0) % COLORS.length]),
+  }]))
+  if (presetMap !== undefined) {
+    presets = new Map(Object.entries(presetMap).filter(([k]) => isCore(k)).map(([k, v]) => [k as CoreBot, v]))
+  }
 }
-/** 任何一个 Bot 的名字、主人、做什么。删掉了的、还没拿到名单的，给个空壳 */
-export const botOf = (b: BotId): Bot => (isCore(b) ? BOTS[b] : own.get(b)) ?? { name: 'Bot', mark: 'B', owner: null, job: '' }
+/** 任何一个 Bot（预置或自建）的当前封装定义 */
+export const botOf = (b: BotId): Bot => {
+  if (isCore(b)) {
+    const ov = presets.get(b)
+    if (!ov) return BOTS[b]
+    return {
+      ...BOTS[b],
+      ...(ov.name ? { name: ov.name } : {}),
+      ...(ov.mark ? { mark: ov.mark.toUpperCase() } : ov.name ? { mark: [...ov.name][0]?.toUpperCase() ?? BOTS[b].mark } : {}),
+      ...(ov.job ? { job: ov.job } : {}),
+      ...(ov.soul !== undefined ? { soul: ov.soul } : {}),
+      ...(ov.modules ? { modules: ov.modules } : {}),
+      ...(ov.canWriteDraft !== undefined ? { canWriteDraft: ov.canWriteDraft } : {}),
+      ...(ov.canSaveTable !== undefined ? { canSaveTable: ov.canSaveTable } : {}),
+      customized: true,
+    }
+  }
+  return own.get(b) ?? { name: 'Bot', mark: 'B', owner: null, job: '', modules: DEFAULT_MODULES.write, canWriteDraft: true, canSaveTable: false }
+}
 /** 对主人说话用“你” */
-export const jobOf = (b: BotId, me: Role) => (botOf(b).owner === me && botOf(b).mine) || (isCore(b) ? BOTS[b].job : botOf(b).job.replace(/^帮我/, '帮你'))
-/** 名字能不能用。能用返回空 */
+export const jobOf = (b: BotId, me: Role) => {
+  const cur = botOf(b)
+  if (isCore(b) && !cur.customized) return (cur.owner === me && cur.mine) || cur.job
+  return cur.owner === me ? cur.job.replace(/^帮我/, '帮你') : cur.job
+}
+/** 名字能不能用。能用返回空（支持修改预置席位自身名字 except=id） */
 export const nameWhyNot = (name: string, list: OwnBot[], except?: string) => {
   const n = name.trim()
-  return !n ? '起个名字' : [...n].length > 20 ? '名字最多 20 个字' : list.some((b) => !b.off && b.id !== except && b.name === n) || BOT_IDS.some((b) => BOTS[b].name === n) ? '已经有叫这个名字的了' : ''
+  if (!n) return '起个名字'
+  if ([...n].length > 20) return '名字最多 20 个字'
+  const low = n.toLowerCase()
+  const clashOwn = list.some((b) => !b.off && b.id !== except && b.name.toLowerCase() === low)
+  const clashCore = BOT_IDS.some((b) => b !== except && botOf(b).name.toLowerCase() === low)
+  return clashOwn || clashCore ? '已经有叫这个名字的了' : ''
 }
 /** “帮我建一个专门写引言的 Bot”。返回要它干什么；没说干什么返回空字；不是这个意思返回 null */
 export const toMake = (t: string): string | null => t.trim().match(/^(?:请|麻烦)?(?:帮我|给我)?(?:新?建|做|加|来)一?个(?:专门|专管)?(.*?)的?\s*bot[。！!]?$/i)?.[1].trim() ?? null
@@ -68,8 +136,8 @@ export const RIGHTS: Record<CoreBot, { free: string[]; never: string[] }> = {
     never: ['上传数据', '自己换变量或样本', '把乙私下说的话告诉别人'],
   },
   check: {
-    free: ['检查每一稿，没过的写在那句旁边', '告诉总管派人去补'],
-    never: ['改正文', '拦住不让写、不让定稿'],
+    free: ['检查每一稿，没过的写在那句旁边', '告诉 Orchestrator 派人去补'],
+    never: ['改正文或改结果表', '拦住不让写、不让定稿'],
   },
   gate: {
     free: ['整理这周的变化', '把两版并排摆好', '把写好的稿子和没过的几条送给张老师', '把批注记下来，张老师点“忘掉”就不用了'],
