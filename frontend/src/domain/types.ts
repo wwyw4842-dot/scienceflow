@@ -1,5 +1,5 @@
 /** 角色标识与后端约定一致：?as=pi|jia|yi */
-export type Role = 'pi' | 'jia' | 'yi'
+export type Role = 'pi' | 'jia' | 'yi' | `${number}`
 
 /** 与工程规格 skill_decisions.strength 一致。界面文案见 copy.ts 的 STRENGTH_LABEL。 */
 export type Strength = 'default' | 'suggest' | 'off'
@@ -235,6 +235,9 @@ export interface AppState {
   seen: Record<Role, Record<string, number>>
   seq: number
 }
+
+/** 成员目录只带显示名和角色。仅有固定 Bot 的账号需要 owner。 */
+export interface TeamMember { name: string; role: 'mentor' | 'member'; me: boolean; owner?: Role }
 
 /** 张老师看每个人有没有 key。永远只有最后四位 */
 export interface KeyRow { person: Role; set: boolean; tail?: string | null }

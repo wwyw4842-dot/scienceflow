@@ -732,6 +732,84 @@ test('退出以后先选你是谁；后退也回不到上一个人', async ({ pa
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('研究地图')
 })
 
+test('账号和成员：保存姓名后旧登录快照不覆盖新姓名', async ({ page }) => {
+  const person = { id: '000123', name: '000123', can: [] }
+  const profile = { name: '', display: '成员 ABCDE' }
+  await page.route('**/api/team?*', route => route.fulfill({ json: { on: true, group: 'alpha', person, online: true } }))
+  await page.route('**/api/team/profile?*', route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({ name: '林清禾' })
+      profile.display = profile.name = '林清禾'
+    }
+    return route.fulfill({ json: profile })
+  })
+  await page.route('**/api/team/members?*', route => route.fulfill({ json: {
+    members: [{ name: '成员 ABCDE', role: 'member', me: true }],
+  } }))
+  await page.goto('/#/me')
+  await expect(account(page)).toHaveAccessibleName('账号：成员 ABCDE')
+  await page.getByText('填写姓名').click()
+  await page.getByLabel('姓名（同组可见）').fill(' 林清禾 ')
+  await page.locator('section[aria-labelledby="me-h"]').getByRole('button', { name: '保存', exact: true }).click()
+  await expect(account(page)).toHaveAccessibleName('账号：林清禾')
+  await page.reload()
+  await expect(account(page)).toHaveAccessibleName('账号：林清禾')
+  await expect(page.locator('section[aria-labelledby="me-h"]')).toContainText('学号 000123')
+  await expect(page.locator('section[aria-labelledby="all-h"]')).toContainText('林清禾你')
+  await page.getByText('编辑姓名').click()
+  await page.getByLabel('姓名（同组可见）').fill('临时姓名')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(account(page)).toHaveAccessibleName('账号：林清禾')
+})
+
+test('账号和成员：按组加载，失败可重试，空组和退出不显示旧名单', async ({ page }) => {
+  let group = 'alpha'
+  let state = 'error'
+  const person = { id: '00123456', name: '00123456', can: [] }
+  const members = [
+    { name: '导师A', role: 'mentor', owner: 'pi' },
+    { name: '同学A', role: 'member', owner: 'jia' },
+    { name: '同学B', role: 'member', owner: 'yi' },
+    { name: '成员 ABCDE', role: 'member', me: true },
+    { name: '成员 EDCBA', role: 'member' },
+  ]
+  await page.route('**/api/team?*', route => route.fulfill({ json: { on: !!group, group, person, online: true } }))
+  await page.route('**/api/team/logout?*', route => {
+    group = ''
+    return route.fulfill({ json: { on: false } })
+  })
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/team/members?*', async route => {
+    const query = new URL(route.request().url()).searchParams
+    expect(query.get('group')).toBe(group)
+    expect(query.get('as')).toBe(person.id)
+    if (state === 'late') await wait
+    await route.fulfill({ json: state === 'error' ? { error: '无权限' } : { members: state === 'empty' ? [] : members } })
+  })
+  const panel = page.locator('section[aria-labelledby="all-h"]')
+  await page.goto('/#/me')
+  await expect(panel).toContainText('无法加载')
+  await expect(panel).not.toContainText('张老师')
+  state = 'ok'
+  await panel.getByText('重试').click()
+  await expect(panel.locator('.acct-row')).toHaveCount(5)
+  await expect(panel).toContainText('成员 ABCDE你')
+  await expect(panel).not.toContainText(person.id)
+  await expect(panel).toContainText('写作 Bot')
+  group = 'beta'
+  state = 'empty'
+  await page.reload()
+  await expect(panel).toContainText('暂无启用')
+  state = 'late'
+  await page.reload()
+  await expect(panel).toContainText('正在加载')
+  await page.locator('section[aria-labelledby="team-h"]').getByText('退出').click()
+  await expect(page.locator('.signin')).toBeVisible()
+  release()
+  await expect(page.locator('body')).not.toContainText('成员 ABCDE')
+})
+
 test('账号和成员：能复制自己的链接；只有张老师能复制别人的', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/?as=jia')

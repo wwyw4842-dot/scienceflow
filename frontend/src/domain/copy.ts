@@ -7,11 +7,19 @@ import type { Role, SnippetId, Strength, Zone } from './types'
 export const PROJECT = { name: '数字经济与绿色创新', sub: '制造业企业面板实证，第 2 周' }
 
 export const ROLES: Role[] = ['pi', 'jia', 'yi']
-export const MEMBERS: Record<Role, { name: string; mark: string; duty: string }> = {
+type Member = { name: string; mark: string; duty: string }
+const preset: Record<Role, Member> = {
   pi: { name: '张老师', mark: '张', duty: '导师，定方向，最后定稿' },
   jia: { name: '甲', mark: '甲', duty: '写论文正文' },
   yi: { name: '乙', mark: '乙', duty: '跑数据和检验' },
 }
+
+/** 学号来自认证服务或同步记录，不能加入本机免密试用的 ROLES。 */
+const student = (key: PropertyKey): key is string => typeof key === 'string' && /^[0-9]{1,32}$/.test(key)
+export const MEMBERS = new Proxy(preset, {
+  has: (target, key) => student(key) || Reflect.has(target, key),
+  get: (target, key) => student(key) ? { name: key, mark: key.slice(-2), duty: '课题组成员' } : Reflect.get(target, key),
+})
 
 /** 默认规则的说法 */
 export const STRENGTH_LABEL: Record<Strength, string> = { default: '用', suggest: '可用可不用', off: '不用' }

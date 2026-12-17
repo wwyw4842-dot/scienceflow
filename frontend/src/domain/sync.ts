@@ -22,7 +22,7 @@ const STEP = 10_000
 const ROOM: Record<Role, number> = { pi: 4000, jia: 6000, yi: 8000 }
 
 /** 下一个私下的动作用哪个号 */
-export const ownSeq = (x: Shared, me: Role) => Math.max(x.own + 1, x.n * STEP + ROOM[me])
+export const ownSeq = (x: Shared, me: Role) => Math.max(x.own + 1, x.n * STEP + (ROOM[me] ?? 2000))
 
 /** 往前走一步。after：本机的事件排到第几号，稿子靠它排先后 */
 export function step(x: Shared, a: Action | { type: 'hidden' }, me: Role, isPrivate: boolean, after: number, now?: string): Shared {

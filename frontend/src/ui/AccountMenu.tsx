@@ -6,7 +6,9 @@ import { Avatar } from './bits'
 
 /** 右上角的账号：平时只显示自己，点开才有别的 */
 export function AccountMenu() {
-  const { role, setRole, signOut, go, team, teamOut } = useStore()
+  const { role, setRole, signOut, go, team, teamOut, profile } = useStore()
+  const name = team?.on ? profile?.display ?? '我' : MEMBERS[role].name
+  const mark = team?.on ? Array.from(name)[0] : undefined
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -36,13 +38,13 @@ export function AccountMenu() {
 
   return (
     <div className="acct" ref={box} onKeyDown={onKeyDown}>
-      <button ref={btn} className="acct-b" aria-haspopup="menu" aria-expanded={open} aria-label={`账号：${MEMBERS[role].name}`} onClick={() => setOpen(!open)}>
-        <Avatar who={role} /><span>{MEMBERS[role].name}</span><Icon name="down" small />
+      <button ref={btn} className="acct-b" aria-haspopup="menu" aria-expanded={open} aria-label={`账号：${name}`} onClick={() => setOpen(!open)}>
+        <Avatar who={role} mark={mark} /><span>{name}</span><Icon name="down" small />
       </button>
       {open && (
         <div className="acct-m" role="menu" aria-label="账号">
           <button role="menuitem" tabIndex={-1} className="acct-me" onClick={() => pick(() => go('me'))}>
-            <Avatar who={role} size="lg" /><span><b>{MEMBERS[role].name}</b><span>账号和成员</span></span><Icon name="right" small />
+            <Avatar who={role} mark={mark} size="lg" /><span><b>{name}</b><span>账号和成员</span></span><Icon name="right" small />
           </button>
           {!team?.on && <div role="group" aria-labelledby="acct-sw">
             <p id="acct-sw">切换身份</p>

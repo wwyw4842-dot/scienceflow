@@ -27,15 +27,31 @@ from .client import Client, Down, Said
 log_ = logging.getLogger(__name__)
 WAIT = 25                  # 没有新消息时，一次最多等几秒
 MOST = 200_000             # 一条最多多长，服务器收 256 KB
-FAR = re.compile(r"(pi|jia|yi)-[0-9a-f]{4}-r\d")
+FAR = re.compile(r"(pi|jia|yi|[0-9]{1,32})-[0-9a-f]{4}-r\d")
 
 
 def _given() -> str:
-    """安装包里带着的服务器地址，登录时先填好。没带就空着"""
+    """安装包指定的默认网关"""
     try:
         return (Path(__file__).resolve().parents[2] / "server.txt").read_text(encoding="utf8").strip()
     except OSError:
         return ""
+
+
+def gateway(group: str) -> str:
+    """只查本机配置，绝不把页面输入拼进 URL。"""
+    try:
+        groups = json.loads(os.environ["SF_GROUPS"]) if "SF_GROUPS" in os.environ else {
+            "local": _given() or "http://127.0.0.1:8800"}
+    except ValueError:
+        raise Said(422, "课题组配置格式不对") from None
+    if not isinstance(groups, dict) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", group) or not isinstance(groups.get(group), str):
+        raise Said(404, "未知课题组，请核对 ID 或联系管理员")
+    return groups[group]
+
+
+def member(id):
+    return isinstance(id, str) and (id in PEOPLE or re.fullmatch(r"[0-9]{1,32}", id) is not None)
 
 
 class Link:
@@ -49,7 +65,8 @@ class Link:
         self._fetching: dict[str, asyncio.Task] = {}
         self._new = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self.note = self._load()
+        self.note = self.load(self.path)
+        self.session = asyncio.Lock()
 
     # ---------- 记在本机的 ----------
 
@@ -57,9 +74,10 @@ class Link:
     def path(self) -> Path:
         return self._path or lock.home().parent / "team.json"
 
-    def _load(self) -> dict:
+    @staticmethod
+    def load(path: Path) -> dict:
         try:
-            got = json.loads(self.path.read_text(encoding="utf8"))
+            got = json.loads(path.read_text(encoding="utf8"))
             return got if isinstance(got, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -76,8 +94,8 @@ class Link:
     def status(self) -> dict:
         """给页面看的。不含凭证"""
         if not self.who:
-            return {"on": False, "url": self.note.get("url") or _given(), "why": self.why}
-        return {"on": True, "url": self.note["url"], "person": self.note["person"], "online": self.online, "why": self.why, "from": self.note["from"],
+            return {"on": False, "group": self.note.get("group", ""), "why": self.why}
+        return {"on": True, "group": self.note.get("group", ""), "person": self.note["person"], "online": self.online, "why": self.why, "from": self.note["from"],
                 "waiting": [{"id": x["id"], "act": self._in(x["data"])} for x in self.note.get("out", [])]}
 
     # ---------- 编号 ----------
@@ -115,19 +133,26 @@ class Link:
         # 在线程里叫的，回到主线程再存
         self._loop.call_soon_threadsafe(lambda: self._save(refresh=refresh) if self.client and self.client.refresh == refresh else None)
 
-    async def login(self, url: str, person: str, password: str) -> dict:
-        client = Client(url, "", self._renewed)
+    async def login(self, group: str, person: str, password: str, invite: str | None, select_workspace, name: str | None = None) -> dict:
+        if self.who:
+            raise Said(409, "请先退出当前账号")
+        client = Client(gateway(group), "", self._renewed)
         self._loop = asyncio.get_running_loop()
-        got = await asyncio.to_thread(client.login, person, password)
+        got = await asyncio.to_thread(client.login, person, password, group, invite, name)
         who = got["person"]
-        if who.get("id") not in PEOPLE:
+        if who.get("id") != person or not member(person):
             raise Refused("服务器给的人不认识")
         await self.stop()
+        # 原目录属于首次连接的组。旧版本只保存了 URL，换地址时也要隔离。
+        base = self.note.get("base_group", self.note.get("group"))
+        if base is None:
+            base = group if self.note.get("url", client.url) == client.url else ""
+        await select_workspace(group, base)
         here = self.log.events[-1].seq if self.log.events else 0
         # 过期了再登录的，接着来。不然从头取一遍，登录以前做的不往上送
-        same = self.note.get("url") == client.url and self.note.get("person", {}).get("id") == who["id"]
+        same = self.note.get("group", group) == group and self.note.get("url") == client.url and self.note.get("person", {}).get("id") == who["id"]
         fresh = {} if same else {"pulled": 0, "pushed": here, "from": here, "out": [], "machine": secrets.token_hex(2)}
-        self._save(url=client.url, refresh=client.refresh, person=who, **fresh)
+        self._save(base_group=base, group=group, url=client.url, refresh=client.refresh, person=who, **fresh)
         self.client, self.online, self.why = client, True, ""
         await self.start()
         return {**self.status(), "must_change": bool(got.get("must_change"))}
@@ -289,7 +314,7 @@ class Link:
 
     def _take(self, x: dict) -> None:
         who, d = x["who"], x["data"]
-        if who not in PEOPLE or not isinstance(d, dict):
+        if not member(who) or not isinstance(d, dict):
             raise ValueError("不认识")
         if x["kind"] == "act":
             return self._note_act({"id": x["id"], "who": who, "act": self._in(d)}, self.who if x.get("to") else "", x["at"])

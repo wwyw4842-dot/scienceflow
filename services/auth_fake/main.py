@@ -74,7 +74,12 @@ async def later(r: Request) -> Response:
     raise No(501, "现在用的是假的登录，改不了密码")
 
 
+async def group_info(_: Request):
+    return JSONResponse({"group": config.group()}, headers={"Cache-Control": "no-store"})
+
+
 app = Starlette(exception_handlers=HANDLERS, routes=[
+    Route("/auth/group", group_info),
     Route("/health", health("auth", fake=True)), Route("/auth/login", login, methods=["POST"]), Route("/auth/refresh", refresh, methods=["POST"]),
     Route("/auth/logout", logout, methods=["POST"]), Route("/auth/me", me), Route("/auth/jwks", public),
     Route("/auth/password", later, methods=["POST"]), Route("/auth/people/{id}/{what}", later, methods=["POST"])])
