@@ -1,5 +1,6 @@
 """Repository entrypoint hygiene and INTENT.md scope checks."""
 from pathlib import Path
+import importlib.util
 import re
 import subprocess
 import unittest
@@ -22,6 +23,25 @@ class RepoHygieneTests(unittest.TestCase):
     def test_agents_md_stays_concise(self) -> None:
         lines = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
         self.assertLessEqual(len(lines), 100, "AGENTS.md must remain a concise <=100-line entrypoint")
+
+    def test_start_defaults_to_codebuddy_and_keeps_env_override(self) -> None:
+        text = (ROOT / "start.py").read_text(encoding="utf-8")
+        marker = 'env={"SF_AGENT": "codebuddy"'
+        self.assertIn(marker, text)
+        line = next(line for line in text.splitlines() if marker in line)
+        self.assertLess(line.index(marker), line.index("**os.environ"))
+        self.assertIn("if acp.is_dir() and (", text)
+
+    def test_install_package_includes_setup_skill(self) -> None:
+        spec = importlib.util.spec_from_file_location("sf_packaging_build", ROOT / "packaging/build.py")
+        self.assertIsNotNone(spec)
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        for system in ("mac", "windows"):
+            files = build.list_files(system)
+            self.assertIn(".claude/skills/scienceflow-setup/SKILL.md", files)
+            self.assertIn("README.md", files)
+            self.assertNotIn(".claude/rules/intent/ideas.md", files)
 
     def test_intent_cards_frontmatter_paths_exist_when_present(self) -> None:
         intent_files = [

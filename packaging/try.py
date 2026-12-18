@@ -20,6 +20,9 @@ def main() -> None:
         with zipfile.ZipFile(ROOT / f"dist/ScienceFlow-{sys.argv[1]}.zip") as z:
             z.extractall(at)
         app, url = at / "ScienceFlow", "http://127.0.0.1:8799"
+        skill = app / ".claude/skills/scienceflow-setup/SKILL.md"
+        if not skill.is_file() or "scienceflow-setup/SKILL.md" not in (app / "README.md").read_text(encoding="utf8"):
+            sys.exit("安装包里缺少 README 推荐的配置 Skill")
         env = {**os.environ, "SF_PORT": "8799", "SF_CODEX_HOME": str(d / "家/codex")}
         p = subprocess.Popen([sys.executable, "start.py", "--no-open"], cwd=app, env=env, start_new_session=True)
         try:
