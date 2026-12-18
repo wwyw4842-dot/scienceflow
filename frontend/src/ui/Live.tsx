@@ -95,15 +95,17 @@ function formatMs(ms?: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
-function ThoughtLines({ text }: { text: string }) {
+function ThoughtLines({ text, active }: { text: string; active?: boolean }) {
   const blocks = text.trim().split(/\n{2,}/).filter(Boolean)
   return (
     <>
       {blocks.map((block, i) => {
         const parts = block.split(/(\*\*[^*]+\*\*)/g)
+        const isLast = i === blocks.length - 1
         return (
           <p key={i}>
             {parts.map((p, k) => (p.startsWith('**') && p.endsWith('**') ? <strong key={k}>{p.slice(2, -2)}</strong> : p))}
+            {active && isLast && <span className="cx-caret" aria-hidden="true" />}
           </p>
         )
       })}
@@ -115,20 +117,24 @@ function ThoughtBlock({ text, active }: { text: string; active?: boolean }) {
   const clean = text.trim()
   const long = clean.length > 260 || clean.split('\n').length > 4
   const [expanded, setExpanded] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (active && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [active, clean])
   if (!clean) return null
   return (
     <div className={`cx-thought${active ? ' active' : ''}`}>
       <div className="cx-thought-h">
         <span className="cx-dot" aria-hidden="true" />
-        <span>{active ? '正在思考' : '思考过程'}</span>
-        {long && (
+        <span className={active ? 'shimmer' : undefined}>{active ? '正在思考' : '思考过程'}</span>
+        {!active && long && (
           <button type="button" className="cx-mini" onClick={() => setExpanded(!expanded)}>
             {expanded ? '收起' : '展开全部'}
           </button>
         )}
       </div>
-      <div className={`cx-thought-b${long && !expanded ? ' clamp' : ''}`}>
-        <ThoughtLines text={clean} />
+      <div ref={box} className={`cx-thought-b${active ? ' live' : long && !expanded ? ' clamp' : ''}`}>
+        <ThoughtLines text={clean} active={active} />
       </div>
     </div>
   )

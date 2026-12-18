@@ -250,7 +250,10 @@ h1 { font-size: 16px; font-weight: 600; } h2 { font-size: 16px; font-weight: 600
 .cx-mini { margin-left: auto; font-size: 12px; color: var(--mut); padding: 1px 6px; border-radius: 6px; } .cx-mini:hover { background: var(--soft); color: var(--ink); }
 .cx-thought-b { font-size: 13px; line-height: 1.65; color: #5c6678; display: flex; flex-direction: column; gap: 4px; }
 .cx-thought-b p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .cx-thought-b strong { color: #364152; font-weight: 600; }
+.cx-thought-b.live { max-height: 150px; overflow-y: auto; padding-right: 4px; scroll-behavior: smooth; }
 .cx-thought-b.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+@keyframes cx-blink { 0%, 49% { opacity: .85; } 50%, 100% { opacity: .15; } }
+.cx-caret { display: inline-block; width: 2px; height: 12px; margin-left: 3px; vertical-align: -2px; border-radius: 1px; background: var(--blue); animation: cx-blink 1s ease-in-out infinite; }
 .cx-talk { margin: 2px 0; font-size: 13.5px; line-height: 1.65; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cx-wait { display: inline-flex; align-items: center; gap: 7px; padding: 3px 0; font-size: 13px; color: var(--mut); }
 .cx-step { display: flex; flex-direction: column; }
@@ -284,7 +287,7 @@ pre.cx-v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .cx-nested { display: flex; flex-direction: column; gap: 4px; }
 .cx-reply { display: flex; align-items: baseline; gap: 6px; padding: 5px 8px; border-radius: 8px; background: rgba(15,23,42,.03); font-size: 12.5px; line-height: 1.55; color: #364152; }
 .cx-reply.bad { background: #fdf1f2; color: var(--red); } .cx-reply b { flex: none; font-weight: 600; } .cx-reply span:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; background: none; color: var(--blue-ink) !important; } }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; background: none; color: var(--blue-ink) !important; } .cx-caret { animation: none; } }
 
 /* ---------- 左栏：加 Bot、对话 ---------- */
 .side .cap { display: flex; align-items: center; } .side .cap .icon-btn { margin-left: auto; width: 26px; height: 26px; background: #e4e9f3; color: var(--blue-ink); } .side .cap .icon-btn:hover { background: var(--blue); color: #fff; }

@@ -541,7 +541,7 @@ class Codex(Client):
             return
         now = perf_counter()
         last = self._thought_at.get(session_id, now)
-        if not force and "\n\n" not in buf and not ("\n" in buf and len(buf) >= 24) and not (now - last >= 0.45 and len(buf) >= 16):
+        if not force and "\n" not in buf and not (now - last >= 0.15 and len(buf) >= 6):
             return
         self._thought[session_id] = ""
         self._thought_at[session_id] = now
