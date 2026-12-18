@@ -1217,13 +1217,17 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
         c._thought["s1"] = ""
         c._thought_at["s1"] = 0.0
 
-        await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="第一段思考\n\n")))
+        await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="第一段思考\n")))
         self.assertTrue(moved.is_set())
-        self.assertEqual(seen, ["第一段思考\n\n"])
+        self.assertEqual(seen, ["第一段思考\n"])
+
+        c._thought_at["s1"] -= 0.2
+        await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="实时流式输出")))
+        self.assertEqual(seen, ["第一段思考\n", "实时流式输出"])
 
         await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="准备调工具")))
         await c.session_update("s1", ToolCallStart(session_update="tool_call", tool_call_id="tc1", title="read_memory", raw_input={"server": "scienceflow", "tool": "read_memory"}))
-        self.assertEqual(seen, ["第一段思考\n\n", "准备调工具"])
+        self.assertEqual(seen, ["第一段思考\n", "实时流式输出", "准备调工具"])
 
         # thought 事件留在本地 SSE，不经 team link 刷爆远端 relay
         log = Log()
