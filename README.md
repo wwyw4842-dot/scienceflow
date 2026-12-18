@@ -8,7 +8,7 @@
 
 ## 核心特色
 
-1. **端云架构与成员权限拆分**：每个成员的 Agent 仅在本人电脑的本地沙箱中运行，私下对话与 API Key 永不上传；课题组云端拆分为五个独立微服务（`services/`：认证、项目与成果库、文件同步、密钥保险库、网关），由 `services/common/identity.py` 统一鉴权，实现导师与成员的清晰边界。
+1. **端云架构与成员权限拆分**：每个成员的 Agent 仅在本人电脑的本地沙箱中运行，私下对话与 API Key 永不上传；课题组云端拆分为五个独立微服务（`services/`：网关 `gateway`、认证 `auth`、密钥保险库 `vault`、文件与科研项目库 `files`、消息中继 `relay`），由 `services/common/identity.py` 统一鉴权，实现导师与成员的清晰边界。
 2. **单 Bot 三档案**：每个预置或 DIY 自定义 Bot 独立维护 `soul.md`（角色定位与规范）、`memory.md`（科研记忆沉淀）、`permissions.md`（能力与红线边界）三份可读可改的纯文本档案。
 3. **动态多 Agent 拓扑编排**：`Orchestrator` 按任务实时编排串行、并行或混合执行拓扑；运行全程透明输出思考流与工具调用，支持科研人员随时打断、插话纠偏，遵循「能不挡就不挡」的非阻断协作原则。
 4. **出版级图表可视化与数字出处回链**：内置 36 个科研 MCP 工具与 6 个预置科研技能，数据分析自动产出 `manifest.json` 复现清单与出版级图表，报告正文中的关键数值可直接回链原始数据与脚本出处。
@@ -46,7 +46,7 @@ python3 start.py
 ### 直接使用 API Key 的两种方式
 
 1. **界面填写**：点击右上角账号菜单 → 选择 `CodeBuddy` 或 `Codex` → 填写 API Key、可选自定义 Base URL 与模型名（凭据仅存本机，不进仓库与日志）。
-2. **环境变量**（优先级高于界面配置）：
+2. **环境变量**：API Key、Base URL 与模型名以环境变量为准，覆盖界面填写；引擎选择相反——本人在界面选过的优先，`SF_AGENT` 只决定未选择时的默认引擎。
 
 ```bash
 # 方式 A：使用 CodeBuddy CLI 底座
@@ -74,7 +74,7 @@ python3 server.py --auth real  # 真实账户体系、邀请码注册与多项�
 
 本项目在完整开发周期内坚持规范的开源工程治理：
 
-- **单长期分支与 `worktree` 隔离**：仓库仅保留唯一长期分支 `main`，并启用 GitHub Ruleset 保护——**禁止任何直接推送**，所有改动必须在独立 `git worktree` 功能分支（`ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`）完成，经 PR 且两项必需 CI 全绿后，统一以 **Merge Commit** 合入并删除远端功能分支。
+- **单长期分支与 `worktree` 隔离**：仓库仅保留唯一长期分支 `main`，并启用 GitHub Ruleset 保护——**禁止任何直接推送**，所有改动必须在独立 `git worktree` 功能分支（`ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`）完成，经 PR 且两项必需 CI 全绿后，统一以 **Merge Commit** 合入，合入后由合并者删除远端功能分支。
 - **GitHub 自动化 AI Code Review**：仓库接入 `chatgpt-codex-connector`（Codex in GitHub），每次 PR 开启或推送更新时自动触发逐行代码与安全审查。PR #16–#28 全程保留公开审查记录，可直接查阅如 [PR #28](https://github.com/wwyw4842-dot/scienceflow/pull/28)、[PR #27](https://github.com/wwyw4842-dot/scienceflow/pull/27)、[PR #25](https://github.com/wwyw4842-dot/scienceflow/pull/25)。
 - **异构模型「一改一审」与 CI 门禁**：每次合入 `main` 前，严格按 [REVIEW.md](REVIEW.md) 由另一模型或人工独立审阅最终 `git diff` 并实跑调用路径上的核心测试，同时叠加 [.github/workflows/pr-gate.yml](.github/workflows/pr-gate.yml) 两项强制 CI 检查（仓库卫生 + 密钥防泄漏 + 后端单测；前端单测 + 类型检查 + 生产构建）。
 
@@ -92,5 +92,5 @@ cd frontend && npm ci && npm run typecheck && npm test && npm run build && npm r
 ## 开源协议
 
 - **ScienceFlow 主体代码**：采用 [MIT License](LICENSE) 开源。
-- **`codex/` 目录**：原样引入 `openai/codex` 与 `agentclientprotocol/codex-acp` 参考源码（详见 [codex/README.md](codex/README.md)），遵守原仓库 **Apache-2.0** 协议（许可原文见 `codex/source/LICENSE` 与 `codex/acp/LICENSE`）。
+- **`codex/` 目录**：原样引入 `openai/codex` 与 `agentclientprotocol/codex-acp` 参考源码（详见 [codex/README.md](codex/README.md)），遵守原仓库 **Apache-2.0** 协议（许可原文见 `codex/source/LICENSE`、`codex/source/NOTICE` 与 `codex/acp/LICENSE`）。
 - **Orca 适配部分**：参考自 [stablyai/orca](https://github.com/stablyai/orca) 的端点规范与启动适配逻辑，已在对应源码文件头保留其 **MIT** 版权与许可声明。
