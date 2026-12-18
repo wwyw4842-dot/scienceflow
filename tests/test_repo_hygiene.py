@@ -1,5 +1,6 @@
 """Repository entrypoint hygiene and INTENT.md scope checks."""
 from pathlib import Path
+import importlib.util
 import re
 import subprocess
 import unittest
@@ -32,7 +33,10 @@ class RepoHygieneTests(unittest.TestCase):
         self.assertIn("if acp.is_dir() and (", text)
 
     def test_install_package_includes_setup_skill(self) -> None:
-        from packaging import build
+        spec = importlib.util.spec_from_file_location("sf_packaging_build", ROOT / "packaging/build.py")
+        self.assertIsNotNone(spec)
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
         for system in ("mac", "windows"):
             files = build.list_files(system)
             self.assertIn(".claude/skills/scienceflow-setup/SKILL.md", files)
