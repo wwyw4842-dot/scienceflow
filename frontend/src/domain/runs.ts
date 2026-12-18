@@ -48,7 +48,15 @@ export interface Call {
   warn?: string
   /** 外面接进来的是哪个 MCP */
   mcp?: string
+  /** 工具耗时（毫秒） */
+  ms?: number
 }
+export type FeedItem =
+  | { kind: 'thought'; id: string; text: string; sub?: number }
+  | { kind: 'talk'; id: string; text: string; sub?: number }
+  | { kind: 'tool'; id: string; call: Call; sub?: number }
+  | { kind: 'dispatch'; id: string; sub: number; name: string; bot?: BotId; child?: string; ask: string; done?: string }
+  | { kind: 'handin'; id: string; sub: number; name: string; bot?: BotId; text: string; ok: boolean }
 export type Output = { t: 'draft'; id: Draft['id'] } | { t: 'checks'; id: Draft['id'] } | { t: 'table'; id: ArtifactId } | { t: 'pair'; a: Draft['id'] }
 /** 跑一段代码：用了哪个技能、代码、输出、跑出来的文件 */
 export interface Lab { id: number; title: string; skill: string; code: string; out: string; wait: boolean; /** 代码跑出错了 */ bad?: boolean; files: { name: string; src: string }[] }
@@ -82,6 +90,10 @@ export interface Run {
   words?: string
   /** 组长边干边说的话。第一句是打算怎么干 */
   talks?: string[]
+  /** 实时思考过程片段 */
+  thoughts?: string[]
+  /** 按发生顺序排列的思考、话术、工具与跨 Bot 协作时间线 */
+  feed?: FeedItem[]
   /** 跑过的代码，和跑出来的表、图 */
   labs?: Lab[]
   /** 连同交给别的 Bot 的，一共写了几段 */

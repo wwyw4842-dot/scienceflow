@@ -1202,6 +1202,40 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(NotReady, "没反应"):
                 await c.open("x", "t")
 
+    async def test_thought_chunks_stream_and_flush_before_tool(self):
+        from acp.schema import AgentThoughtChunk, TextContentBlock, ToolCallStart
+        from backend.team.link import Link
+        from backend.agents.files import Files
+
+        c = Codex("http://127.0.0.1:1", home=self.home)
+        seen: list[str] = []
+        moved = asyncio.Event()
+        c._said["s1"] = [""]
+        c._moved["s1"] = moved
+        c._tell["s1"] = lambda _t: None
+        c._think["s1"] = seen.append
+        c._thought["s1"] = ""
+        c._thought_at["s1"] = 0.0
+
+        await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="第一段思考\n\n")))
+        self.assertTrue(moved.is_set())
+        self.assertEqual(seen, ["第一段思考\n\n"])
+
+        await c.session_update("s1", AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(type="text", text="准备调工具")))
+        await c.session_update("s1", ToolCallStart(session_update="tool_call", tool_call_id="tc1", title="read_memory", raw_input={"server": "scienceflow", "tool": "read_memory"}))
+        self.assertEqual(seen, ["第一段思考\n\n", "准备调工具"])
+
+        # thought 事件留在本地 SSE，不经 team link 刷爆远端 relay
+        log = Log()
+        log.add("r1", "start", bot="write", by="jia", who="jia", line="检查规范")
+        log.add("r1", "thought", text="先读记忆和规范库")
+        log.add("r1", "end", ok=True, line="查完了")
+        link = Link(log, Files(self.home.parent / "files"), self.home.parent / "team.json")
+        link.note = {"machine": "m1", "pushed": 0, "out": []}
+        with mock.patch.dict(os.environ, {"SF_CODEX_HOME": str(self.home)}):
+            items, _ = await link._todo()
+        self.assertEqual([x["data"]["kind"] for x in items], ["start", "end"])
+
 
 class DeskTest(Base):
     def setUp(self):

@@ -136,7 +136,13 @@ export function useRuns(): Run[] {
   const tapes = useMemo(() => reels.flatMap((x) => fold(x.events).map((r) => ({ ...r, order: orderOf(x.show.id) + 0.3 }))), [reels, mine, presets])
   return useMemo(() => {
     const then = job?.after ? runs(job.after) : []
-    const now = runs(s).map((r) => (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r)
+    const now = runs(s).map((r) => {
+      const next = (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r
+      if (agent !== 'off' && next.status === 'run' && !next.began) {
+        return { ...next, status: 'ok' as const, recorded: true, line: '示例记录：稳健性检验（演示数据）', calls: next.calls.map((c) => ({ ...c, wait: undefined })) }
+      }
+      return next
+    })
     const told = s.messages.filter((m) => m.after !== undefined)
     return [...now, ...tapes, ...real.filter((r) => r.began! >= s.epoch).map((r) => {
       // 跟着说的那句话走。别人说的，排在它开工前说的最后一句后面；比哪句都早的，排在第一句前面。交给别的 Bot 的，跟着总管那趟走

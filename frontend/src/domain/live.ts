@@ -84,7 +84,15 @@ export const held = (list: Run[], tick: number, stopped: (key: string) => boolea
 
 /** 一行：一个子 Agent，或者组长自己。now：正在干什么，干完了就是交回了什么 */
 export interface Hand { key: string; name: string; bot: BotId; lead?: boolean; state: Sub['state'] | 'bad'; now: string; sub?: Sub }
-const first = (t: string) => t.replace(/[“”「」]/g, '').split(/\n/).map((x) => x.replace(/^[\s\-•·\d.、]+/, '').trim()).find(Boolean)?.split(/[。！？；]/)[0] ?? ''
+const first = (t: string) => t.replace(/[“”「」*`]/g, '').split(/\n/).map((x) => x.replace(/^[\s\-•·\d.#、]+/, '').trim()).find(Boolean)?.split(/[。！？；]/)[0] ?? ''
+/** 最新思考摘要句（取最后一段非空行或小标题） */
+export function thoughtTip(r: Run): string {
+  const th = [...(r.feed ?? [])].reverse().find((x) => x.kind === 'thought' && !x.sub)
+  if (!th || th.kind !== 'thought') return ''
+  const lines = th.text.split(/\n/).map((l) => l.replace(/[*`]/g, '').replace(/^[\s\-•·\d.#、]+/, '').trim()).filter(Boolean)
+  const raw = lines.at(-1) ?? ''
+  return raw.length > 48 ? raw.slice(0, 48) + '…' : raw
+}
 /** 工具的本名不给人看 */
 const doing = (c?: Call) => (!c ? '' : BUILT_IN.includes(c.code) || mcpOf(c.code) || c.tool !== c.code ? `正在${c.tool}` : '正在用接进来的工具')
 /** kid：交给别的 Bot 的那一趟。t：录好的放到第几拍 */
@@ -101,8 +109,10 @@ export function handsOf(r: Run, t?: number, stopped?: (key: string) => boolean, 
   const own = r.calls.map((c, i) => ({ c, s: steps[i] })).filter((x) => !x.c.sub)
   const busy = out.some((h) => h.state === 'run' || h.state === 'stop')
   const now = own.findLast((x) => x.s === 'run')?.c
+  const doneOwn = own.filter((x) => x.s === 'done').length
+  const tip = thoughtTip(r)
   const lead: Hand = { key: `${r.id}-0`, name: botOf(r.bot).name, bot: r.bot, lead: true, state: halted(r.notes) && !over ? 'stop' : over ? (r.status === 'warn' && !!r.began ? 'bad' : 'done') : busy ? 'wait' : 'run',
-    now: over ? (r.wrote ? `写了 ${r.wrote} 段` : own.length ? own.at(-1)!.c.got : '合起来了') : halted(r.notes) ? '停下了' : busy ? '等大家交回来' : doing(now) || ((r.talks?.length ?? 0) > 1 ? first(r.talks!.at(-1)!) : out.length ? '正在合起来' : r.talks?.length || r.why ? '正在做' : '正在想') }
+    now: over ? (r.wrote ? `写了 ${r.wrote} 段` : own.length ? own.at(-1)!.c.got : '合起来了') : halted(r.notes) ? '停下了' : busy ? '等大家交回来' : doing(now) || (tip ? tip : (r.talks?.length ?? 0) > 1 ? first(r.talks!.at(-1)!) : doneOwn ? `已完成 ${doneOwn} 步 · 正在思考` : out.length ? '正在合起来' : r.talks?.length || r.why ? '正在做' : '正在思考') }
   return [...out, lead]
 }
 

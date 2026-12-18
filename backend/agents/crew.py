@@ -167,7 +167,11 @@ class Crew:
                     async with asyncio.timeout(self.limit):
                         spec = self._spec(o.bot)
                         await self._open(o, lead, self._about(o, spec), for_lead(o.bot, spec))
-                        turn = await self._talk(lead, o.task, lambda text: self._tell(o.run, text))
+                        turn = await self._talk(
+                            lead, o.task,
+                            lambda text: self._tell(o.run, text),
+                            lambda text: self._think(o.run, text),
+                        )
                     done = True
                     ok = turn.stop == "end_turn"
                     line = (prompts.plain(turn.text) or "做完了") if ok else f"组长没做完：{_why(turn)}"
@@ -270,9 +274,13 @@ class Crew:
         self.chats.add(o.who, o.where, session)
         return session
 
-    def _tell(self, run: str, text: str) -> None:
+    def _tell(self, run: str, text: str, sub: int | None = None) -> None:
         if text := prompts.plain(text):
-            self.log.add(run, "talk", text=text)
+            self.log.add(run, "talk", sub, text=text)
+
+    def _think(self, run: str, text: str, sub: int | None = None) -> None:
+        if text and text.strip():
+            self.log.add(run, "thought", sub, text=text)
 
     async def _wrap_up(self, r: _Run) -> None:
         """收尾时还没交的都停掉，写明。停干净了才能记“结束”"""
@@ -391,7 +399,11 @@ class Crew:
         if not x.session:
             spec = self._spec(o.bot)
             await self._open(o, x, prompts.sub(spec.get("name") or NAMES.get(o.bot, o.bot)), for_sub(o.bot, spec))
-        turn = await self._talk(x, words)
+        turn = await self._talk(
+            x, words,
+            lambda text: self._tell(o.run, text, x.n),
+            lambda text: self._think(o.run, text, x.n),
+        )
         if turn.stop != "end_turn":
             raise Failed(_why(turn))
         return turn.text or "做完了", True
@@ -414,11 +426,12 @@ class Crew:
             self._runs[o.run].paras |= {p["n"]: {"part": p["part"], "warn": p.get("warn", "") or child_warn} for p in out["paras"]}
         return {k: v for k, v in out.items() if v and k != "ok"}, out["ok"]
 
-    async def _talk(self, x: _Sub, words: str | None, tell: Callable[[str], None] = lambda text: None) -> Turn:
+    async def _talk(self, x: _Sub, words: str | None, tell: Callable[[str], None] = lambda text: None,
+                    think: Callable[[str], None] = lambda text: None) -> Turn:
         """一直说到它没话要听、也没人叫停为止"""
         turn = None
         while (words := await self._next(x, turn, words)) is not None:
-            turn, words = await self._turn(x.session, words, tell), None
+            turn, words = await self._turn(x.session, words, tell, think), None
         return turn
 
     async def _next(self, x: _Sub, turn: Turn | None, words: str | None) -> str | None:
@@ -531,10 +544,15 @@ class Crew:
 
     # ---------- 说一轮 ----------
 
-    async def _turn(self, session: str, words: str, tell: Callable[[str], None]) -> Turn:
+    async def _turn(self, session: str, words: str, tell: Callable[[str], None],
+                    think: Callable[[str], None] = lambda text: None) -> Turn:
         """说一轮，等它做完。一直没动静就当连不上。外面不等了，这里要停干净"""
         moved = asyncio.Event()
-        asking, sign = asyncio.ensure_future(self.agent.ask(session, words, moved, tell)), asyncio.ensure_future(moved.wait())
+        try:
+            coro = self.agent.ask(session, words, moved, tell, think=think)
+        except TypeError:
+            coro = self.agent.ask(session, words, moved, tell)
+        asking, sign = asyncio.ensure_future(coro), asyncio.ensure_future(moved.wait())
         try:
             await asyncio.wait((asking, sign), timeout=self.first, return_when=asyncio.FIRST_COMPLETED)
             if not asking.done() and not moved.is_set():

@@ -3,7 +3,7 @@ import { botOf, spaced } from '../domain/bots'
 import { plainText } from '../domain/checks'
 import { handsOf, isOver, planAt, talkOf, ticksOf, type Hand } from '../domain/live'
 import { nowOf, textOf, type Part, type Version } from '../domain/paper'
-import { maySteer, type Run } from '../domain/runs'
+import { maySteer, type Call, type FeedItem, type Run } from '../domain/runs'
 import { isStopped } from '../domain/state'
 import { MEMBERS } from '../domain/copy'
 import type { BotId, Draft } from '../domain/types'
@@ -88,7 +88,170 @@ const Took = ({ since }: { since: number }) => {
   return <span className="took">{Math.max(1, Math.round((now - since) / 1000))} 秒</span>
 }
 
-/** 一趟活：运行中默认收成一行实时简写（点开看子任务、工具与插话），做完展示结论并把过程折成一行。t：录好的放到第几拍；host：现在是谁的聊天页；still：只是重放 */
+/* ---------- Codex 风格思考流与可逐条展开的工具步骤 ---------- */
+
+function formatMs(ms?: number): string {
+  if (ms === undefined) return ''
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
+}
+
+function ThoughtLines({ text }: { text: string }) {
+  const blocks = text.trim().split(/\n{2,}/).filter(Boolean)
+  return (
+    <>
+      {blocks.map((block, i) => {
+        const parts = block.split(/(\*\*[^*]+\*\*)/g)
+        return (
+          <p key={i}>
+            {parts.map((p, k) => (p.startsWith('**') && p.endsWith('**') ? <strong key={k}>{p.slice(2, -2)}</strong> : p))}
+          </p>
+        )
+      })}
+    </>
+  )
+}
+
+function ThoughtBlock({ text, active }: { text: string; active?: boolean }) {
+  const clean = text.trim()
+  const long = clean.length > 260 || clean.split('\n').length > 4
+  const [expanded, setExpanded] = useState(false)
+  if (!clean) return null
+  return (
+    <div className={`cx-thought${active ? ' active' : ''}`}>
+      <div className="cx-thought-h">
+        <span className="cx-dot" aria-hidden="true" />
+        <span>{active ? '正在思考' : '思考过程'}</span>
+        {long && (
+          <button type="button" className="cx-mini" onClick={() => setExpanded(!expanded)}>
+            {expanded ? '收起' : '展开全部'}
+          </button>
+        )}
+      </div>
+      <div className={`cx-thought-b${long && !expanded ? ' clamp' : ''}`}>
+        <ThoughtLines text={clean} />
+      </div>
+    </div>
+  )
+}
+
+function StepRow({ c }: { c: Call }) {
+  const [open, setOpen] = useState(false)
+  const running = !!c.wait
+  const preview = running ? c.ask : (c.got || c.ask)
+  const verb = running ? `正在${c.tool}` : c.bad ? `${c.tool} 失败` : `已用 ${c.tool}`
+  const hasBody = !!(c.ask || c.got || c.from?.length || c.warn || c.mcp)
+  return (
+    <div className={`cx-step${running ? ' run' : c.bad ? ' bad' : ' done'}`}>
+      <button type="button" className="cx-step-h" aria-expanded={hasBody ? open : undefined} disabled={!hasBody} onClick={() => hasBody && setOpen(!open)}>
+        <span className="cx-ic" aria-hidden="true">
+          {running ? <span className="spin xs" /> : c.bad ? <i className="cx-x">!</i> : <Icon name="check" small />}
+        </span>
+        <span className={`cx-verb${running ? ' shimmer' : ''}`}>{verb}</span>
+        {preview && <span className="cx-prev">{preview}</span>}
+        {!running && c.ms !== undefined && <span className="cx-ms">{formatMs(c.ms)}</span>}
+        {hasBody && <span className={`cx-ch${open ? ' open' : ''}`}><Icon name="right" small /></span>}
+      </button>
+      {hasBody && (
+        <Fold open={open}>
+          <div className="cx-detail">
+            {c.ask && (
+              <div className="cx-kv">
+                <span className="cx-k">输入</span>
+                <pre className="cx-v">{c.ask}</pre>
+              </div>
+            )}
+            {c.got && (
+              <div className="cx-kv">
+                <span className="cx-k">结果</span>
+                <div className="cx-v">{c.got}</div>
+              </div>
+            )}
+            {c.warn && <div className="cx-warn">{c.warn}</div>}
+            <div className="cx-foot">
+              <span>{[c.from?.join(' · '), c.mcp && !c.from?.length ? `MCP: ${c.mcp}` : '', formatMs(c.ms)].filter(Boolean).join(' · ') || '工具调用'}</span>
+              <span className={`cx-st ${running ? 'run' : c.bad ? 'bad' : 'ok'}`}>{running ? '（运行中）' : c.bad ? '（失败）' : '（成功）'}</span>
+            </div>
+          </div>
+        </Fold>
+      )}
+    </div>
+  )
+}
+
+function CollabBlock({ item, r, all, live }: { item: Extract<FeedItem, { kind: 'dispatch' }>; r: Run; all: Run[]; live?: boolean }) {
+  const [open, setOpen] = useState(true)
+  const childRun = item.child ? all.find((x) => x.id === item.child) : undefined
+  const subFeed = (r.feed ?? []).filter((x) => x.sub === item.sub)
+  const subCall = r.calls.find((c) => c.sub === item.sub)
+  const handin = (r.feed ?? []).findLast((x) => x.kind === 'handin' && x.sub === item.sub) as Extract<FeedItem, { kind: 'handin' }> | undefined
+  const targetBot = item.bot ? botOf(item.bot) : null
+  const active = live && (!!subCall?.wait || childRun?.status === 'run')
+  const ok = handin ? handin.ok : !subCall?.bad
+  const nestedCount = (childRun?.feed?.length ?? 0) + subFeed.length
+  return (
+    <div className={`cx-collab${active ? ' run' : ''}`}>
+      <button type="button" className="cx-collab-h" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="cx-arrow" aria-hidden="true">→</span>
+        {targetBot ? <Avatar who={item.bot!} size="sm" /> : <Avatar who={r.bot} size="sm" mark={[...item.name][0]} />}
+        <span className="cx-collab-t">
+          <b>{targetBot ? `发给 ${targetBot.name}` : `派子任务 · ${item.name}`}</b>
+          <span className="cx-collab-ask">{item.ask}</span>
+        </span>
+        <span className={`cx-pill ${active ? 'run' : ok ? 'ok' : 'bad'}`}>
+          {active ? '运行中' : handin ? (ok ? '已交回' : '未完成') : '已派发'}
+        </span>
+        <span className={`cx-ch${open ? ' open' : ''}`}><Icon name="right" small /></span>
+      </button>
+      <Fold open={open}>
+        <div className="cx-collab-b">
+          {childRun ? (
+            <Timeline r={childRun} all={all} live={childRun.status === 'run'} nested />
+          ) : nestedCount > 0 ? (
+            <div className="cx-nested">
+              {subFeed.map((f, idx) => (
+                f.kind === 'thought' ? <ThoughtBlock key={f.id} text={f.text} active={active && idx === subFeed.length - 1} />
+                  : f.kind === 'talk' ? <p key={f.id} className="cx-talk">{f.text}</p>
+                    : f.kind === 'tool' ? <StepRow key={f.id} c={f.call} /> : null
+              ))}
+            </div>
+          ) : active ? (
+            <div className="cx-wait"><span className="spin xs" /><span className="shimmer">正在执行……</span></div>
+          ) : null}
+          {handin && (
+            <div className={`cx-reply${handin.ok ? '' : ' bad'}`}>
+              <span className="cx-arrow" aria-hidden="true">←</span>
+              <b>{targetBot ? `${targetBot.name} 回复` : `${item.name} 交回`}</b>
+              <span>{handin.text}</span>
+            </div>
+          )}
+        </div>
+      </Fold>
+    </div>
+  )
+}
+
+function Timeline({ r, all, live, nested, finalSay }: { r: Run; all: Run[]; live?: boolean; nested?: boolean; finalSay?: string }) {
+  const items = (r.feed ?? []).filter((x) => !x.sub || x.kind === 'dispatch')
+  const visible = items.filter((x) => !(x.kind === 'talk' && !live && finalSay && x.text.trim() === finalSay.trim()))
+  const lastIdx = visible.length - 1
+  if (!visible.length && !live) return null
+  return (
+    <div className={`cx-stream${nested ? ' nested' : ''}`}>
+      {visible.map((item, idx) => {
+        if (item.kind === 'thought') return <ThoughtBlock key={item.id} text={item.text} active={live && idx === lastIdx} />
+        if (item.kind === 'talk') return <p key={item.id} className="cx-talk">{item.text}</p>
+        if (item.kind === 'tool') return <StepRow key={item.id} c={item.call} />
+        if (item.kind === 'dispatch') return <CollabBlock key={item.id} item={item} r={r} all={all} live={live} />
+        return null
+      })}
+      {live && !visible.some((x) => x.kind === 'thought' || x.kind === 'tool' || x.kind === 'dispatch') && (
+        <div className="cx-wait"><span className="spin xs" /><span className="shimmer">正在思考……</span></div>
+      )}
+    </div>
+  )
+}
+
+/** 一趟活：真跑采用 Codex 风格实时思考与逐条可展开工具流；做完自动收成正文上方一行摘要。t：录好的放到第几拍；host：现在是谁的聊天页；still：只是重放 */
 export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; still?: boolean }) {
   const { s, role, steer, paper, skip, playing } = useStore()
   const all = useRuns()
@@ -117,52 +280,94 @@ export function Work({ r, t, host, still }: { r: Run; t?: number; host?: BotId; 
       ? `正在跑代码：${runningLab.title}`
       : crew
         ? `${activeSub ? `${activeSub.name}：${activeSub.now}` : lead.now}（${doneSubs}/${subs.length}）`
-        : lead.now !== '正在做' && lead.now !== '正在想'
+        : lead.now !== '正在做' && lead.now !== '正在想' && lead.now !== '正在思考'
           ? lead.now
           : oneLinePlan || lead.now
   const root = r.id.split('/')[0]
   const stop = whole && <button type="button" className="btn sec" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>
   const list = <ul className="hands" aria-label="谁在干什么">{hands.map((h, i) => <HandRow key={h.key} h={h} r={r} can={can} i={i} />)}</ul>
   const born = useNew()
-  const hasDetail = crew || r.calls.length > 0 || (r.talks?.length ?? 0) > 0 || whole || tape
-  const stepNote = crew ? `${subs.length} 个子任务` : r.calls.length ? `${r.calls.length} 步` : ''
-  const note = [stepNote, over && r.cost].filter(Boolean).join(' · ')
+  const isReal = !!r.began
+  const toolCount = r.calls.filter((c) => !c.sub).length
+  const thoughtCount = (r.feed ?? []).filter((x) => x.kind === 'thought').length
+  const hasFeed = (r.feed?.length ?? 0) > 0
+  const hasDetail = crew || r.calls.length > 0 || (r.talks?.length ?? 0) > 0 || hasFeed || whole || tape
+  const stepNote = crew
+    ? `${subs.length} 个子任务${toolCount ? ` · ${toolCount} 步` : ''}`
+    : toolCount
+      ? `已执行 ${toolCount} 步`
+      : thoughtCount
+        ? '已思考'
+        : ''
+  const note = [isReal && over && r.cost ? `已处理，用时 ${r.cost}` : '', stepNote, !isReal && over && r.cost ? r.cost : ''].filter(Boolean).join(' · ')
   return (
     <div className={`work ${over ? r.status : 'live'}${born}`}>
       <Avatar who={r.bot} size="sm" />
       <div className="work-b">
         {host !== r.bot && <b className="nm">{botOf(r.bot).name}</b>}
         {over ? (
-          <div className="work-t">
-            {!labs.length && say && <Words text={say} />}
-            {r.recorded && <em className="eg">录好的</em>}
-            {(crew || r.calls.length > 0) && (
-              <button type="button" className="fold" aria-expanded={on} onClick={() => setOn(!on)}>{note || '怎么做的'}<Icon name="down" small /></button>
-            )}
-          </div>
+          isReal ? (
+            <>
+              {(hasFeed || crew || r.calls.length > 0) && (
+                <div className="cx-done-bar">
+                  <button type="button" className="fold cx-summary" aria-expanded={on} onClick={() => setOn(!on)}>
+                    <span>{note || '查看过程'}</span>
+                    <Icon name="down" small />
+                  </button>
+                  {r.recorded && <em className="eg">录好的</em>}
+                </div>
+              )}
+              <Fold open={on && hasDetail}>
+                <div className="cx-panel">
+                  {hasFeed && <Timeline r={r} all={all} finalSay={say} />}
+                  {(crew || (!hasFeed && r.calls.length > 0)) && <div className="team-c">{list}</div>}
+                </div>
+              </Fold>
+              {labs.length > 0 && <Labs list={labs} />}
+              {say && <div className="work-t"><Words text={say} />{!(hasFeed || crew || r.calls.length > 0) && r.recorded && <em className="eg">录好的</em>}</div>}
+            </>
+          ) : (
+            <>
+              <div className="work-t">
+                {!labs.length && say && <Words text={say} />}
+                {r.recorded && <em className="eg">录好的</em>}
+                {(crew || r.calls.length > 0) && (
+                  <button type="button" className="fold" aria-expanded={on} onClick={() => setOn(!on)}>{note || '怎么做的'}<Icon name="down" small /></button>
+                )}
+              </div>
+              {labs.length > 0 && <Labs list={labs} />}
+              {labs.length > 0 && <Words text={r.line} />}
+              <Fold open={on && hasDetail}>
+                <div className="team-c">
+                  {(crew || r.calls.length > 0) && list}
+                </div>
+              </Fold>
+            </>
+          )
         ) : (
-          <div className="live-row">
-            <button type="button" className="live-tog" aria-expanded={hasDetail ? on : undefined} onClick={() => hasDetail && setOn(!on)}>
-              {held ? <Mark s="stop" /> : <span className="spin sm" />}
-              <span className="live-txt" role="status">{liveBrief}</span>
-              {r.recorded && <em className="eg">录好的</em>}
-              {r.began && <Took since={r.began} />}
-              {hasDetail && <span className="fold-ic"><Icon name="down" small /></span>}
-            </button>
-            {tape && <button type="button" className="link" onClick={skip}>跳过</button>}
-            {whole && <button type="button" className="link" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>}
-          </div>
+          <>
+            <div className="live-row">
+              <button type="button" className="live-tog" aria-expanded={hasDetail ? on : undefined} onClick={() => hasDetail && setOn(!on)}>
+                {held ? <Mark s="stop" /> : <span className="spin sm" />}
+                <span className={`live-txt${!held && isReal ? ' shimmer' : ''}`} role="status">{liveBrief}</span>
+                {r.recorded && <em className="eg">录好的</em>}
+                {r.began && <Took since={r.began} />}
+                {hasDetail && <span className="fold-ic"><Icon name="down" small /></span>}
+              </button>
+              {tape && <button type="button" className="link" onClick={skip}>跳过</button>}
+              {whole && <button type="button" className="link" onClick={() => steer(`${r.id}-0`, held ? 'go' : 'stop')}>{held ? '接着做' : '停下'}</button>}
+            </div>
+            {isReal && !held && <Timeline r={r} all={all} live />}
+            {labs.length > 0 && (on || isReal) && <Labs list={labs} />}
+            <Fold open={on && hasDetail}>
+              <div className="team-c">
+                {!isReal && oneLinePlan && oneLinePlan !== liveBrief && <p className="team-p">{oneLinePlan}</p>}
+                {(crew || (!isReal && r.calls.length > 0)) && list}
+                {(whole || tape) && <div className="team-f">{whole ? <Say onSay={(x) => steer(`${r.id}-0`, 'say', x)}><Took since={r.began!} />{stop}</Say> : <><Took since={r.began!} /><button type="button" className="link" onClick={skip}>直接看结果</button></>}</div>}
+              </div>
+            </Fold>
+          </>
         )}
-        {labs.length > 0 && (over || on) && <Labs list={labs} />}
-        {labs.length > 0 && over && <Words text={r.line} />}
-        {/* 运行中和做完都默认收成一行，点开再看明细 */}
-        <Fold open={on && hasDetail}>
-          <div className="team-c">
-            {!over && oneLinePlan && oneLinePlan !== liveBrief && <p className="team-p">{oneLinePlan}</p>}
-            {(crew || r.calls.length > 0) && list}
-            {!over && (whole || tape) && <div className="team-f">{whole ? <Say onSay={(x) => steer(`${r.id}-0`, 'say', x)}><Took since={r.began!} />{stop}</Say> : <><Took since={r.began!} /><button type="button" className="link" onClick={skip}>直接看结果</button></>}</div>}
-          </div>
-        </Fold>
         {r.notes?.filter((k) => k.kind === 'say').map((k, i) => <p key={i} className="lv-n words"><b>{MEMBERS[k.by]?.name}：</b>{k.text}{k.warn && <span className="warn-t">（{k.warn}）</span>}</p>)}
         {over && (r.began ? <DocChips run={root} /> : r.out?.t === 'draft' && <DocChips drafts={[r.out.id]} />)}
         {over && !!r.lacks?.length && <p className="warn-t">{r.lacks.join('；')}</p>}

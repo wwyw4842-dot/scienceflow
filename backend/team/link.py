@@ -243,7 +243,7 @@ class Link:
             if len(items) >= 100 or size > 1_500_000:
                 break
             upto = e.seq
-            if e.kind in ("act", "bots", "placed") or e.data.get("from") or FAR.match(e.run):
+            if e.kind in ("act", "bots", "placed", "thought") or e.data.get("from") or FAR.match(e.run):
                 continue
             more = {}
             if e.to:

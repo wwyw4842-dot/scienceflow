@@ -4,7 +4,7 @@
  */
 import { halted } from './state'
 import { toolName } from './mcp'
-import type { Call, Run } from './runs'
+import type { Call, FeedItem, Run } from './runs'
 import { num, lookup } from './stats'
 import type { BotId, NumRef, Party, Role, Steer } from './types'
 
@@ -24,7 +24,7 @@ export function fold(events: Ev[]): Run[] {
   const used = new Map<string, Call>()
   for (const { seq, run, kind, at, sub, data: d, to, thread } of events) {
     if (kind === 'start') {
-      out.set(run, { id: run, order: 1e6 + seq, bot: (str(d.bot) || 'main') as BotId, by: (str(d.by) || 'main') as Party, who: str(d.who) as Role, task: str(d.line), why: '', line: str(d.line), at: when(at), began: Date.parse(at), status: 'run', calls: [], ...(d.words ? { words: str(d.words) } : {}), ...(to && { only: true }), ...(thread && { thread }), ...(d.recorded ? { recorded: true } : {}) })
+      out.set(run, { id: run, order: 1e6 + seq, bot: (str(d.bot) || 'main') as BotId, by: (str(d.by) || 'main') as Party, who: str(d.who) as Role, task: str(d.line), why: '', line: str(d.line), at: when(at), began: Date.parse(at), status: 'run', calls: [], feed: [], ...(d.words ? { words: str(d.words) } : {}), ...(to && { only: true }), ...(thread && { thread }), ...(d.recorded ? { recorded: true } : {}) })
       continue
     }
     const r = out.get(run)
@@ -34,10 +34,28 @@ export function fold(events: Ev[]): Run[] {
     // 没写第几个，就是跟组长说的，管一整趟
     const heard = sub ? c : r
     const note = (x: Pick<Steer, 'kind'> & Partial<Steer>) => heard && (heard.notes ??= []).push({ by: str(d.who) as Role, text: '', at: when(at), ...x })
+    const feed = (r.feed ??= [])
+    const pushFeed = (item: FeedItem) => feed.push(item)
     switch (kind) {
-      case 'talk':
-        if (str(d.text).trim()) (r.talks ??= []).push(tidy(str(d.text)))
+      case 'thought': {
+        const raw = str(d.text)
+        if (!raw.trim()) break
+        const subId = sub ?? undefined
+        if (!subId) (r.thoughts ??= []).push(raw.trim())
+        const last = feed.at(-1)
+        if (last && last.kind === 'thought' && last.sub === subId) last.text += raw
+        else pushFeed({ kind: 'thought', id: `th-${seq}`, text: raw, ...(subId ? { sub: subId } : {}) })
         break
+      }
+      case 'talk': {
+        const text = tidy(str(d.text))
+        if (text) {
+          const subId = sub ?? undefined
+          if (!subId) (r.talks ??= []).push(text)
+          pushFeed({ kind: 'talk', id: `tk-${seq}`, text, ...(subId ? { sub: subId } : {}) })
+        }
+        break
+      }
       case 'para': {
         if (d.how === 'note') break
         const root = out.get(run.split('/')[0])
@@ -60,22 +78,25 @@ export function fold(events: Ev[]): Run[] {
         if (!c) r.calls.push({ tool: str(d.name), code: 'dispatch', ask: str(d.do), got: '', need: str(d.done), sub: sub!, wait: '正在做', steps: [], ...help })
         // 同一个又派了一次：接着上次交的改
         else Object.assign(c, { tries: [...(c.tries ?? []), { got: c.got, then: '组长让它接着改', say: str(d.do) }], got: '', bad: undefined, verdict: undefined, wait: '正在做', ...help })
+        pushFeed({ kind: 'dispatch', id: `sp-${seq}`, sub: sub!, name: str(d.name), ...(help.help ? { bot: help.help } : {}), ...(help.child ? { child: help.child } : {}), ask: str(d.do), ...(str(d.done) ? { done: str(d.done) } : {}) })
         break
       }
       case 'use': {
         const call: Call = { tool: toolName(str(d.tool)), code: str(d.tool), ask: argsOf(d.args), got: '', wait: '正在做', mcp: str(d.mcp) }
         used.set(`${run} ${d.id}`, call)
         ;(c ? (c.steps ??= []) : r.calls).push(call)
+        pushFeed({ kind: 'tool', id: `u-${seq}`, call, ...(sub ? { sub } : {}) })
         break
       }
       case 'step': {
         const call = used.get(`${run} ${d.id}`)
-        if (call) Object.assign(call, { wait: undefined, got: tidy(str(d.line)) || (d.ok ? '做完了' : '没做成'), bad: !d.ok, from: d.source ? [str(d.source)] : undefined, warn: str(d.warn) || undefined })
+        if (call) Object.assign(call, { wait: undefined, got: tidy(str(d.line)) || (d.ok ? '做完了' : '没做成'), bad: !d.ok, from: d.source ? [str(d.source)] : undefined, warn: str(d.warn) || undefined, ...(typeof d.ms === 'number' ? { ms: d.ms } : {}) })
         break
       }
       case 'failed':
       case 'handin':
         if (c) Object.assign(c, { wait: undefined, got: tidy(str(kind === 'handin' ? d.text : d.why)), bad: kind === 'failed' || undefined })
+        pushFeed({ kind: 'handin', id: `hi-${seq}`, sub: sub!, name: c?.tool || `子任务 ${sub}`, ...(c?.help ? { bot: c.help } : {}), text: tidy(str(kind === 'handin' ? d.text : d.why)), ok: kind === 'handin' })
         break
       case 'accept':
         if (c) c.verdict = d.ok ? '' : str(d.why) || '这份先不用'
