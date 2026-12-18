@@ -1,67 +1,86 @@
 # ScienceFlow
 
-科研工作流项目（私有仓库）。内置 5 个可自定义的英文科研席位（`Orchestrator`、`Writer`、`Analyst`、`Verifier`、`Gate`）与无限 DIY 自定义 Bot，底层通过 ACP 桥接 Codex / CodeBuddy（支持自定义 OpenAI 兼容网关与 `bin/science` CLI），内置 36 个科研 MCP 工具与 6 个预置科研技能（`backend/skills/`）。
+面向科研课题组的权限隔离与多 Agent 拓扑编排协同工作台（浙理 AI 校园黑客大赛 · 赛题二「科研创新与学术工作流」开源作品）。
 
-## 打开来用
+## 公网快速体验（零配置）
 
-先装好 [Python](https://www.python.org/downloads/) 3.11 以上和 [Node](https://nodejs.org/) 22 以上，把仓库下载下来，然后：
+直接打开 **[https://scienceflow.suoniu-tech.cn](https://scienceflow.suoniu-tech.cn)**：免登录直达张老师完整工作台，即时体验五席科研 Bot（`Orchestrator`、`Writer`、`Analyst`、`Verifier`、`Gate`）、实时思考与工具流、研究地图及右侧产物预览。
 
-- Mac：双击 `启动.command`
-- Windows：双击 `启动.bat`
-- 或者运行 `python3 start.py`
+## 核心特色
 
-第一次会自动下载要用的东西，要联网，几分钟；以后直接打开。页面开在 <http://127.0.0.1:8766>。点右上角的账号，用 ChatGPT 登录，或者填自己的 API key，Bot 就能真的干活。在输入框下面选一个文件夹，它就在那里面干活。
+1. **端云架构与成员权限拆分**：每个成员的 Agent 仅在本人电脑的本地沙箱中运行，私下对话与 API Key 永不上传；课题组云端拆分为五个独立微服务（`services/`：认证、项目与成果库、文件同步、密钥保险库、网关），由 `services/common/identity.py` 统一鉴权，实现导师与成员的清晰边界。
+2. **单 Bot 三档案**：每个预置或 DIY 自定义 Bot 独立维护 `soul.md`（角色定位与规范）、`memory.md`（科研记忆沉淀）、`permissions.md`（能力与红线边界）三份可读可改的纯文本档案。
+3. **动态多 Agent 拓扑编排**：`Orchestrator` 按任务实时编排串行、并行或混合执行拓扑；运行全程透明输出思考流与工具调用，支持科研人员随时打断、插话纠偏，遵循「能不挡就不挡」的非阻断协作原则。
+4. **出版级图表可视化与数字出处回链**：内置 36 个科研 MCP 工具与 6 个预置科研技能，数据分析自动产出 `manifest.json` 复现清单与出版级图表，报告正文中的关键数值可直接回链原始数据与脚本出处。
 
-不登录也能看录好的演示。
+## 自由接入任意 Agent 底座
 
-## 三个人一起用
+默认使用 **WorkBuddy 的 CLI 版本 CodeBuddy**（`@tencent-ai/codebuddy-code`）作为测试运行底座。底层通过统一 **ACP（Agent Client Protocol）协议桥**（`backend/agents/`）解耦 Agent 运行时，可自由切换与接入 **Codex、DeepSeek Harness、豆包 CLI** 等任意 Agent，以及任何 OpenAI 兼容模型接口（含本机免密网关）。
 
-一个人开服务器：`python3 server.py`（默认试用登录）或 `python3 server.py --auth real`（真实 `services/auth` 账户、成员注册与科研项目管理），在 <http://127.0.0.1:8800> 能下载 Mac 版和 Windows 版（先运行 `python3 packaging/build.py` 打包）。每个人在自己电脑上打开 ScienceFlow，点“登录课题组服务器”。稿子、文件、任务、科研项目进度会自动同步；跟自己 Bot 说的话只在自己电脑上。
+## 依赖与本地运行
 
-部署与公网配置见 [分布式架构](docs/ScienceFlow_分布式架构.md) 与 [services/README.md](services/README.md)。
+### 环境要求
 
-## 分支与协作结构
+- Python 3.11+
+- Node.js 22+
 
-本仓库只保留一条长期分支（`main` 受保护：必须走 PR，CI 通过才能合；不要求别人审批）：
+### 依赖清单
 
-- `main`：唯一的集成出口和正式基线（经 PR 以 Merge commit 合入；日常开发不直接在主检出目录改代码）
-- 功能分支：多工具/多人并行通过 `git worktree` 与独立分支前缀 `ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*` 隔离，合入 `main` 后删除
+| 路径 | 用途 |
+| --- | --- |
+| `backend/agents/requirements.txt` | ACP 协议桥与 MCP 工具服务核心依赖 |
+| `services/requirements.txt` | 课题组云端五微服务运行依赖 |
+| `backend/agents/requirements-lab.txt` | 可选：统计建模、数据分析与科研绘图依赖 |
+| `frontend/package.json` | 前端工作台依赖 |
 
-流程：功能分支 → PR 合入 `main`。合入后由合并者手动删除远端功能分支（`git push origin --delete <branch>`），`main` 永不删除。
-
-## 核心入口文件
-
-- `AGENTS.md`：项目规则与协作总入口（`CLAUDE.md` 单行 `@AGENTS.md` 引用）
-- `REVIEW.md`：合入 `main` 前的异构独立审查规范
-- `TEST_PLAN.md`：分层测试清单（上半区日常自动测试，下半区按需人工验收）
-- `start.py`：一步启动。`codex/`：Codex 和桥的源码，别人写的，不改，见 [codex/README.md](codex/README.md)
-- `server.py`、`services/`：课题组服务器，五个小服务，接口见 [services/README.md](services/README.md)。`backend/team/` 是电脑这头
-- `packaging/`：打 Mac 和 Windows 的安装包
-- `orca.yaml`：Orca worktree 初始化配置
-- `.github/workflows/pr-gate.yml`：基础仓库卫生、密钥防泄漏与单元测试检查
-
-## 设计规格文档
-
-- [ScienceFlow 分布式架构](docs/ScienceFlow_分布式架构.md)：活在各人自己的电脑上干，东西放到共用的服务器上；哪些做好了，哪些还没做
-- [ScienceFlow UI 功能设计说明（v3 定稿，供 UI 设计师）](docs/ScienceFlow_UI功能设计说明_v3定稿_供UI设计师.md)
-- [ScienceFlow V1 工程规格与 1226 倒排计划（v3 定稿）](docs/ScienceFlow_V1工程规格与1226倒排计划_v3定稿.md)
-- [ScienceFlow 架构与交接](docs/ScienceFlow_架构与交接.md)：先看这份。整体怎么搭、研究地图是什么、要接哪些接口、MCP 和技能怎么找
-- [ScienceFlow Agent 桥接方案](docs/ScienceFlow_Agent桥接方案.md)：后端怎么用 Codex 让五个 Bot 真的动起来。框架在 `backend/agents/`、`backend/tools/`
-- [ScienceFlow 后端功能需求（给队员）](docs/ScienceFlow_后端功能需求_给队员.md)：开头的[总则](docs/ScienceFlow_后端功能需求_给队员.md#总则)写明 Bot 怎么放开干、什么时候才停下来问人，别的说明和它对不上的，以它为准
-
-## 前端
-
-`frontend/` 是以 Bot 为中心的前端（React、Vite、React Flow）：打开即与 `Orchestrator` 对话，写作、统计建模、红线质检与定稿把关由 5 个预置席位（`Orchestrator` / `Writer` / `Analyst` / `Verifier` / `Gate`）及自建 DIY Bot 协同完成；接入课题组服务器后还提供 `?research` 科研项目管理页。不开后端时可回放录好的示例；开了本机后端并配置 Codex / CodeBuddy（支持自定义网关与模型切换），即可真跑 36 个科研 MCP 工具、Python 数据分析（自动生成 `manifest.json` 复现清单）与外部软硬件 MCP。
-
-只改页面时，可以单独开：
+### 一键启动本机工作台
 
 ```bash
-cd frontend && npm ci && npm run dev
+python3 start.py
 ```
 
-打开 <http://127.0.0.1:5187/?as=jia>。说明见 [frontend/README.md](frontend/README.md)，截图在 [docs/ui-prototype-v4/screens](docs/ui-prototype-v4/screens)。
+- Mac 可直接双击 `启动.command`，Windows 可直接双击 `启动.bat`。
+- 首次启动会自动安装运行依赖，完成后浏览器访问 **http://127.0.0.1:8766**。
+- 单独安装可选科研绘图依赖：`python3 -m pip install -r backend/agents/requirements-lab.txt`。
 
-## 本地验证
+### 直接使用 API Key 的两种方式
+
+1. **界面填写**：点击右上角账号菜单 → 选择 `CodeBuddy` 或 `Codex` → 填写 API Key、可选自定义 Base URL 与模型名（凭据仅存本机，不进仓库与日志）。
+2. **环境变量**（优先级高于界面配置）：
+
+```bash
+# 方式 A：使用 CodeBuddy CLI 底座
+export SF_AGENT=codebuddy
+export CODEBUDDY_API_KEY="your-api-key"
+export CODEBUDDY_BASE_URL="https://your-endpoint/v1"   # 可选
+export SF_MODEL="your-model-name"                      # 可选
+
+# 方式 B：使用 Codex / OpenAI 兼容接口
+export CODEX_API_KEY="your-api-key"                    # 或 OPENAI_API_KEY
+export OPENAI_BASE_URL="https://your-endpoint/v1"      # 可选
+export SF_MODEL="your-model-name"                      # 可选
+```
+
+### 课题组云端多人同步服务器
+
+```bash
+python3 server.py              # 默认试用登录模式
+python3 server.py --auth real  # 真实账户体系、邀请码注册与多项目协作
+```
+
+部署细节与服务接口约定见 [docs/ScienceFlow_分布式架构.md](docs/ScienceFlow_分布式架构.md) 与 [services/README.md](services/README.md)。
+
+## 开源 PR 协作与 AI 代码审查机制
+
+本项目在完整开发周期内坚持规范的开源工程治理：
+
+- **单长期分支与 `worktree` 隔离**：仓库仅保留唯一长期分支 `main`，并启用 GitHub Ruleset 保护——**禁止任何直接推送**，所有改动必须在独立 `git worktree` 功能分支（`ag/*`、`codex/*`、`claude/*`、`feat/*`、`fix/*`）完成，经 PR 且两项必需 CI 全绿后，统一以 **Merge Commit** 合入并删除远端功能分支。
+- **GitHub 自动化 AI Code Review**：仓库接入 `chatgpt-codex-connector`（Codex in GitHub），每次 PR 开启或推送更新时自动触发逐行代码与安全审查。PR #16–#28 全程保留公开审查记录，可直接查阅如 [PR #28](https://github.com/wwyw4842-dot/scienceflow/pull/28)、[PR #27](https://github.com/wwyw4842-dot/scienceflow/pull/27)、[PR #25](https://github.com/wwyw4842-dot/scienceflow/pull/25)。
+- **异构模型「一改一审」与 CI 门禁**：每次合入 `main` 前，严格按 [REVIEW.md](REVIEW.md) 由另一模型或人工独立审阅最终 `git diff` 并实跑调用路径上的核心测试，同时叠加 [.github/workflows/pr-gate.yml](.github/workflows/pr-gate.yml) 两项强制 CI 检查（仓库卫生 + 密钥防泄漏 + 后端单测；前端单测 + 类型检查 + 生产构建）。
+
+工程总入口见 [AGENTS.md](AGENTS.md) 与 [TEST_PLAN.md](TEST_PLAN.md)。
+
+## 本地测试
 
 ```bash
 python3 -m pip install -r backend/agents/requirements.txt -r services/requirements.txt
@@ -69,3 +88,9 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 PYTHONPATH=. python3 -m unittest discover -s services/auth/tests -v
 cd frontend && npm ci && npm run typecheck && npm test && npm run build && npm run e2e
 ```
+
+## 开源协议
+
+- **ScienceFlow 主体代码**：采用 [MIT License](LICENSE) 开源。
+- **`codex/` 目录**：原样引入 `openai/codex` 与 `agentclientprotocol/codex-acp` 参考源码（详见 [codex/README.md](codex/README.md)），遵守原仓库 **Apache-2.0** 协议（许可原文见 `codex/source/LICENSE` 与 `codex/acp/LICENSE`）。
+- **Orca 适配部分**：参考自 [stablyai/orca](https://github.com/stablyai/orca) 的端点规范与启动适配逻辑，已在对应源码文件头保留其 **MIT** 版权与许可声明。
