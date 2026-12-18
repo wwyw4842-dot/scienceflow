@@ -1232,7 +1232,8 @@ class CodexTest(unittest.IsolatedAsyncioTestCase):
         log.add("r1", "end", ok=True, line="查完了")
         link = Link(log, Files(self.home.parent / "files"), self.home.parent / "team.json")
         link.note = {"machine": "m1", "pushed": 0, "out": []}
-        items, _ = await link._todo()
+        with mock.patch.dict(os.environ, {"SF_CODEX_HOME": str(self.home)}):
+            items, _ = await link._todo()
         self.assertEqual([x["data"]["kind"] for x in items], ["start", "end"])
 
 
