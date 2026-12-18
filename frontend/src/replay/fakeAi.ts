@@ -14,12 +14,17 @@ export const RECORDED_ANCHORS: Record<Anchor['id'], string> = {
   sample: '2011–2022 制造业',
 }
 
-export const JIA_WORDS = '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest'
+export const JIA_WORDS = '写一段结果解读，把倒 U 型关系写鲜明'
+/** 以前的示例句，说了也照样放录制 */
+const JIA_WORDS_OLD = '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest'
 export const YI_REASON = '拐点离样本上界很近，结论稳一点更好'
 export const PI_NOTE = '保留鲜明的倒 U 型结论，正文同时把拐点的置信区间报出来'
 export const YI_SAMPLE_REASON = '2015 年前的数字经济指数口径不一致'
 
 const key = (s: string) => s.toLowerCase().replace(/[\s“”"'。，,.!！、]/g, '')
+
+/** 说的是不是示例那句：标点、空格不计较 */
+export const isSample = (words: string) => [JIA_WORDS, JIA_WORDS_OLD].some((x) => key(x) === key(words))
 
 /** 槽位识别：离线用关键词规则 */
 export function detectSlots(text: string): Slot[] {
@@ -109,7 +114,7 @@ export interface Replay { decisions: Decision[]; segs: Seg[] }
 export function replayWrite(scene: 'v1' | 'v2', words: string, slots: Slot[]): Replay | null {
   const full = detectSlots(JIA_WORDS)
   const sameSlots = full.length === slots.length && full.every((f) => slots.some((s) => s.id === f.id && s.value === f.value))
-  if (key(words) !== key(JIA_WORDS) || !sameSlots) return null
+  if (!isSample(words) || !sameSlots) return null
   return { decisions: [guard(slots)!, ...RECORDED_PICKS], segs: PARAGRAPHS[scene] }
 }
 

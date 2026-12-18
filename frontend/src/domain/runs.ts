@@ -234,7 +234,7 @@ export function runs(s: AppState): Run[] {
   add(
     robust(s).over
       ? { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: '三组稳健性检验都跑完了，结论不变', at: '周三', status: 'ok', calls: ROBUST, why: ROBUST_WHY }
-      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: `稳健性检验跑了 ${robust(s).done} 组，还有 ${3 - robust(s).done} 组`, at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 || (i < 3 && s.tested && !isStopped(s, `r-robust-${i + 1}`)) ? c : i < 3 ? { ...c, got: '还没跑完', wait: isStopped(s, `r-robust-${i + 1}`) ? '被叫停了' : '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
+      : { id: 'r-robust', order: 9.5, bot: 'stat', by: 'yi', task: '稳健性检验', line: `稳健性检验跑了 ${robust(s).done} 组，还有 ${3 - robust(s).done} 组`, at: '周三', status: 'run', calls: ROBUST.slice(0, 4).map((c, i) => (i === 0 || (i < 3 && robust(s).done > 1 && !isStopped(s, `r-robust-${i + 1}`)) ? c : i < 3 ? { ...c, got: '还没跑完', wait: isStopped(s, `r-robust-${i + 1}`) ? '被叫停了' : '还在跑' } : { ...c, got: '还没开始', wait: '等前三组' })), why: ROBUST_WHY },
   )
 
   // 甲说过的每一句都留记录，包括没有录制、碰到锚点的

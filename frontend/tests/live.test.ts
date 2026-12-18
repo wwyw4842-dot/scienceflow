@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BOT_IDS } from '../src/domain/bots'
-import { groups, held, isOver, planAt, spread, stepsAt, subsOf, talkOf, ticksOf } from '../src/domain/live'
+import { groups, handsOf, held, isOver, planAt, spread, stepsAt, subsOf, talkOf, ticksOf } from '../src/domain/live'
 import { crewOf, digest, runs } from '../src/domain/runs'
 import { STAGES, isStopped, nodeStatus, reduce, stateAt, type Action } from '../src/domain/state'
 import type { AppState } from '../src/domain/types'
@@ -66,6 +66,12 @@ describe('副聊天', () => {
     expect(all.filter((t) => t.includes('没算出来'))).toHaveLength(1)
     expect(all.filter((t) => t.includes('算不算空白'))).toHaveLength(1)
   })
+  it('交回来的话开头就是数字，数字照样显示；列表序号才去掉', () => {
+    const r = run(1, 'r-w-v1')
+    expect(handsOf(r).map((x) => x.now)).toContain('42 篇笔记里有 3 条相关')
+    const calls = r.calls.map((c) => (c.got === '42 篇笔记里有 3 条相关' ? { ...c, got: '1. 找到 3 条' } : c))
+    expect(handsOf({ ...r, calls }).map((x) => x.now)).toContain('找到 3 条')
+  })
   it('还没跑完的，不会说已经交活', () => {
     const list = subsOf(run(0, 'r-robust'))
     expect(list.map((x) => x.state)).toEqual(['done', 'run', 'run', 'wait'])
@@ -106,6 +112,7 @@ describe('打断和引导子 Agent', () => {
   it('被叫停的那组没做完，就不说“三组都跑完”；接着做以后才算，任务也才完成', () => {
     let s = reduce(stateAt(1), { type: 'subStop', as: 'yi', key: K })
     s = reduce(s, { type: 'auto', step: 'test' })
+    s = reduce(s, { type: 'signoff', as: 'pi' })
     expect(runs(s).find((r) => r.id === 'r-robust')!.line).toBe('稳健性检验跑了 2 组，还有 1 组')
     expect(nodeStatus(s, s.nodes.find((n) => n.id === 'robust')!).desc).toContain('1 组被叫停')
     expect(digest(s).some((x) => x.text.includes('三组'))).toBe(false)
@@ -113,6 +120,13 @@ describe('打断和引导子 Agent', () => {
     s = reduce(s, { type: 'subGo', as: 'yi', key: K })
     expect(runs(s).find((r) => r.id === 'r-robust')!.status).toBe('ok')
     expect(s.messages.find((m) => m.id === 'm2')!.task).toBe('done')
+  })
+  it('补完检验、写完第二稿，稳健性检验还在跑，照样能叫停和插话；老师定稿时才交活', () => {
+    const s = reduce(reduce(stateAt(1), { type: 'auto', step: 'test' }), { type: 'auto', step: 'draft' })
+    expect(one(s).state).toBe('run')
+    const n = reduce(reduce(s, { type: 'subStop', as: 'yi', key: K }), { type: 'subSay', as: 'yi', key: K, text: '样本改成 2015–2022 年' })
+    expect(one(n).state).toBe('run')
+    expect(one(reduce(n, { type: 'signoff', as: 'pi' })).state).toBe('done')
   })
   it('放过程时叫停一个：别的先交活，它交活之前整趟等着；放行后接着走完', () => {
     const r = run(1, 'r-w-v1')

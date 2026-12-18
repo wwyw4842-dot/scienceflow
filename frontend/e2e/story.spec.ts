@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
-const JIA_SAMPLE = '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest'
+const JIA_SAMPLE = '写一段结果解读，把倒 U 型关系写鲜明'
 const account = (p: Page) => p.getByRole('button', { name: /^账号：/ })
 const as = async (p: Page, name: string) => { await account(p).click(); await p.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click() }
 const page_ = (p: Page, name: string | RegExp) => p.getByRole('navigation', { name: '页面' }).getByRole('link', { name }).click()
@@ -868,7 +868,7 @@ test('后端没开时，填 key 的地方照实说；别处和离线时一样', 
 })
 
 /** 假的本机后端，照 backend/agents/page.py 的接口：按人过滤，一条一条推事件 */
-async function backend(ctx: BrowserContext) {
+async function backend(ctx: BrowserContext, agent = 'codex') {
   const log: Record<string, unknown>[] = []
   const asked: { path: string; as: string; body: Record<string, never> }[] = []
   const open: { who: string; out: ServerResponse }[] = []
@@ -895,7 +895,7 @@ async function backend(ctx: BrowserContext) {
     if (path === 'library/allow') lib.asks = []
     if (path === 'library/switch') lib.skills[0].on = body.on
     const got = {
-      hello: { agent: 'codex' },
+      hello: { agent },
       say: { run: 'r1', ahead: 0 },
       chat: { run: 'r3', ahead: 0 },
       steer: { warn: '' },
@@ -908,6 +908,32 @@ async function backend(ctx: BrowserContext) {
   await ctx.route('**/api/**', (r) => r.continue({ url: r.request().url().replace(':5188', `:${(server.address() as AddressInfo).port}`) }))
   return { push, asked, drop: () => { for (const x of open.splice(0)) x.out.end() }, close: () => { for (const x of open) x.out.end(); server.close() } }
 }
+
+test('后端开着但没登录：照样能走完演示，写完第二稿以后还能叫停子 Agent、插话，标着是录好的；接上以后不装作还在跑', async ({ page, context }) => {
+  const be = await backend(context, 'login')
+  await page.goto('/?as=jia#/bot/main')
+  await saySample(page)
+  await expect(page.locator('.log')).toContainText('把第二稿送给了张老师', { timeout: 30000 })
+  await as(page, '乙')
+  await bot(page, 'Analyst')
+  const live = page.locator('.work.live').first()
+  await expect(live).toContainText('录好的')
+  await live.locator('.live-tog').click()
+  const row = live.locator('.hand', { hasText: '换样本' })
+  await row.locator('.hand-h').click()
+  await row.getByRole('button', { name: '停下' }).click()
+  await expect(row.locator('.hand-x')).toContainText('停下了，等你说')
+  await row.getByLabel('跟换样本说一句').fill('只去掉头尾两年！')
+  await page.keyboard.press('Enter')
+  await expect(row.locator('.hand-x')).toContainText('收到，接着做')
+  be.close()
+  await context.unroute('**/api/**')
+  const on = await backend(context)
+  await page.reload()
+  await expect(page.locator('.log')).toContainText('示例记录：稳健性检验')
+  await expect(page.locator('.work.live')).toHaveCount(0)
+  on.close()
+})
 
 test('接上 Codex：自己打的字真的派活，边做边显示，能打断、插话；断了照实说', async ({ page, context }) => {
   const b = await backend(context)

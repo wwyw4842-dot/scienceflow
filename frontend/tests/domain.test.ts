@@ -10,7 +10,7 @@ import { asks } from '../src/domain/asks'
 import { fateOf, runs } from '../src/domain/runs'
 import { threads } from '../src/domain/feed'
 import { queueOf } from '../src/domain/team'
-import { JIA_WORDS, PI_NOTE, YI_REASON, detectAnchorWish, detectSlots } from '../src/replay/fakeAi'
+import { JIA_WORDS, PI_NOTE, YI_REASON, detectAnchorWish, detectSlots, replayWrite } from '../src/replay/fakeAi'
 import type { Action } from '../src/domain/state'
 import type { AppState } from '../src/domain/types'
 
@@ -470,4 +470,11 @@ describe('研究地图只看不改', () => {
 it('规范片段的覆盖与改判次数随动作变化', () => {
   expect(snippetStats(stateAt(0), 'conservative')).toEqual({ overridden: 0, rejudged: 0 })
   expect(snippetStats(stateAt(4), 'conservative')).toEqual({ overridden: 1, rejudged: 1 })
+})
+
+describe('示例句', () => {
+  it('现在的和以前的都能放录制，别的话不冒充', () => {
+    for (const x of ['写一段结果解读，把倒 U 型关系写鲜明', '写一段结果解读，把倒U型关系写鲜明。', '倒 U 型关系是本文核心创新，结论要写得鲜明，别写成 may suggest']) expect(replayWrite('v1', x, detectSlots(x))).not.toBeNull()
+    expect(replayWrite('v1', '把倒 U 型关系写鲜明一点', detectSlots('把倒 U 型关系写鲜明一点'))).toBeNull()
+  })
 })

@@ -11,7 +11,7 @@ import { plan } from '../domain/plan'
 import { digest, type Output, type Run } from '../domain/runs'
 import { currentDraft, draftName, interpretStatus, lacksOf, phaseOf } from '../domain/state'
 import type { BotId, CoreBot, Party, Role, Slot } from '../domain/types'
-import { JIA_WORDS, detectAnchorConflict, detectAnchorWish, detectSlots } from '../replay/fakeAi'
+import { detectAnchorConflict, detectAnchorWish, detectSlots, isSample } from '../replay/fakeAi'
 import { talkKey, useRuns, useStore } from '../store'
 import { AskCard, Lacks, SmallAsk, useOption } from '../ui/AskCard'
 import { BotFiles } from '../ui/BotFiles'
@@ -249,7 +249,7 @@ function Composer({ id, thread, starts }: { id: BotId; thread: string; starts: s
   const [make, setMake] = useState<string | null>(null)
   const main = id === 'main' && !thread
   // 接上 Codex 以后，说什么都行，说了它自己判断是答一句还是开工。示例那句永远放录制
-  const codex = agent === 'codex' && !(main && role === 'jia' && text.trim() === JIA_WORDS)
+  const codex = agent === 'codex' && !(main && role === 'jia' && isSample(text))
   const kind = !main || codex ? null : role === 'jia' ? '写作要求' : role === 'pi' && s.drafts.length ? '批注' : null
   const jia = kind === '写作要求'
   // 锚点只能在总管这里改：甲、乙提议，张老师直接改。地图上的“去总管那里提议”也会带着是哪个锚点跳过来

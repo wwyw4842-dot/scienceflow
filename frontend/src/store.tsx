@@ -138,7 +138,9 @@ export function useRuns(): Run[] {
     const then = job?.after ? runs(job.after) : []
     const now = runs(s).map((r) => {
       const next = (r.status === 'run' ? then.find((x) => x.id === r.id && x.status !== 'run') : undefined) ?? r
-      if (agent !== 'off' && next.status === 'run' && !next.began) {
+      // 接上了真的，录好的就不装作还在跑；还没登录，只能看演示，照样能停、能插话，标明是录好的
+      if (agent !== 'off' && agent !== 'codex' && next.status === 'run' && !next.began) return { ...next, recorded: true }
+      if (agent === 'codex' && next.status === 'run' && !next.began) {
         return { ...next, status: 'ok' as const, recorded: true, line: '示例记录：稳健性检验（演示数据）', calls: next.calls.map((c) => ({ ...c, wait: undefined })) }
       }
       return next
