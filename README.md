@@ -9,6 +9,19 @@
 3. **动态多 Agent 拓扑编排**：`Orchestrator` 按任务实时编排串行、并行或混合执行拓扑；运行全程透明输出思考流与工具调用，支持科研人员随时打断、插话纠偏与定点返工。
 4. **出版级图表可视化与数字出处回链**：内置 36 个科研 MCP 工具与 6 个预置科研技能，数据分析自动产出 `manifest.json` 复现清单与出版级图表，报告正文中的关键数值可直接回链原始数据与脚本出处。
 
+## 系统架构图
+
+### 1. 成员权限治理与端云协作架构
+![ScienceFlow 成员权限与端云协作架构](docs/architecture/01-permissions-and-sync.jpg)
+
+### 2. 免切窗口：Bot 跨人代发任务协作流
+![ScienceFlow 免切窗口 Bot 代发任务协作流](docs/architecture/02-bot-task-handoff.jpg)
+
+### 3. 单 Agent vs 多 Bot 协同 · 单 Bot 三档案 · 多 Agent 拓扑编排
+![单 Agent vs ScienceFlow 多 Bot 协同](docs/architecture/03-single-vs-multibot.jpg)
+![ScienceFlow 单 Bot 三档案设计](docs/architecture/04-bot-three-files.jpg)
+![ScienceFlow 多 Agent 拓扑编排](docs/architecture/05-topology-orchestration.jpg)
+
 ## 自由接入任意 Agent 底座
 
 默认使用 **WorkBuddy 的 CLI 版本 CodeBuddy**（`@tencent-ai/codebuddy-code`）作为测试运行底座。底层通过统一 **ACP（Agent Client Protocol）协议桥**（`backend/agents/`）解耦 Agent 运行时，可自由切换与接入 **Codex、DeepSeek Harness、豆包 CLI** 等任意 Agent，以及任何 OpenAI 兼容模型接口（含本机免密网关）。
