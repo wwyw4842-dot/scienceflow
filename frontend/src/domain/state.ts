@@ -191,10 +191,10 @@ export const OLD = '按旧锚点算的'
 /** 子 Agent 现在是不是被叫停了 */
 export const halted = (notes?: Steer[]) => notes?.findLast((x) => x.kind !== 'say')?.kind === 'stop'
 export const isStopped = (s: AppState, key: string) => halted(s.steer[key])
-/** 稳健性检验跑完几组。被叫停的那组，等人说了“接着做”才算 */
+/** 稳健性检验跑完几组：老师定稿以前，后两组一直在跑，随时能叫停、插话；定稿时交活。被叫停的那组，等人说了“接着做”才算 */
 export function robust(s: AppState) {
   const held = ['r-robust-2', 'r-robust-3'].filter((k) => isStopped(s, k)).length
-  const done = s.tested ? 3 - held : 1
+  const done = s.trace.some((e) => e.kind === 'final') ? 3 - held : 1
   return { held, done, over: done === 3 }
 }
 /** 这个副聊天归哪个 Bot */
@@ -333,7 +333,6 @@ export function reduce(prev: AppState, a: Action): AppState {
         s.nodes.push({ id: 'utest', title: '倒 U 型检验', zone: 'verify', owner: 'yi', reviewer: 'jia', x: 320, y: 604 })
         s.edges.push({ id: 'e-ut-int', source: 'utest', target: 'interpret' }, { id: 'e-base-ut', source: 'baseline', target: 'utest' })
         log({ node: 'utest', kind: 'code', title: '倒 U 型检验', detail: `${DATASET.file} 生成表 3（#7c02）`, at: `${s.now}，0.6 秒` })
-        if (robust(s).over) finishTasks('robust')
       } else if (a.step === 'draft') {
         tick('周三 14:08')
         const base = draftA(s)!
@@ -389,6 +388,7 @@ export function reduce(prev: AppState, a: Action): AppState {
       s.adopted = s.final = d.id
       finishTasks('interpret')
       log({ kind: 'final', branch: d.branch, by: 'pi', title: `张老师定稿了，用的是${d.id === 'B' ? ' ' : ''}${draftName(d.id)}`, detail: lacksOf(s, d).join('，'), at: s.now, draft: d.id })
+      if (robust(s).over) finishTasks('robust')
       return s
     }
     case 'keep':

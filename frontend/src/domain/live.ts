@@ -84,7 +84,7 @@ export const held = (list: Run[], tick: number, stopped: (key: string) => boolea
 
 /** 一行：一个子 Agent，或者组长自己。now：正在干什么，干完了就是交回了什么 */
 export interface Hand { key: string; name: string; bot: BotId; lead?: boolean; state: Sub['state'] | 'bad'; now: string; sub?: Sub }
-const first = (t: string) => t.replace(/[“”「」*`]/g, '').split(/\n/).map((x) => x.replace(/^[\s\-•·\d.#、]+/, '').trim()).find(Boolean)?.split(/[。！？；]/)[0] ?? ''
+const first = (t: string) => t.replace(/[“”「」*`]/g, '').split(/\n/).map((x) => x.replace(/^(?:[\s\-•·#]|\d+[.、])+/, '').trim()).find(Boolean)?.split(/[。！？；]/)[0] ?? ''
 /** 最新思考摘要句（取最后一段非空行或小标题） */
 export function thoughtTip(r: Run): string {
   const th = [...(r.feed ?? [])].reverse().find((x) => x.kind === 'thought' && !x.sub)
