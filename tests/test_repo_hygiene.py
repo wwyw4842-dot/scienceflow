@@ -23,6 +23,13 @@ class RepoHygieneTests(unittest.TestCase):
         lines = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
         self.assertLessEqual(len(lines), 100, "AGENTS.md must remain a concise <=100-line entrypoint")
 
+    def test_start_defaults_to_codebuddy_and_keeps_env_override(self) -> None:
+        text = (ROOT / "start.py").read_text(encoding="utf-8")
+        marker = 'env={"SF_AGENT": "codebuddy"'
+        self.assertIn(marker, text)
+        line = next(line for line in text.splitlines() if marker in line)
+        self.assertLess(line.index(marker), line.index("**os.environ"))
+
     def test_intent_cards_frontmatter_paths_exist_when_present(self) -> None:
         intent_files = [
             p for p in ROOT.rglob("*INTENT.md")

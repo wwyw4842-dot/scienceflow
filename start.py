@@ -1,7 +1,8 @@
 """一步启动：python start.py。第一次会装东西、打包，以后直接打开。
 
-要先有 Python 3.11 以上和 Node 22 以上。装的东西都在这个文件夹里，登录和对话在 ~/.scienceflow。
-默认用官方编好的 Codex。python start.py --build-codex：改用 codex/source 里的源码自己编一份，要先装 Rust，第一次很久。
+要先有 Python 3.11 以上和 Node 22 以上。装的东西都在这个文件夹里；本机隔离配置、Key 与会话在 ~/.scienceflow（CodeBuddy 官方账号登录态可能在 ~/.codebuddy）。
+默认用 CodeBuddy（CodeBuddy Code / WorkBuddy Code CLI，下载页 https://www.codebuddy.ai/cli；安装 npm install -g @tencent-ai/codebuddy-code）。
+改用 Codex：启动前设 SF_AGENT=codex。python start.py --build-codex 仅完整仓库（含 codex/source）可用，要先装 Rust，第一次很久。
 """
 import hashlib
 import os
@@ -95,7 +96,7 @@ def main() -> None:
         do("装 Python 的包", PYTHON, "-m", "pip", "install", "-q", *(y for x in needs for y in ("-r", x)))
         done()
     acp = ROOT / "codex/acp"
-    if (done := changed("acp", acp / "src", acp / "package-lock.json")) or not (acp / "dist/index.js").exists():
+    if acp.is_dir() and ((done := changed("acp", acp / "src", acp / "package-lock.json")) or not (acp / "dist/index.js").exists()):
         do("装 Codex", "npm", "ci", "--no-audit", "--no-fund", at=acp)
         do("打包 Codex 的连接程序", "npm", "run", "build", at=acp)
         done and done()
@@ -118,7 +119,7 @@ def main() -> None:
             time.sleep(0.5)
     threading.Thread(target=show, daemon=True).start()
     try:
-        sys.exit(subprocess.call([str(PYTHON), "-m", "backend.agents.page"], cwd=ROOT, env={"SF_AGENT": "codex", **({"CODEX_PATH": str(OWN)} if OWN.exists() else {}), **os.environ}))
+        sys.exit(subprocess.call([str(PYTHON), "-m", "backend.agents.page"], cwd=ROOT, env={"SF_AGENT": "codebuddy", **({"CODEX_PATH": str(OWN)} if OWN.exists() else {}), **os.environ}))
     except KeyboardInterrupt:
         pass
 
