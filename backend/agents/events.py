@@ -15,6 +15,7 @@ from . import keys
 
 KINDS = frozenset((
     "start", "plan", "spawn",          # 开始、定下安排、派出。安排能定多次，同一个子 Agent 也能派多次
+    "thought",                         # 思考过程摘要（节流流式推给界面）
     "talk",                            # 组长边干边说的一句话，比如打算怎么干
     "use", "step",                     # 开始用一个工具、用完了。两条的 data.id 相同
     "run", "ran",                      # 开始跑一段代码、跑完了。两条的 data.id 相同

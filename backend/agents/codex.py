@@ -231,6 +231,9 @@ class Codex(Client):
         self.strays: list[str] = []                # 它用过的、不是我们给的工具。正常应该是空的
         self._said: dict[str, list[str]] = {}
         self._tell: dict[str, Callable[[str], None]] = {}
+        self._think: dict[str, Callable[[str], None]] = {}
+        self._thought: dict[str, str] = {}
+        self._thought_at: dict[str, float] = {}
         self._moved: dict[str, asyncio.Event] = {}
         self._with: dict[str, tuple[str, frozenset]] = {}        # 会话 → 通行证、能用哪些外面的 MCP
         self._fine: set[tuple[str, str]] = set()                 # 正在用我们的、登记过的工具的那几次，按（会话，编号）记
@@ -436,8 +439,10 @@ class Codex(Client):
         await self._call(self.conn.resume_session(session_id=session, cwd=work_dir or self.cwd, **self._setup(instructions, token, extra_kit)), self.wait)
         self._with[session] = token, extra_kit.names
 
-    async def ask(self, session: str, words: str, moved: asyncio.Event | None = None, tell: Callable[[str], None] = lambda text: None) -> Turn:
-        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管，一有动静就点亮 moved。tell：它边干边说的话，用工具之前说的"""
+    async def ask(self, session: str, words: str, moved: asyncio.Event | None = None,
+                  tell: Callable[[str], None] = lambda text: None,
+                  think: Callable[[str], None] = lambda text: None) -> Turn:
+        """说一轮，等它做完。同一个会话一次只能一轮。等多久由 crew 管，一有动静就点亮 moved。tell：它边干边说的话；think：思考过程流"""
         cb: _CbSession | None = None
         if self.provider == "codebuddy":
             cb = self._cb_sessions.get(session)
@@ -448,10 +453,12 @@ class Codex(Client):
             if not cb:
                 raise NotReady("CodeBuddy 会话已断开", broken=False)
         self._said[session], self._moved[session], self._tell[session] = [""], moved or asyncio.Event(), tell
+        self._think[session], self._thought[session], self._thought_at[session] = think, "", perf_counter()
         try:
             conn = cb.conn if cb else self.conn
             done = await self._call(conn.prompt(session_id=session, prompt=_text(words)), gone=cb.gone if cb else None)
         finally:
+            self._flush_thought(session, force=True)
             if cb and cb.gone.is_set():
                 if self._cb_sessions.get(session) is cb:
                     self._cb_sessions.pop(session, None)
@@ -460,6 +467,9 @@ class Codex(Client):
             said = [x.strip() for x in self._said.pop(session, []) if x.strip()]
             self._moved.pop(session, None)
             self._tell.pop(session, None)
+            self._think.pop(session, None)
+            self._thought.pop(session, None)
+            self._thought_at.pop(session, None)
             for key in [k for k in self._out if k[0] == session]:
                 self._back(key, False, "停了，没等到结果")
         return Turn(done.stop_reason, said[-1] if said else "")
@@ -525,17 +535,35 @@ class Codex(Client):
 
     # ---------- Agent 找我们的时候 ----------
 
+    def _flush_thought(self, session_id: str, *, force: bool = False) -> None:
+        buf = self._thought.get(session_id, "")
+        if not buf:
+            return
+        now = perf_counter()
+        last = self._thought_at.get(session_id, now)
+        if not force and "\n\n" not in buf and not ("\n" in buf and len(buf) >= 24) and not (now - last >= 0.45 and len(buf) >= 16):
+            return
+        self._thought[session_id] = ""
+        self._thought_at[session_id] = now
+        if cb := self._think.get(session_id):
+            cb(buf)
+
     async def session_update(self, session_id, update, **_):
-        # 只收它说的话。用了什么工具由我们的工具自己记，更准；思考过程不存也不显示
+        # 收话与思考过程流；工具调用由我们的工具自己记，外部 MCP 由 _uses/_back 记
         if session_id in self._moved and isinstance(update, (AgentMessageChunk, AgentThoughtChunk, ToolCallStart)):
             self._moved[session_id].set()
-        if isinstance(update, AgentMessageChunk) and session_id in self._said and isinstance(update.content, TextContentBlock):
+        if isinstance(update, AgentThoughtChunk) and session_id in self._thought and isinstance(update.content, TextContentBlock):
+            self._thought[session_id] += update.content.text
+            self._flush_thought(session_id)
+        elif isinstance(update, AgentMessageChunk) and session_id in self._said and isinstance(update.content, TextContentBlock):
             if (self.provider == "codex"
                     and update.content.text.startswith("Warning: Model metadata for `")
                     and update.content.text.endswith("Defaulting to fallback metadata; this can degrade performance and cause issues.\n\n")):
                 return
+            self._flush_thought(session_id, force=True)
             self._said[session_id][-1] += update.content.text
         elif isinstance(update, ToolCallStart):
+            self._flush_thought(session_id, force=True)
             if session_id in self._said:
                 if text := self._said[session_id][-1].strip():
                     self._tell[session_id](text)

@@ -913,6 +913,10 @@ test('接上 Codex：自己打的字真的派活，边做边显示，能打断�
   const b = await backend(context)
   await page.goto('/?as=jia')
   await expect(page.locator('.brand')).toContainText('已接 Codex')
+  // 真实后端在线时，Analyst 里不应再残留离线演示的假转圈稳健性卡片
+  await page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Analyst/ }).click()
+  await expect(page.locator('.work.live')).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Orchestrator/ }).click()
   b.push('start', { bot: 'main', by: 'pi', who: 'pi', line: '理一理进度' }, null, 'r0')
   b.push('end', { ok: true, line: '早先的进度理好了' }, null, 'r0')
   await expect(page.locator('.work', { hasText: '早先的进度理好了' })).toBeVisible()
@@ -927,6 +931,16 @@ test('接上 Codex：自己打的字真的派活，边做边显示，能打断�
   b.push('start', { bot: 'main', by: 'jia', who: 'jia', line: '补一段机制分析' })
   const live = page.locator('.work.live')
   await expect(live).toBeVisible()
+  // 思考流和逐条工具行直接平铺可见，工具行可单独展开和收起
+  b.push('thought', { text: '**先梳理思路**\n检查记忆与文献笔记' })
+  await expect(live.locator('.cx-thought')).toContainText('先梳理思路')
+  b.push('use', { id: 9, tool: 'read_memory', mcp: 'memory', args: {} })
+  b.push('step', { id: 9, tool: 'read_memory', mcp: 'memory', ok: true, ms: 3, line: '读到 4 条锚点', source: '课题记忆' })
+  const toolBtn = live.locator('.cx-step-h', { hasText: '读记忆' })
+  await expect(toolBtn).toBeVisible()
+  await toolBtn.click()
+  await expect(live.locator('.cx-detail')).toContainText('读到 4 条锚点')
+  await toolBtn.click()
   b.push('plan', { why: '两件事互不影响，一起派。', jobs: [] })
   b.push('spawn', { name: '查文献', do: '找融资约束的文献', done: '写明出处', times: 1 }, 1)
   b.push('spawn', { name: '写机制', do: '写两句', done: '不编数字', times: 1 }, 2)
@@ -976,6 +990,10 @@ test('接上 Codex：想法、“记住”留在本机；跟自己 Bot 的话走
   const b = await backend(context)
   await page.goto('/?as=jia')
   await expect(page.locator('.brand')).toContainText('已接 Codex')
+  // 真实后端在线时，Analyst 里不应再残留离线演示的假转圈稳健性卡片
+  await page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Analyst/ }).click()
+  await expect(page.locator('.work.live')).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Bot' }).getByRole('link', { name: /^Orchestrator/ }).click()
   const box = page.locator('.composer textarea')
   for (const t of ['我有个想法：会不会是政府补贴在起作用', '记住：周会改到周五']) { await box.fill(t); await page.keyboard.press('Enter'); await expect(box).toHaveValue('') }
   // 像想法又听不准的，先问，不直接派出去

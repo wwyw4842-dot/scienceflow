@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { fold, tidy, type Ev } from '../src/domain/fold'
-import { subsOf, talkOf } from '../src/domain/live'
+import { handsOf, subsOf, talkOf, thoughtTip } from '../src/domain/live'
 import { crewOf, maySteer, planOf } from '../src/domain/runs'
 import { initialState } from '../src/domain/state'
 import { num } from '../src/domain/stats'
@@ -104,5 +104,20 @@ describe('照实说', () => {
     const r = fold([start(), ev('use', { id: 1, tool: 'find_paper', mcp: 'zotero', args: { words: '绿色创新' } }), ev('step', { id: 1, tool: 'find_paper', mcp: 'zotero', ok: true, line: '找到 3 篇', source: 'zotero' })])[0]
     expect(r.calls[0]).toMatchObject({ tool: 'find_paper', mcp: 'zotero', ask: '绿色创新', got: '找到 3 篇', wait: undefined })
     expect(fold([ev('handin', { text: 'x' }, 1), ev('step', { id: 9 })])).toEqual([])
+  })
+  it('流式思考过程按顺序并入时间线，且运行中状态实时展示最新思考句与工具耗时', () => {
+    const r = fold([
+      start({ bot: 'write' }),
+      ev('thought', { text: '**核对规范**\n先读记忆' }),
+      ev('thought', { text: '和规范库' }),
+      ev('use', { id: 1, tool: 'read_memory', mcp: 'memory', args: {} }),
+      ev('step', { id: 1, tool: 'read_memory', mcp: 'memory', ok: true, ms: 12, line: '读到 4 条锚点', source: '课题记忆' }),
+      ev('thought', { text: '**整理结论**\n准备回复' }),
+    ])[0]
+    expect(r.feed!.map((x) => x.kind)).toEqual(['thought', 'tool', 'thought'])
+    expect(r.feed![0]).toMatchObject({ kind: 'thought', text: '**核对规范**\n先读记忆和规范库' })
+    expect(r.calls[0]).toMatchObject({ ms: 12, got: '读到 4 条锚点' })
+    expect(thoughtTip(r)).toBe('准备回复')
+    expect(handsOf(r).at(-1)!.now).toBe('准备回复')
   })
 })
