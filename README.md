@@ -77,7 +77,7 @@ python3 start.py
 ### 直接使用 API Key 的两种方式
 
 1. **界面填写**：点击右上角账号菜单 → 选择 `CodeBuddy` 或 `Codex` → 填写 API Key、可选自定义 Base URL 与模型名（凭据仅存本机，不进仓库与日志）。
-2. **环境变量**（优先级高于界面配置）：
+2. **环境变量**：API Key、Base URL 与模型名以环境变量为准，覆盖界面填写；引擎选择相反——本人在界面选过的优先，`SF_AGENT` 只决定未选择时的默认引擎。
 
 ```bash
 # 方式 A：使用 CodeBuddy CLI 底座
@@ -124,7 +124,7 @@ PYTHONPATH=. .venv/bin/python -m unittest discover -s services/auth/tests -v
 cd frontend && npm ci && npm run typecheck && npm test && npm run build && npm run e2e
 ```
 
-> 注：`start.py` 只安装后端/科研依赖与前端依赖，`services/requirements.txt` 需按上面命令安装或由 `server.py` 按需安装；`npm run e2e` 需要本机已安装 Chrome。
+> 注：先执行 `python3 start.py` 生成 `.venv`（或自行创建虚拟环境）；`start.py` 只安装后端/科研依赖与前端依赖，`services/requirements.txt` 需按上面命令安装或由 `server.py` 按需安装；`npm run e2e` 需要本机已安装 Chrome。
 
 ## 开源协议
 

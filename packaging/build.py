@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # 只有开发和服务器才用得到的
-LEAVE = ("services/", "server.py", "packaging/", "tests/", "docs/", "frontend/tests/", "frontend/e2e/", ".github/", ".claude/", "dist/", "packages/", ".pytest_cache/", "scratch/")
+LEAVE = ("services/", "server.py", "packaging/", "tests/", "docs/", "frontend/tests/", "frontend/e2e/", ".github/", ".claude/rules/", "dist/", "packages/", ".pytest_cache/", "scratch/")
 LEAVE_SUFFIX = (".db", ".sqlite3", ".log", ".pyc", ".tmp")
 
 

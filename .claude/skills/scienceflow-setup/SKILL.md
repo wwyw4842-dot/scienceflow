@@ -158,9 +158,10 @@ command -v codebuddy && codebuddy --version
 - **不要为了配置 CodeBuddy 去改代码或改 `main`**，只做安装/配置操作。
 
 ### 第 3 步：启动本机工作台
-在项目根目录后台启动（首次会创建 `.venv`、装 Python 依赖、`npm ci` 并构建前端，可能需要几分钟，请耐心等待日志出现「开好了」）：
+在项目根目录后台启动（首次会创建 `.venv`、装 Python 依赖、`npm ci` 并构建前端，可能需要几分钟，请耐心等待日志出现「开好了」）。macOS/Linux 可如下后台运行并记录日志；Windows 请在单独终端运行 `python start.py --no-open` 或使用宿主后台任务机制：
 ```bash
-python3 start.py --no-open
+python3 start.py --no-open > /tmp/scienceflow-start.log 2>&1 &
+# 也可以另开一个终端前台运行：python3 start.py --no-open
 ```
 - 等待服务就绪（建议最多等 5 分钟，首次安装耗时较久）：
 ```bash
@@ -318,7 +319,7 @@ npm run build
 # 可选 E2E（需要本机 Chrome）：npm run e2e
 ```
 
-> 说明：Windows 上将 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`；首次解压环境需先完成第 2、3 步（`start.py` 会安装后端依赖与前端依赖到 `.venv` / `frontend/node_modules`，`services/requirements.txt` 需按上面命令安装或由 `server.py` 按需安装）。`tests/test_repo_hygiene.py` 依赖 `.git` 索引，在没有 `.git` 的解压代码包中会失败，属于预期（完整仓库可直接运行）；若 `frontend/dist/index.html` 不存在，必须先成功执行 `npm ci && vite build`（或重新运行 `start.py`），不要手改源码绕过。
+> 说明：Windows 上将 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`；首次解压环境需先完成第 2、3 步（`start.py` 会安装后端依赖与前端依赖到 `.venv` / `frontend/node_modules`，`services/requirements.txt` 需按上面命令安装或由 `server.py` 按需安装）。`tests/test_repo_hygiene.py` 依赖 `.git` 索引，在没有 `.git` 的解压代码包中会失败，属于预期（完整仓库可直接运行）；若 `frontend/dist/index.html` 不存在，必须先成功执行 `npm ci && npm run build`（或重新运行 `start.py`），不要手改源码绕过。
 
 ---
 

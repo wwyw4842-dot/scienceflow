@@ -29,6 +29,15 @@ class RepoHygieneTests(unittest.TestCase):
         self.assertIn(marker, text)
         line = next(line for line in text.splitlines() if marker in line)
         self.assertLess(line.index(marker), line.index("**os.environ"))
+        self.assertIn("if acp.is_dir() and (", text)
+
+    def test_install_package_includes_setup_skill(self) -> None:
+        from packaging import build
+        for system in ("mac", "windows"):
+            files = build.list_files(system)
+            self.assertIn(".claude/skills/scienceflow-setup/SKILL.md", files)
+            self.assertIn("README.md", files)
+            self.assertNotIn(".claude/rules/intent/ideas.md", files)
 
     def test_intent_cards_frontmatter_paths_exist_when_present(self) -> None:
         intent_files = [
